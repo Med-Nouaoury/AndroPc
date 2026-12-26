@@ -58,6 +58,9 @@ import kotlin.math.roundToInt
 
 private val glass = Color(0x52101418)
 private val rim = Color(0x73FFFFFF)
+
+/** The size of a stick's knob, where 1 is its ring. */
+private const val KNOB = 0.46f
 private val ink = Color(0xE6FFFFFF)
 
 private val letterColors = mapOf(
@@ -183,8 +186,8 @@ private fun PadStick(spot: Spot, onMove: (Float, Float) -> Unit) {
     var knob by remember { mutableStateOf(Offset.Zero) }
     val move by rememberUpdatedState(onMove)
     DisposableEffect(Unit) { onDispose { move(0f, 0f) } }
-    // The knob stays inside the ring, so its way is shorter than the ring's radius.
-    val way = 0.62f
+    // The knob stays inside the ring.
+    val way = 1 - KNOB
     val held = knob != Offset.Zero
     Box(
         Modifier.at(spot).follow { at ->
@@ -199,7 +202,7 @@ private fun PadStick(spot: Spot, onMove: (Float, Float) -> Unit) {
             Modifier.offset {
                 val reach = spot.width.dp.toPx() / 2 * way
                 IntOffset((knob.x * reach).roundToInt(), (knob.y * reach).roundToInt())
-            }.size((spot.width * 0.46f).dp).clip(CircleShape)
+            }.size((spot.width * KNOB).dp).clip(CircleShape)
                 .background(Brush.radialGradient(listOf(Color(if (held) 0xB3FFFFFF else 0x59FFFFFF), Color(if (held) 0x80FFFFFF else 0x2EFFFFFF))))
                 .border(1.5.dp, if (held) Color.White else rim, CircleShape),
         )
