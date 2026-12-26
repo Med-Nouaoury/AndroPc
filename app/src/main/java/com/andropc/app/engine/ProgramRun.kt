@@ -1,6 +1,7 @@
 package com.andropc.app.engine
 
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -99,11 +100,18 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
             val process = builder.start()
             process.outputStream.close()
             val output = ProgramLog()
+            // Set only while looking for a fault: everything the program prints, without leaving lines out.
+            val whole = environment["WHOLE_LOG"]?.let { FileOutputStream(it, true).bufferedWriter() }
             val reader = thread {
                 try {
-                    process.inputStream.bufferedReader().forEachLine(output::add)
+                    process.inputStream.bufferedReader().forEachLine {
+                        output.add(it)
+                        whole?.appendLine(it)
+                    }
                 } catch (_: IOException) {
                     // The stream closes when the process is killed.
+                } finally {
+                    whole?.close()
                 }
             }
             val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)

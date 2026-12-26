@@ -90,7 +90,7 @@ class Windows(private val context: Context) {
                 // Windows looks for the graphics chip when it starts, so it has to start again with these libraries.
                 stopAll()
                 playLibraries.forEach { (name, library) -> link(name, File(programs, library)) }
-                File(wine, "dxvk/d3d9.dll").copyTo(File(drive, "drive_c/windows/syswow64/d3d9.dll"), overwrite = true)
+                for (name in listOf("d3d9.dll", "dxgi.dll")) context.unpackAsset("dxvk/$name", File(drive, "drive_c/windows/syswow64/$name"))
                 onProgress(PlayState.Starting)
                 val before = Screen.frames()
                 last = program(log)
@@ -235,8 +235,15 @@ class Windows(private val context: Context) {
         "DXVK_LOG_PATH" to "none",
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // .NET, web pages, menus and the crash window are not part of the app.
-        "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d" + if (graphics) ";d3d9=n" else "",
-    )
+        "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d" + if (graphics) ";d3d9,dxgi=n" else "",
+    ) + extraSettings()
+
+    /** For finding faults: lines like WINEDEBUG=+seh in this file are added to, or replace, the ones above. */
+    private fun extraSettings(): Map<String, String> {
+        val file = File(home, "settings.txt")
+        if (!file.exists()) return emptyMap()
+        return file.readLines().filter { '=' in it }.associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
+    }
 
     /** Returns the version of Wine. */
     @Throws(IOException::class)

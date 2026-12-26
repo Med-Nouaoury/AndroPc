@@ -151,7 +151,28 @@ VkResult VKAPI_CALL enumerateDeviceExtensions(VkPhysicalDevice device, const cha
     return give(all, count, out);
 }
 
-VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAllocationCallbacks* allocator, VkInstance* out) {
+// Connections to the driver that no program uses now, by what was asked for when they were made.
+//
+// Closing one is not safe: the driver (Mesa) then takes over the signal SIGUSR2 for good, with a
+// handler that ends the thread it reaches. Wine sends itself that signal to restore a thread's
+// registers, so the game's main thread silently ended. Closed connections are kept for reuse instead.
+std::mutex instancesLock;
+std::unordered_map<VkInstance, std::string> usedInstances;
+std::unordered_multimap<std::string, VkInstance> idleInstances;
+
+// Empty when the connection must not be used again.
+std::string describe(const VkInstanceCreateInfo& info) {
+    // More requests are attached, like where to report problems, and those belong to one part of the program.
+    if (info.pNext) return "";
+    const VkApplicationInfo& about = *info.pApplicationInfo;
+    std::string text = std::to_string(about.apiVersion) + '/' + std::to_string(info.flags);
+    for (auto name : {about.pApplicationName, about.pEngineName}) text += std::string("/") + (name ? name : "");
+    text += '/' + std::to_string(about.applicationVersion) + '/' + std::to_string(about.engineVersion);
+    for (uint32_t i = 0; i < info.enabledExtensionCount; i++) text += std::string("/") + info.ppEnabledExtensionNames[i];
+    return text;
+}
+
+VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAllocationCallbacks*, VkInstance* out) {
     if (!loadDriver()) return VK_ERROR_INCOMPATIBLE_DRIVER;
     auto offered = list(driver.instanceExtensions, nullptr);
     std::vector<const char*> names;
@@ -161,7 +182,23 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
     VkInstanceCreateInfo changed = *info;
     changed.enabledExtensionCount = static_cast<uint32_t>(names.size());
     changed.ppEnabledExtensionNames = names.data();
-    VkResult result = driver.createInstance(&changed, allocator, out);
+    // A driver leaves out the functions of Vulkan 1.1 for a program that did not ask for that version.
+    // On a PC the Vulkan loader still offers them, and Wine calls one without looking: its second
+    // connection, for the size of the video memory, then crashed and the game waited for it forever.
+    VkApplicationInfo about{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    if (info->pApplicationInfo) about = *info->pApplicationInfo;
+    about.apiVersion = std::max(about.apiVersion, VK_API_VERSION_1_1);
+    changed.pApplicationInfo = &about;
+    std::lock_guard<std::mutex> guard(instancesLock);
+    std::string description = describe(changed);
+    if (auto idle = idleInstances.find(description); idle != idleInstances.end()) {
+        *out = idle->second;
+        idleInstances.erase(idle);
+        usedInstances[*out] = description;
+        return VK_SUCCESS;
+    }
+    // Without the caller's allocator, because the connection stays when the caller is gone.
+    VkResult result = driver.createInstance(&changed, nullptr, out);
     if (result != VK_SUCCESS) {
         say("the graphics driver did not start, error %d", result);
         return result;
@@ -169,7 +206,16 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
 #define F(name) driver.name = reinterpret_cast<PFN_##name>(driver.find(*out, #name));
     DRIVER_FUNCTIONS(F)
 #undef F
+    usedInstances[*out] = description;
     return VK_SUCCESS;
+}
+
+void VKAPI_CALL destroyInstance(VkInstance instance, const VkAllocationCallbacks*) {
+    std::lock_guard<std::mutex> guard(instancesLock);
+    auto used = usedInstances.find(instance);
+    if (used == usedInstances.end()) return;
+    if (!used->second.empty()) idleInstances.emplace(used->second, instance);
+    usedInstances.erase(used);
 }
 
 // ---- Devices
@@ -803,6 +849,7 @@ const std::unordered_map<std::string, PFN_vkVoidFunction>& ours() {
     static const auto* table = new std::unordered_map<std::string, PFN_vkVoidFunction>{
 #define F(name, function) {#name, reinterpret_cast<PFN_vkVoidFunction>(static_cast<PFN_##name>(function))},
         F(vkCreateInstance, createInstance)
+        F(vkDestroyInstance, destroyInstance)
         F(vkEnumerateInstanceExtensionProperties, enumerateInstanceExtensions)
         F(vkEnumerateDeviceExtensionProperties, enumerateDeviceExtensions)
         F(vkCreateDevice, createDevice)

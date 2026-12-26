@@ -2,10 +2,11 @@
 
 Downloads pinned Termux packages, checks them, keeps what games need, removes debug
 data, and packs the result into the app:
-  app/src/main/assets/wine/*.tar.xz   Wine, the graphics driver for Adreno chips (Mesa's Turnip) and
-                                      DXVK for DirectX 9, unpacked by the app on first use
+  app/src/main/assets/wine/*.tar.xz   Wine and the graphics driver for Adreno chips (Mesa's Turnip),
+                                      unpacked by the app on first use
+  app/src/main/assets/dxvk            DXVK, which turns DirectX 9 into Vulkan
   app/src/main/jniLibs/arm64-v8a      the two programs Android must be able to start
-Run: python -I engine/wine.py
+Run: python -I engine/wine.py        (or "python -I engine/wine.py dxvk" for DXVK alone)
 """
 import concurrent.futures as cf, glob, hashlib, io, lzma, os, pathlib, re, shutil, subprocess, sys, tarfile, threading, urllib.request
 
@@ -138,6 +139,18 @@ def repath(data):
     return data
 
 
+def free_cores(server):
+    """Lets Android choose the processor core for every thread.
+
+    Old games tie their busiest thread to core 0. On a PC all cores are equal, but on a phone core 0
+    is one of the slowest. Wine's server carries that out with sched_setaffinity(thread, size, cores).
+    sched_getaffinity takes the same arguments and changes nothing, so the game is told it worked.
+    """
+    data = server.read_bytes()
+    assert data.count(b"\0sched_getaffinity\0"), server
+    server.write_bytes(data.replace(b"\0sched_setaffinity\0", b"\0sched_getaffinity\0"))
+
+
 # Wine crashes when fontconfig is missing. It only needs to know Wine's own fonts.
 FONTS = """<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
@@ -246,6 +259,15 @@ def keep_needed_libraries():
             file.unlink()
 
 
+def unpack_dxvk(archive):
+    """DirectX 9, and dxgi, which games ask about the graphics chip. Wine's own dxgi needs OpenGL."""
+    folder = ASSETS.parent / "dxvk"
+    folder.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive) as tar:
+        for name in ("d3d9.dll", "dxgi.dll"):
+            (folder / name).write_bytes(tar.extractfile(f"dxvk-3.2.1/x32/{name}").read())
+
+
 def main():
     DEBS.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(OUT, ignore_errors=True)
@@ -295,6 +317,7 @@ def main():
                 shutil.copyfile(source, target)
     PROGRAMS.mkdir(parents=True, exist_ok=True)
     shutil.move(OUT / "bin/wineserver", PROGRAMS / "libwineserver.so")
+    free_cores(PROGRAMS / "libwineserver.so")
     (OUT / "lib/wine/aarch64-unix/wine").unlink()
     build([str(HERE / "winestart.c"), "-fPIE", "-pie", "-rdynamic", "-ldl"], PROGRAMS / "libwinestart.so")
     subprocess.run([sys.executable, "-I", str(HERE / "wowbox64.py"), str(HEADERS)], check=True)
@@ -305,9 +328,7 @@ def main():
     empty.write_text("")
     build([str(empty), "-shared", "-Wl,-soname,libandroid-spawn.so"], OUT / "lib/libandroid-spawn.so")
     keep_needed_libraries()
-    (OUT / "dxvk").mkdir()
-    with tarfile.open(dxvk.result()) as tar:
-        (OUT / "dxvk/d3d9.dll").write_bytes(tar.extractfile("dxvk-3.2.1/x32/d3d9.dll").read())
+    unpack_dxvk(dxvk.result())
     print("\n".join(problems[:10]), f"{len(problems)} files not stripped")
     for d in sorted(p for p in OUT.rglob("*") if p.is_dir()):
         files = [f for f in d.iterdir() if f.is_file()]
@@ -320,4 +341,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["dxvk"]:
+        unpack_dxvk(fetch(DXVK))
+    else:
+        main()

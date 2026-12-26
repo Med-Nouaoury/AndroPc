@@ -2,9 +2,9 @@
 
 An Android app for running Windows PC games. The app is written from scratch; the engine underneath is built on open-source parts such as Wine and Box64.
 
-> **Early development: AndroPC does not run games yet.** The first target is GTA IV (32-bit, DirectX 9).
+> **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra, but slowly. No other game or phone has been tried yet.
 
-## Status: 0.3.3
+## Status: 0.3.4
 
 | Part | State |
 |---|---|
@@ -13,15 +13,15 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Game analysis: 32 or 64-bit, DirectX version, anti-cheat | Works |
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
-| Wine with 32-bit support | On a Galaxy S24 Ultra it runs a 64-bit and a 32-bit Windows program; every check passed except division by zero, which later versions handle differently |
-| Starting GTA IV | On a Galaxy S24 Ultra, 0.3.2 starts the game and loads its libraries. Then the game waits, with no picture yet |
-| Display, touch controls and DirectX 9 for games | Not confirmed on a phone yet |
-| Sound | New in 0.3.3. Wine's sound driver plays a tone on the Android emulator; not confirmed on a phone yet |
+| Wine with 32-bit support | Works on a Galaxy S24 Ultra |
+| GTA IV | On a Galaxy S24 Ultra it opens, starts a new game, and the first mission can be driven. Menus run at 60 pictures per second, the first streets at about 22 to 28, at 1024x768 |
+| Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture is 4:3, and some keys the game asks for have no button yet |
+| Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
 | Game controllers | Not started |
 
 The interface is in English and Arabic.
 
-The **Play** button is limited to 32-bit DirectX 9 games, and 32-bit programs that open them, on Adreno chips, and no game has been confirmed to run yet. On the Android emulator the new display was tested with a small Vulkan program, but not with Wine, which cannot run there. The DirectX 9 test program and DXVK were tested together on a PC.
+The **Play** button is limited to 32-bit DirectX 9 games, and 32-bit programs that open them, on Adreno chips. Wine cannot run on the Android emulator, so games can only be tested on a phone.
 
 ## Requirements
 
@@ -59,6 +59,8 @@ Then build the app, in PowerShell:
 The result is `app/build/outputs/apk/debug/app-debug.apk`.
 
 The small Windows programs are already included: two tests, and one that reads the texts of windows. To rebuild them, run `build.bat` in `engine\wintest`, `engine\gfxtest` and `engine\wintext`, which need Visual Studio with the C++ tools.
+
+To look for a fault in a game, a debug build reads `files/home/settings.txt` in the app's private folder. Each line sets a variable, such as `WINEDEBUG=err+all,+seh`, and `WHOLE_LOG=<file>` saves everything the game prints.
 
 ## Code layout
 
