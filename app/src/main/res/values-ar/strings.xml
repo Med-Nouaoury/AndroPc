@@ -96,6 +96,7 @@
     <string name="frames_per_second">%1$d إطار/ث</string>
     <string name="mouse_left">يسار</string>
     <string name="mouse_right">يمين</string>
+    <string name="mouse_wheel">عجلة\n%1$s</string>
     <string name="graphics_title">رسوميات الألعاب</string>
     <string name="graphics_intro">يرسم مثلثاً يدور لمدة 10 ثوانٍ باستعمال DirectX 9، وهي رسوميات GTA IV.</string>
     <string name="graphics_test">اختبار الرسوميات</string>

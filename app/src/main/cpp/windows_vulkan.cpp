@@ -350,6 +350,10 @@ void passInputs() {
                 input.mouse.flags = down[std::min(message.b, 2u)] << (message.c ? 0 : 1);
                 break;
             }
+            case InputKind::Wheel:
+                input.mouse.data = message.b;
+                input.mouse.flags = 0x0800;
+                break;
             case InputKind::Key:
                 input.type = 1;
                 input.keyboard.key = static_cast<uint16_t>(message.b);

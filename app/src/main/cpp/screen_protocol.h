@@ -27,6 +27,7 @@ enum class InputKind : uint32_t {
     MoveTo,   // b, c = 0..65535 across the screen
     Button,   // b = 0 left, 1 right, 2 middle; c = 1 pressed, 0 released
     Key,      // b = Windows key code; c = scan code, with 0x100 for extended keys; d = 1 pressed, 0 released
+    Wheel,    // b = how far, 120 for each step, below 0 towards the player
 };
 
 struct Message {

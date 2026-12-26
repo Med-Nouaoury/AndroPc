@@ -97,6 +97,7 @@
     <string name="frames_per_second">%1$d fps</string>
     <string name="mouse_left">Left</string>
     <string name="mouse_right">Right</string>
+    <string name="mouse_wheel">Wheel\n%1$s</string>
     <string name="graphics_title">Game graphics</string>
     <string name="graphics_intro">Draws a turning triangle for 10 seconds with DirectX 9, the graphics GTA IV uses.</string>
     <string name="graphics_test">Test graphics</string>

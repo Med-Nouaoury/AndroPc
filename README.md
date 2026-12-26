@@ -4,7 +4,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. No other game or phone has been tried yet.
 
-## Status: 0.3.5
+## Status: 0.3.6
 
 | Part | State |
 |---|---|
@@ -14,8 +14,8 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
 | Wine with 32-bit support | Works on a Galaxy S24 Ultra |
-| GTA IV | On a Galaxy S24 Ultra it opens, starts a new game, and the first mission can be driven. Menus run at 60 pictures per second, the start of the first mission at about 40 to 50, at 1024x768. A hot phone slows its processor down, and the game with it |
-| Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture is 4:3, and some keys the game asks for have no button yet |
+| GTA IV | On a Galaxy S24 Ultra it opens, starts a new game, and the first mission can be driven. Menus run at 60 pictures per second, the start of the first mission at about 40 to 50, and driving through the city at about 26 to 56, at 1024x768. A hot phone slows its processor down, and the game with it |
+| Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture is 4:3, with the buttons beside it |
 | Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
 | Game controllers | Not started |
 
@@ -42,6 +42,19 @@ A game's threads wait for each other thousands of times per second. Wine asks a 
 5. For a game, add its folder in **Library** and press **Play**. AndroPC asks once for access to all files, because Windows programs open the game's files by path.
 6. If a game shows nothing, press **Stop**. The log then lists the texts of its hidden windows, such as error messages.
 7. If something fails, press **Copy log** and include the log when you report it.
+
+## Touch controls
+
+The stick is W, A, S and D, and dragging on the picture moves the mouse. A short tap on the picture clicks the left button. Dragging a finger that holds **Left** or **Right** also moves the mouse, to aim while shooting. **•••** changes the right side to the numbers, the number pad and the less common keys.
+
+| GTA IV | Buttons |
+|---|---|
+| Phone | ↑ takes it out, the arrows choose, Enter accepts, ⌫ goes back or hangs up |
+| On foot | Shift runs, Space jumps, Ctrl crouches, Q takes cover, E acts, F enters a car, R reloads |
+| Weapons | Right aims, Left shoots, Wheel changes the weapon or zooms |
+| In a car | Space is the handbrake, G the horn, H the headlights, Wheel the radio station |
+| Camera | V changes the view, C looks behind, Caps (under •••) is the cinematic camera |
+| Helicopter | The stick, and Num 8, 2, 4 and 6 under ••• |
 
 ## Building
 
