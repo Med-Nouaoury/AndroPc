@@ -11,10 +11,10 @@ internal class PadLayout(private val width: Float, private val height: Float) {
     val unit = minOf(height / 384, width / 780).coerceIn(0.85f, 1.35f)
 
     // Games show help and money in the corners above these.
-    val leftTrigger = left(62f, top(94f), 86f, 44f)
-    val leftBumper = left(154f, top(91f), 82f, 38f)
-    val rightTrigger = right(62f, top(94f), 86f, 44f)
-    val rightBumper = right(154f, top(91f), 82f, 38f)
+    val leftTrigger = left(62f, top(124f), 86f, 44f)
+    val leftBumper = left(154f, top(121f), 82f, 38f)
+    val rightTrigger = right(62f, top(124f), 86f, 44f)
+    val rightBumper = right(154f, top(121f), 82f, 38f)
 
     val leftStick = left(108f, bottom(150f), 140f)
     val rightStick = right(240f, bottom(70f), 116f)
