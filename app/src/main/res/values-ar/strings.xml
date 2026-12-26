@@ -13,6 +13,13 @@
     <string name="error_load">قائمة الألعاب المحفوظة تالفة ولم تُفتح. إضافة لعبة ستبدأ قائمة جديدة.</string>
     <string name="back">رجوع</string>
     <string name="play">تشغيل</string>
+    <string name="section_picture">الصورة</string>
+    <string name="label_sharpness">الوضوح: %1$d × %2$d</string>
+    <string name="sharpness_fast">سريع</string>
+    <string name="sharpness_balanced">متوازن</string>
+    <string name="sharpness_sharp">واضح</string>
+    <string name="label_speed">أقصى عدد إطارات في الثانية</string>
+    <string name="picture_note">لكل الألعاب، ابتداءً من التشغيل القادم. الصورة الأوضح أبطأ وتسخّن الهاتف أكثر.</string>
     <string name="section_program">ملف التشغيل</string>
     <string name="section_plan">الإعدادات المختارة لهذا الهاتف</string>
     <string name="section_warnings">قبل أن تلعب</string>
@@ -93,7 +100,10 @@
     <string name="stop">إيقاف</string>
     <string name="stopping">جارٍ الإيقاف وكتابة السجل…</string>
     <string name="keep_playing">متابعة اللعب</string>
-    <string name="frames_per_second">%1$d إطار/ث</string>
+    <string name="pad_view">عرض</string>
+    <string name="pad_menu">القائمة</string>
+    <string name="show_keyboard">إظهار لوحة المفاتيح</string>
+    <string name="show_pad">إظهار يد التحكم</string>
     <string name="mouse_left">يسار</string>
     <string name="mouse_right">يمين</string>
     <string name="mouse_wheel">عجلة\n%1$s</string>

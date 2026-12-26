@@ -42,15 +42,21 @@ class ProgramLog(private val half: Int = 32 * 1024) {
 }
 
 /** The app's own processes: name, state (R = busy, S = waiting) and processor time used. */
-fun runningPrograms(): List<String> = File("/proc").listFiles().orEmpty()
+fun runningPrograms(): List<String> = programs { process, state, seconds ->
+    val name = File(process, "cmdline").readText().replace('\u0000', ' ').trim()
+    "running: ${process.name} $name, state $state, $seconds s"
+}
+
+/** The processor time that all processes in [runningPrograms] have used so far. */
+fun processorSeconds(): Double = programs { _, _, seconds -> seconds }.sum()
+
+private fun <T> programs(read: (File, String, Double) -> T): List<T> = File("/proc").listFiles().orEmpty()
     .filter { it.name.all(Char::isDigit) && it.name != android.os.Process.myPid().toString() }
     .mapNotNull { process ->
         try {
-            val name = File(process, "cmdline").readText().replace('\u0000', ' ').trim()
             // After the name in brackets: state, then user and system time as the 12th and 13th values.
             val stat = File(process, "stat").readText().substringAfterLast(')').trim().split(' ')
-            val seconds = (stat[11].toLong() + stat[12].toLong()) / 100.0
-            "running: ${process.name} $name, state ${stat[0]}, $seconds s"
+            read(process, stat[0], (stat[11].toLong() + stat[12].toLong()) / 100.0)
         } catch (_: IOException) {
             null // It ended meanwhile, or belongs to another app.
         }

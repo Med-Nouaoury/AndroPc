@@ -4,7 +4,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. No other game or phone has been tried yet.
 
-## Status: 0.3.6
+## Status: 0.4.0
 
 | Part | State |
 |---|---|
@@ -17,11 +17,16 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | GTA IV | On a Galaxy S24 Ultra it opens, starts a new game, and the first mission can be driven. Menus run at 60 pictures per second, the start of the first mission at about 40 to 50, and driving through the city at about 26 to 56, at 1024x768. A hot phone slows its processor down, and the game with it |
 | Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture is 4:3, with the buttons beside it |
 | Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
-| Game controllers | Not started |
+| Xbox controller on the screen | Its library works on a PC; not yet tried in a game |
+| Bluetooth and USB controllers | Not started |
 
 The interface is in English and Arabic.
 
 The **Play** button is limited to 32-bit DirectX 9 games, and 32-bit programs that open them, on Adreno chips. Wine cannot run on the Android emulator, so games can only be tested on a phone.
+
+### The Windows screen
+
+Wine has no display driver on Android, and then offers games a fixed list of sizes that ends at 1024x768 with 60 pictures per second. AndroPC changes that list in the unpacked `win32u.so` before a game starts (`ScreenModes.kt`), so that the Windows screen has the shape of the phone's screen and its refresh rate. The game's page has two choices: how sharp the picture is, from 720 to 1080 rows, and the most pictures per second.
 
 ### How threads wait
 
@@ -45,9 +50,13 @@ A game's threads wait for each other thousands of times per second. Wine asks a 
 
 ## Touch controls
 
-The stick is W, A, S and D, and dragging on the picture moves the mouse. A short tap on the picture clicks the left button. Dragging a finger that holds **Left** or **Right** also moves the mouse, to aim while shooting. **•••** changes the right side to the numbers, the number pad and the less common keys.
+Games see an Xbox controller: two sticks, the cross, A, B, X and Y, the bumpers LB and RB, the triggers LT and RT, View and Menu. **LS** and **RS** press a stick down. Dragging on the picture moves the mouse, and so does dragging a finger that holds a trigger. The app writes the controller's state into a small file, and a library of its own in place of XInput (`engine/gamepad`) reads it from there.
 
-| GTA IV | Buttons |
+The bar at the top shows pictures per second, how busy the processor and the graphics chip are, the battery's temperature and its charge. A tap leaves only the first number.
+
+For games that know no controller, the keyboard button under the bar changes to keys. There the stick is W, A, S and D, and a short tap on the picture clicks the left button. **•••** changes the right side to the numbers, the number pad and the less common keys.
+
+| GTA IV | Keys |
 |---|---|
 | Phone | ↑ takes it out, the arrows choose, Enter accepts, ⌫ goes back or hangs up |
 | On foot | Shift runs, Space jumps, Ctrl crouches, Q takes cover, E acts, F enters a car, R reloads |
@@ -77,7 +86,7 @@ Then build the app, in PowerShell:
 
 The result is `app/build/outputs/apk/debug/app-debug.apk`.
 
-The small Windows programs are already included: two tests, and one that reads the texts of windows. To rebuild them, run `build.bat` in `engine\wintest`, `engine\gfxtest` and `engine\wintext`, which need Visual Studio with the C++ tools.
+The small Windows programs are already included: two tests, one that reads the texts of windows, and the controller library. To rebuild them, run `build.bat` in `engine\wintest`, `engine\gfxtest`, `engine\wintext` and `engine\gamepad`, which need Visual Studio with the C++ tools.
 
 To look for a fault in a game, a debug build reads `files/home/settings.txt` in the app's private folder. Each line sets a variable, such as `WINEDEBUG=err+all,+seh`, and `WHOLE_LOG=<file>` saves everything the game prints.
 
@@ -85,7 +94,7 @@ To look for a fault in a game, a debug build reads `files/home/settings.txt` in 
 
 | Folder | Purpose |
 |---|---|
-| `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), quick waiting (`quickwait.h`), and the test programs |
+| `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), quick waiting (`quickwait.h`), the controller library (`gamepad`), and the test programs |
 | `app/src/main/cpp` | Vulkan check, the Vulkan and sound libraries that Wine uses (`windows_vulkan.cpp`, `windows_audio.cpp`), and the screen that shows its pictures (`screen.cpp`) |
 | `app/src/main/java/com/andropc/app/device` | Phone report and verdict |
 | `app/src/main/java/com/andropc/app/engine` | Runs PC programs through Box64 and Windows programs through Wine |
@@ -101,7 +110,7 @@ To look for a fault in a game, a debug build reads `files/home/settings.txt` in 
 - [wowbox64](https://github.com/ptitSeb/box64/tree/1ae1ea7e1b17f6a82cfafd98f76ec03537239476/wine/wow64), also from Box64 (MIT), translates 32-bit programs inside Wine. `engine/wowbox64.py` builds it.
 - [Mesa's Turnip](https://docs.mesa3d.org/drivers/freedreno.html) (MIT) is the Vulkan driver for Adreno chips, packaged by Termux together with the libraries it needs.
 - [DXVK](https://github.com/doitsujin/dxvk) 3.2.1 (zlib license) turns DirectX 9 into Vulkan.
-- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). `engine/quickwait.py` holds AndroPC's changes to its source, under the same licence, and `engine/wine.py` changes paths in the packaged files. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
+- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). `engine/quickwait.py` holds AndroPC's changes to its source, under the same licence, and `engine/wine.py` changes paths in the packaged files. The app changes the list of screen sizes in `win32u.so`. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
 
 `engine/wine.py` pins the exact packages and their checksums. It removes debug data and files games do not need, and changes built-in folder paths to AndroPC's own. It does not change Wine's code.
 

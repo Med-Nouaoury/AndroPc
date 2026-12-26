@@ -1,0 +1,11 @@
+LIBRARY xinput
+EXPORTS
+    XInputGetState=_PadGetState@8 @2
+    XInputSetState=_PadSetState@8 @3
+    XInputGetCapabilities=_PadGetCapabilities@12 @4
+    XInputEnable=_PadEnable@4 @5
+    XInputGetDSoundAudioDeviceGuids=_PadGetDSoundAudioDeviceGuids@12 @6
+    XInputGetBatteryInformation=_PadGetBatteryInformation@12 @7
+    XInputGetKeystroke=_PadGetKeystroke@12 @8
+    XInputGetAudioDeviceIds=_PadGetAudioDeviceIds@20 @10
+    XInputGetStateEx=_PadGetState@8 @100 NONAME

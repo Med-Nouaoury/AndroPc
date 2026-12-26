@@ -18,11 +18,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,6 +50,8 @@ import com.andropc.app.plan.GraphicsLayer
 import com.andropc.app.plan.LaunchPlan
 import com.andropc.app.plan.LaunchPlanner
 import com.andropc.app.play.PlayActivity
+import com.andropc.app.play.PlaySettings
+import com.andropc.app.play.Sharpness
 import java.io.File
 
 /** File paths read left to right in every language, but line up with the rest of the page. */
@@ -83,6 +90,8 @@ fun GameScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            PictureChoices()
 
             SectionTitle(stringResource(R.string.section_program))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -147,6 +156,40 @@ fun GameScreen(
                 TextButton(onClick = { removing = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
+    }
+}
+
+@Composable
+private fun PictureChoices() {
+    val context = LocalContext.current
+    val settings = remember { PlaySettings(context) }
+    var sharpness by remember { mutableStateOf(settings.sharpness) }
+    var speed by remember { mutableIntStateOf(settings.speedLimit) }
+    SectionTitle(stringResource(R.string.section_picture))
+    val sizes = remember(sharpness) { settings.screenMode() }
+    Choice(stringResource(R.string.label_sharpness, sizes.width, sizes.height), Sharpness.entries, sharpness, { stringResource(it.label) }) {
+        settings.sharpness = it
+        sharpness = it
+    }
+    Choice(stringResource(R.string.label_speed), PlaySettings.SPEED_LIMITS, speed, { "$it" }) {
+        settings.speedLimit = it
+        speed = it
+    }
+    Text(
+        stringResource(R.string.picture_note),
+        Modifier.padding(top = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun <T> Choice(label: String, options: List<T>, chosen: T, name: @Composable (T) -> String, onChoose: (T) -> Unit) {
+    Text(label, Modifier.padding(top = 8.dp, bottom = 4.dp), style = MaterialTheme.typography.bodyMedium)
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, option ->
+            SegmentedButton(option == chosen, { onChoose(option) }, SegmentedButtonDefaults.itemShape(i, options.size)) { Text(name(option)) }
+        }
     }
 }
 

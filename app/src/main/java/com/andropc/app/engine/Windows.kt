@@ -5,6 +5,8 @@ import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import com.andropc.app.play.Gamepad
+import com.andropc.app.play.PlaySettings
 import com.andropc.app.play.Screen
 import org.tukaani.xz.XZInputStream
 import java.io.File
@@ -37,6 +39,7 @@ class Windows(private val context: Context) {
     private val unix = File(wine, "lib/wine/aarch64-unix")
     private val programs = File(context.applicationInfo.nativeLibraryDir)
     private val screen = File(temp, "screen")
+    private val settings = PlaySettings(context)
 
     /** Runs a small 32-bit Windows program that checks its own results. Blocks for up to minutes the first time. */
     fun selfTest(onProgress: (EngineTest) -> Unit): EngineTest = synchronized(oneAtATime) {
@@ -91,6 +94,12 @@ class Windows(private val context: Context) {
                 stopAll()
                 playLibraries.forEach { (name, library) -> link(name, File(programs, library)) }
                 for (name in listOf("d3d9.dll", "dxgi.dll")) context.unpackAsset("dxvk/$name", File(drive, "drive_c/windows/syswow64/$name"))
+                for (name in GAMEPAD_LIBRARIES) context.unpackAsset("engine/xinput.dll", File(drive, "drive_c/windows/syswow64/$name.dll"))
+                // Named in engine/gamepad/gamepad.c.
+                Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
+                val mode = settings.screenMode()
+                ScreenModes.put(File(unix, "win32u.so"), mode)
+                log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${settings.speedLimit} pictures per second\n")
                 onProgress(PlayState.Starting)
                 val before = Screen.frames()
                 last = program(log)
@@ -233,9 +242,12 @@ class Windows(private val context: Context) {
         "MESA_SHADER_CACHE_DIR" to File(temp, "shaders").path,
         "DXVK_LOG_LEVEL" to "info",
         "DXVK_LOG_PATH" to "none",
+        // Keeps the ground sharp into the distance.
+        "DXVK_CONFIG" to "d3d9.samplerAnisotropy = 16; d3d9.maxFrameRate = ${settings.speedLimit}",
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // .NET, web pages, menus and the crash window are not part of the app.
-        "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d" + if (graphics) ";d3d9,dxgi=n" else "",
+        "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d" +
+            if (graphics) ";d3d9,dxgi,${GAMEPAD_LIBRARIES.joinToString(",")}=n" else "",
     ) + extraSettings()
 
     /** For finding faults: lines like WINEDEBUG=+seh in this file are added to, or replace, the ones above. */
@@ -313,9 +325,12 @@ class Windows(private val context: Context) {
         /** The Windows drive that holds the game's folder. */
         const val GAME_DRIVE = "g:"
 
+        /** The names under which games know the library for Xbox controllers. */
+        val GAMEPAD_LIBRARIES = listOf("xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0")
+
         // Wine does not draw windows itself, only what games draw with Vulkan reaches the screen.
-        // Without a display driver the screen's size is 1024x768. Do not set a virtual desktop to
-        // change that: Wine 11.16 then finds no screen at all.
+        // ScreenModes sets the screen's size. Do not set a virtual desktop to change that: Wine 11.16
+        // then finds no screen at all.
         val SETTINGS = """
             WINE REGISTRY Version 2
 

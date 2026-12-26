@@ -2,6 +2,7 @@ package com.andropc.app.ui
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -89,7 +90,7 @@ internal val moreKeys = listOf(
     listOf(press("Num\n4", Key.NUM4), press("Num\n2", Key.NUM2), press("Num\n6", Key.NUM6)),
 )
 
-/** Sizes in dp of the controls in the empty strips beside the picture. */
+/** Sizes in dp of the keys at the two sides, which leave a 4:3 part of the screen free. */
 internal data class SideStrips(val button: Float, val stick: Float) {
     val width get() = 2 * EDGE + 3 * button + 2 * GAP
 
@@ -101,7 +102,6 @@ internal data class SideStrips(val button: Float, val stick: Float) {
         const val END = 10f
         private const val SMALLEST_BUTTON = 38f
 
-        /** Windows' screen is 1024x768. On a phone that is less wide than most, the controls cover some of the picture. */
         fun of(width: Float, height: Float): SideStrips {
             val strip = (width - height * 4 / 3) / 2
             val room = height - 2 * END
@@ -117,14 +117,19 @@ internal data class SideStrips(val button: Float, val stick: Float) {
     }
 }
 
-/** A stick that walks and buttons for keys, in the strips beside the picture. Dragging elsewhere moves the mouse. */
+/**
+ * A stick that walks and buttons for the keys of a keyboard, for games that know no controller, at the
+ * sides of the screen. Dragging elsewhere moves the mouse.
+ */
 @Composable
-internal fun Controls() = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+internal fun KeyboardControls(onPad: () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     var more by rememberSaveable { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = maxHeight.value
         val sizes = SideStrips.of(maxWidth.value, height)
-        Box(Modifier.fillMaxSize().pointerInput(Unit) { mouse() })
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { mouse(clicks = true) })
+        val spots = remember(maxWidth, maxHeight) { PadLayout(maxWidth.value, maxHeight.value) }
+        PadButton(spots.keyboard, CircleShape, name = stringResource(R.string.show_pad), onHold = { if (!it) onPad() }) { Picture { padIcon() } }
         val top = Modifier.align(Alignment.TopStart).padding(start = SideStrips.EDGE.dp, top = SideStrips.END.dp)
         Buttons(menuKeys, sizes.button, SideStrips.GAP, top, more) { more = !more }
         Stick(
@@ -187,7 +192,8 @@ private fun HoldButton(
     DisposableEffect(Unit) { onDispose { if (held) hold(false) } }
     Box(
         Modifier.size(size.dp).systemGestureExclusion().clip(CircleShape)
-            .background(if (held || lit) Color(0x99F2B544) else Color(0x40FFFFFF))
+            .background(if (held || lit) Color(0x99F2B544) else Color(0x52101418))
+            .border(1.dp, Color(0x59FFFFFF), CircleShape)
             .pointerInput(movesMouse) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -213,7 +219,7 @@ private fun HoldButton(
 }
 
 /** Passes movements to Windows in whole pixels and keeps the rest for the next one. */
-private class MouseMoves {
+internal class MouseMoves {
     private var rest = Offset.Zero
 
     fun add(move: Offset) {
@@ -225,15 +231,15 @@ private class MouseMoves {
     }
 }
 
-/** Dragging moves the mouse, a short tap clicks. */
-private suspend fun PointerInputScope.mouse() = awaitEachGesture {
+/** Dragging moves the mouse. With [clicks] a short tap clicks. */
+internal suspend fun PointerInputScope.mouse(clicks: Boolean) = awaitEachGesture {
     val down = awaitFirstDown()
     val mouse = MouseMoves()
     var distance = 0f
     while (true) {
         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
         if (change.changedToUp()) {
-            if (distance < viewConfiguration.touchSlop && change.uptimeMillis - down.uptimeMillis < 300) {
+            if (clicks && distance < viewConfiguration.touchSlop && change.uptimeMillis - down.uptimeMillis < 300) {
                 Screen.press(Screen.Button.LEFT, true)
                 Screen.press(Screen.Button.LEFT, false)
             }
@@ -259,7 +265,7 @@ private fun Stick(modifier: Modifier) {
     }
     DisposableEffect(Unit) { onDispose { hold(emptySet()) } }
     Box(
-        modifier.systemGestureExclusion().clip(CircleShape).background(Color(0x33FFFFFF)).pointerInput(Unit) {
+        modifier.systemGestureExclusion().clip(CircleShape).background(Color(0x33101418)).border(1.dp, Color(0x4DFFFFFF), CircleShape).pointerInput(Unit) {
             val radius = size.width / 2f
             awaitEachGesture {
                 val down = awaitFirstDown()

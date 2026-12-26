@@ -1,0 +1,78 @@
+package com.andropc.app.play
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.system.Os
+import android.system.OsConstants
+import com.andropc.app.engine.processorSeconds
+import java.io.File
+import java.io.IOException
+
+/** The numbers in the bar above a game. Null means that the phone does not tell. */
+data class Numbers(
+    val pictures: Int,
+    /** Percent of all processor cores together that the game and Windows keep busy. */
+    val cpu: Int?,
+    /** Percent of the time that the graphics chip is busy. */
+    val gpu: Int?,
+    /** Of the battery, in degrees Celsius. */
+    val temperature: Int?,
+    val battery: Int?,
+)
+
+/** Measures what happens between one call of [read] and the next. */
+class Meters(private val context: Context) {
+    private val cores = Os.sysconf(OsConstants._SC_NPROCESSORS_CONF).coerceAtLeast(1)
+    private var time = System.nanoTime()
+    private var frames = Screen.frames()
+    private var processor = processorSeconds()
+
+    fun read(): Numbers {
+        val now = System.nanoTime()
+        val seconds = (now - time) / 1e9
+        val framesNow = Screen.frames()
+        val processorNow = processorSeconds()
+        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val numbers = Numbers(
+            pictures = ((framesNow - frames) / seconds + 0.5).toInt(),
+            // Below 0 when a program ended and took its time along.
+            cpu = ((processorNow - processor) / seconds / cores * 100).takeIf { it >= 0 }?.toInt()?.coerceAtMost(100),
+            gpu = gpuFiles.firstNotNullOfOrNull { busyPercent(it) },
+            temperature = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)?.takeIf { it > 0 }?.let { (it + 5) / 10 },
+            battery = battery?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100) }
+                ?.takeIf { it >= 0 },
+        )
+        time = now
+        frames = framesNow
+        processor = processorNow
+        return numbers
+    }
+
+    private companion object {
+        /** Where drivers for Adreno and Mali chips say how busy they are. */
+        val gpuFiles = listOf(
+            "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+            "/sys/class/kgsl/kgsl-3d0/gpubusy",
+            "/sys/kernel/gpu/gpu_busy",
+            "/sys/class/misc/mali0/device/utilization",
+        ).map(::File)
+
+        fun busyPercent(file: File): Int? = try {
+            percentIn(file.readText())
+        } catch (_: IOException) {
+            null
+        }
+    }
+}
+
+/** Reads "37 %", or "370 1000" for 370 of 1000 parts of the time. */
+internal fun percentIn(text: String): Int? {
+    val numbers = Regex("\\d+").findAll(text).map { it.value.toLong() }.toList()
+    return when (numbers.size) {
+        1 -> numbers[0]
+        2 -> if (numbers[1] > 0) numbers[0] * 100 / numbers[1] else 0
+        else -> return null
+    }.coerceIn(0, 100).toInt()
+}

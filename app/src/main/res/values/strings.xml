@@ -14,6 +14,13 @@
     <string name="error_load">The saved game list is damaged and could not be opened. Adding a game starts a new list.</string>
     <string name="back">Back</string>
     <string name="play">Play</string>
+    <string name="section_picture">Picture</string>
+    <string name="label_sharpness">Sharpness: %1$d x %2$d</string>
+    <string name="sharpness_fast">Fast</string>
+    <string name="sharpness_balanced">Balanced</string>
+    <string name="sharpness_sharp">Sharp</string>
+    <string name="label_speed">Most pictures per second</string>
+    <string name="picture_note">For all games, from the next start. A sharper picture is slower and warms the phone more.</string>
     <string name="section_program">Program</string>
     <string name="section_plan">Chosen for this phone</string>
     <string name="section_warnings">Before you play</string>
@@ -94,7 +101,10 @@
     <string name="stop">Stop</string>
     <string name="stopping">Stopping, and writing the log…</string>
     <string name="keep_playing">Keep playing</string>
-    <string name="frames_per_second">%1$d fps</string>
+    <string name="pad_view">View</string>
+    <string name="pad_menu">Menu</string>
+    <string name="show_keyboard">Show keyboard</string>
+    <string name="show_pad">Show controller</string>
     <string name="mouse_left">Left</string>
     <string name="mouse_right">Right</string>
     <string name="mouse_wheel">Wheel\n%1$s</string>

@@ -3,6 +3,7 @@ package com.andropc.app.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.util.Log
 import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -37,14 +38,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.andropc.app.R
 import com.andropc.app.engine.PlayState
+import com.andropc.app.play.Meters
+import com.andropc.app.play.Numbers
+import com.andropc.app.play.PlaySettings
 import com.andropc.app.play.Screen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PlayScreen(
@@ -58,13 +63,17 @@ fun PlayScreen(
     var stopping by rememberSaveable { mutableStateOf(false) }
     val before = rememberSaveable { Screen.frames() }
     var frames by remember { mutableIntStateOf(Screen.frames()) }
-    var perSecond by remember { mutableIntStateOf(0) }
+    var numbers by remember { mutableStateOf<Numbers?>(null) }
+    val context = LocalContext.current
+    val settings = remember { PlaySettings(context) }
+    var keyboard by remember { mutableStateOf(settings.keyboard) }
     LaunchedEffect(Unit) {
+        val meters = withContext(Dispatchers.IO) { Meters(context.applicationContext) }
         while (true) {
             delay(1_000)
-            val now = Screen.frames()
-            perSecond = now - frames
-            frames = now
+            numbers = withContext(Dispatchers.IO) { meters.read() }
+            Log.d("AndroPC", "$numbers")
+            frames = Screen.frames()
         }
     }
 
@@ -83,13 +92,14 @@ fun PlayScreen(
                 Text(startText(state), Modifier.padding(top = 16.dp), color = Color.White)
             }
         } else {
-            if (!isTest) Controls()
-            Text(
-                stringResource(R.string.frames_per_second, perSecond),
-                Modifier.align(Alignment.TopCenter).padding(4.dp).background(Color(0x80000000)).padding(horizontal = 6.dp),
-                color = Color.White,
-                fontSize = 12.sp,
-            )
+            if (!isTest) {
+                val change = { wanted: Boolean ->
+                    keyboard = wanted
+                    settings.keyboard = wanted
+                }
+                if (keyboard) KeyboardControls(onPad = { change(false) }) else PadControls(onKeyboard = { change(true) })
+            }
+            numbers?.let { NumberBar(it, Modifier.align(Alignment.TopCenter)) }
         }
     }
     if (stopping && state !is PlayState.Ended) {

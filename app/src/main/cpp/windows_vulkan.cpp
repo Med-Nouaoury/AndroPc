@@ -26,6 +26,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "busy_threads.h"
 #include "screen_protocol.h"
 
 using screen::InputKind;
@@ -814,6 +815,8 @@ VkResult VKAPI_CALL acquireNextImage2(VkDevice device, const VkAcquireNextImageI
 }
 
 VkResult VKAPI_CALL queuePresent(VkQueue, const VkPresentInfoKHR* info) {
+    static BusyThreads& busyThreads = *new BusyThreads;
+    busyThreads.picture();
     passInputs();
     VkResult worst = VK_SUCCESS;
     for (uint32_t i = 0; i < info->swapchainCount; i++) {
