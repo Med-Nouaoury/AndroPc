@@ -4,7 +4,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development: AndroPC does not run games yet.** The first target is GTA IV (32-bit, DirectX 9).
 
-## Status: 0.2.3
+## Status: 0.2.4
 
 | Part | State |
 |---|---|
@@ -13,12 +13,12 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Game analysis: 32 or 64-bit, DirectX version, anti-cheat | Works |
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
-| Wine with 32-bit support | Starts, but has not run a Windows program yet |
+| Wine with 32-bit support | On a Galaxy S24 Ultra it runs a 64-bit and a 32-bit Windows program; the 32-bit test stopped at error handling |
 | Display, graphics, sound and input for games | Not started |
 
 The interface is in English and Arabic.
 
-On the Android emulator, which translates ARM64 code, Wine starts and then stops before it finishes creating its Windows folder. On a Galaxy S24 Ultra the Box64 test passes. With 0.2.2, Wine copied its files there and then looped forever, because a few files its installer needs had been left out. 0.2.3 includes them; it has not been tested on a phone yet.
+On the Android emulator, which translates ARM64 code, Wine starts and then stops before it finishes creating its Windows folder. On a Galaxy S24 Ultra, 0.2.3 created that folder in 15 seconds and ran a 32-bit program: calculation, threads, files and the registry passed. Then the program hung when it caused an error on purpose, because of a bug in the packaged `wowbox64`. 0.2.4 has a newer one, built from source; it has not been tested on a phone yet.
 
 ## Requirements
 
@@ -70,7 +70,8 @@ The 32-bit Windows test program is already included. To rebuild it, run `engine\
 ## Third-party parts
 
 - [Box64](https://github.com/ptitSeb/box64) 0.4.5 (MIT) translates x86_64 code to ARM64.
-- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later), with `wowbox64` for 32-bit programs. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
+- [wowbox64](https://github.com/ptitSeb/box64/tree/1ae1ea7e1b17f6a82cfafd98f76ec03537239476/wine/wow64), also from Box64 (MIT), translates 32-bit programs inside Wine. `engine/wowbox64.py` builds it.
+- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
 
 `engine/wine.py` pins the exact packages and their checksums. It removes debug data and files games do not need, and changes built-in folder paths to AndroPC's own. It does not change Wine's code.
 

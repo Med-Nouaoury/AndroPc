@@ -12,6 +12,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 BUILD = HERE / "build"
 DEBS = BUILD / "debs"
 OUT = BUILD / "wine"
+HEADERS = BUILD / "wine-headers"
 MAIN_DIR = HERE.parent / "app" / "src" / "main"
 ASSETS = MAIN_DIR / "assets" / "wine"
 PROGRAMS = MAIN_DIR / "jniLibs" / "arm64-v8a"
@@ -27,7 +28,6 @@ SKIP_NAMES = {"icudtl.dat", "wine-preloader"}  # ICU data is 30 MB and games do 
 # path in the repository, sha256
 PACKAGES = [l.split() + [base] for base, block in ((X11, """
 pool/main/h/hangover-wine/hangover-wine_11.16_aarch64.deb 2ec9527cb71d75b9ba7cd70024e170d059ffe1c599b8760d668733b7842a8c92
-pool/main/h/hangover-wowbox64/hangover-wowbox64_11.16_aarch64.deb 4c041e6c54b046e9f110472bf72a407d79ec506f60ccdfbcd06ed9a31da9024d
 """), (MAIN, """
 pool/main/f/fontconfig/fontconfig_2.18.4_aarch64.deb c0e36ace6e698259bb362925f377e0c3d728079ee124d7c3655de6900da43b10
 pool/main/libe/libexpat/libexpat_2.11.0_aarch64.deb ac744cb7cd047997da4410ca11d356ca9c952aa474b14a0032414d5677e0fbf1
@@ -208,6 +208,10 @@ def main():
     with cf.ThreadPoolExecutor(6) as pool:
         for deb in debs:
             for tar, m in members(deb):
+                if m.isfile() and m.name.startswith(WINE + "include/wine/") and not m.name.endswith(".idl"):
+                    header = HEADERS / m.name[len(WINE + "include/wine/"):]
+                    header.parent.mkdir(parents=True, exist_ok=True)
+                    header.write_bytes(tar.extractfile(m).read())
                 rel = place(m.name)
                 if rel is None or m.isdir():
                     continue
@@ -232,6 +236,8 @@ def main():
     shutil.move(OUT / "bin/wineserver", PROGRAMS / "libwineserver.so")
     (OUT / "lib/wine/aarch64-unix/wine").unlink()
     build([str(HERE / "winestart.c"), "-fPIE", "-pie", "-rdynamic", "-ldl"], PROGRAMS / "libwinestart.so")
+    subprocess.run([sys.executable, "-I", str(HERE / "wowbox64.py"), str(HEADERS)], check=True)
+    shutil.copyfile(BUILD / "wowbox64.dll", OUT / "lib/wine/aarch64-windows/wowbox64.dll")
     (OUT / "fonts.conf").write_text(FONTS, newline="\n")
     # Wine asks for this library by name, but Android has had its functions itself since version 9.
     empty = BUILD / "empty.c"

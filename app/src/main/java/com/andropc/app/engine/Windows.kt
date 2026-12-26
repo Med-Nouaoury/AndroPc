@@ -45,7 +45,7 @@ class Windows(private val context: Context) {
                         add(Step("create the Windows folder", FIRST_RUN_SECONDS, "wineboot.exe", "--init"))
                         add(Step("64-bit program", 60, "cmd.exe", "/c", "ver"))
                     }
-                    add(Step("32-bit program", 60, program.path))
+                    add(Step("32-bit program", 60, program.path, debug = ",+seh"))
                 }
                 val log = StringBuilder(describePhone())
                 for (step in steps) {
@@ -67,12 +67,13 @@ class Windows(private val context: Context) {
         }
     }
 
-    private class Step(val name: String, val timeoutSeconds: Long, vararg val command: String)
+    /** [debug] adds to what Wine writes in the log. */
+    private class Step(val name: String, val timeoutSeconds: Long, vararg val command: String, val debug: String = "")
 
     private fun run(step: Step): ProgramRun {
         home.mkdirs()
         drive.mkdirs()
-        return ProgramRun.start(listOf(File(unix, "wine").path) + step.command, home, environment(), step.timeoutSeconds)
+        return ProgramRun.start(listOf(File(unix, "wine").path) + step.command, home, environment(step.debug), step.timeoutSeconds)
     }
 
     private fun describePhone() = "AndroPC ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, " +
@@ -94,7 +95,7 @@ class Windows(private val context: Context) {
         ProgramRun.start(listOf(File(wine, "bin/wineserver").path, "-k"), home, environment(), 10)
     }
 
-    private fun environment() = mapOf(
+    private fun environment(debug: String = "") = mapOf(
         "HOME" to home.path,
         "TMPDIR" to temp.path,
         "USER" to "player",
@@ -103,7 +104,7 @@ class Windows(private val context: Context) {
         "FONTCONFIG_FILE" to File(wine, "fonts.conf").path,
         // Which translator runs 32-bit programs.
         "HODLL" to "wowbox64.dll",
-        "WINEDEBUG" to "err+all,fixme-all,+seh,+timestamp,+pid",
+        "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // .NET, web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d",
     )
