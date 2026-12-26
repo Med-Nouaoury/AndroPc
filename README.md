@@ -4,7 +4,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development: AndroPC does not run games yet.** The first target is GTA IV (32-bit, DirectX 9).
 
-## Status: 0.2.2
+## Status: 0.2.3
 
 | Part | State |
 |---|---|
@@ -18,7 +18,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 The interface is in English and Arabic.
 
-On the Android emulator, which translates ARM64 code, Wine starts and then stops before it finishes creating its Windows folder. On a Galaxy S24 Ultra the Box64 test passes. With 0.2.1, Wine got further there but did not finish creating its Windows folder within 5 minutes. 0.2.2 lets Wine create windows without a screen and reports what was still running; it has not been tested on a phone yet.
+On the Android emulator, which translates ARM64 code, Wine starts and then stops before it finishes creating its Windows folder. On a Galaxy S24 Ultra the Box64 test passes. With 0.2.2, Wine copied its files there and then looped forever, because a few files its installer needs had been left out. 0.2.3 includes them; it has not been tested on a phone yet.
 
 ## Requirements
 

@@ -103,7 +103,7 @@ class Windows(private val context: Context) {
         "FONTCONFIG_FILE" to File(wine, "fonts.conf").path,
         // Which translator runs 32-bit programs.
         "HODLL" to "wowbox64.dll",
-        "WINEDEBUG" to "err+all,fixme-all,+seh,+process,+timestamp,+pid",
+        "WINEDEBUG" to "err+all,fixme-all,+seh,+timestamp,+pid",
         // .NET, web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d",
     )

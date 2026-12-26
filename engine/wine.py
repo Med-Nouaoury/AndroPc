@@ -6,7 +6,7 @@ data, and packs the result into the app:
   app/src/main/jniLibs/arm64-v8a      the two programs Android must be able to start
 Run: python -I engine/wine.py
 """
-import concurrent.futures as cf, glob, hashlib, io, lzma, os, pathlib, shutil, subprocess, sys, tarfile, threading, urllib.request
+import concurrent.futures as cf, glob, hashlib, io, lzma, os, pathlib, re, shutil, subprocess, sys, tarfile, threading, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 BUILD = HERE / "build"
@@ -21,7 +21,7 @@ X11 = "https://packages.termux.dev/apt/termux-x11/"
 USR = "./data/data/com.termux/files/usr/"
 WINE = USR + "opt/hangover-wine/"
 STRIP_TYPES = (".dll", ".exe", ".sys", ".drv", ".ocx", ".cpl", ".acm", ".ax", ".com", ".so")
-SKIP_TYPES = (".a", ".dll16", ".exe16", ".drv16", ".mod16", ".vxd", ".winmd")
+SKIP_TYPES = (".a", ".dll16", ".exe16", ".drv16", ".mod16", ".vxd")
 SKIP_NAMES = {"icudtl.dat", "wine-preloader"}  # ICU data is 30 MB and games do not use it
 
 # path in the repository, sha256
@@ -162,6 +162,30 @@ def pack():
     (ASSETS / "version").write_text(f"{version} {len(files)} {PARTS}")
 
 
+def check_setup():
+    """Wine's first run copies the files that wine.inf lists, and tries forever when one is missing."""
+    text = (OUT / "share/wine/wine.inf").read_text(encoding="utf-8")
+    sections, lines = {}, []
+    for line in text.splitlines():
+        line = line.split(";")[0].strip()
+        if line.startswith("["):
+            lines = sections.setdefault(line[1:-1].lower(), [])
+        elif line:
+            lines.append(line)
+    wanted = set()
+    for names in re.findall(r"(?mi)^CopyFiles=(.*)$", text):
+        for name in names.split(","):
+            for line in sections[name.strip().lower()]:
+                file, *source = [part.strip() for part in line.split(",")]
+                # "@..." is a resource inside another file; a missing one is only skipped.
+                if not (source and source[0].startswith('"@')):
+                    wanted.add((source[0] if source and source[0] else file).lower())
+    assert len(wanted) > 50, "wine.inf was not understood"
+    missing = wanted - {f.name.lower() for f in OUT.rglob("*")}
+    if missing:
+        sys.exit(f"wine.inf needs files that are left out: {sorted(missing)}")
+
+
 def main():
     DEBS.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(OUT, ignore_errors=True)
@@ -218,6 +242,7 @@ def main():
         files = [f for f in d.iterdir() if f.is_file()]
         if files:
             print(f"{sum(f.stat().st_size for f in files) / 2**20:8.1f} MB {len(files):5} {d.relative_to(OUT).as_posix()}")
+    check_setup()
     pack()
     shutil.rmtree(OUT)
     print("packed:", sum(f.stat().st_size for f in ASSETS.iterdir()) >> 20, "MB", (ASSETS / "version").read_text())
