@@ -4,7 +4,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development: AndroPC does not run games yet.** The first target is GTA IV (32-bit, DirectX 9).
 
-## Status: 0.2.0
+## Status: 0.2.1
 
 | Part | State |
 |---|---|
@@ -18,7 +18,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 The interface is in English and Arabic.
 
-On the Android emulator, which translates ARM64 code, Wine starts and then stops before it finishes creating its Windows folder. The result on a real phone is not known yet.
+On the Android emulator, which translates ARM64 code, Wine starts and then stops before it finishes creating its Windows folder. On a Galaxy S24 Ultra, 0.2.0 got further and then crashed because the font library was missing. 0.2.1 adds that library; it has not been tested on a phone yet.
 
 ## Requirements
 
@@ -70,7 +70,7 @@ The 32-bit Windows test program is already included. To rebuild it, run `engine\
 ## Third-party parts
 
 - [Box64](https://github.com/ptitSeb/box64) 0.4.5 (MIT) translates x86_64 code to ARM64.
-- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later), with `wowbox64` for 32-bit programs. It comes from [Termux packages](https://github.com/termux/termux-packages), together with FreeType, libpng, zlib, bzip2 and Brotli.
+- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later), with `wowbox64` for 32-bit programs. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
 
 `engine/wine.py` pins the exact packages and their checksums. It removes debug data and files games do not need, and changes built-in folder paths to AndroPC's own. It does not change Wine's code.
 

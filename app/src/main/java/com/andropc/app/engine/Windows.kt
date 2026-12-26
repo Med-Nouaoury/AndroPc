@@ -30,39 +30,45 @@ class Windows(private val context: Context) {
     /** Runs a small 32-bit Windows program that checks its own results. Blocks for up to minutes the first time. */
     fun selfTest(onProgress: (EngineTest) -> Unit): EngineTest {
         if (!File(programs, "libwinestart.so").exists()) return EngineTest.NotOnThisCpu
-        return try {
+        try {
             install { onProgress(EngineTest.Installing(it)) }
             onProgress(EngineTest.Running)
             val program = context.unpackAsset("engine/wintest.exe", File(home, "wintest.exe"))
             try {
                 // Separate steps, so that the log shows how far a phone gets.
-                val log = StringBuilder(describePhone())
-                if (!ready.exists()) {
-                    drive.deleteRecursively()
-                    log.step("create the Windows folder", run(FIRST_RUN_SECONDS, "wineboot.exe", "--init"))
-                    log.step("64-bit program", run(60, "cmd.exe", "/c", "ver"))
+                val steps = buildList {
+                    if (!ready.exists()) {
+                        drive.deleteRecursively()
+                        add(Step("create the Windows folder", FIRST_RUN_SECONDS, "wineboot.exe", "--init"))
+                        add(Step("64-bit program", 60, "cmd.exe", "/c", "ver"))
+                    }
+                    add(Step("32-bit program", 60, program.path))
                 }
-                val test = run(60, program.path)
-                log.step("32-bit program", test)
-                val result = ProgramRun(test.exitCode, test.milliseconds, log.toString()).judge()
-                if (result is EngineTest.Passed) ready.writeText("")
-                result
+                val log = StringBuilder(describePhone())
+                for (step in steps) {
+                    val run = run(step)
+                    log.append("== ${step.name}: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n")
+                    log.append(run.output)
+                    val last = step === steps.last()
+                    val result = ProgramRun(run.exitCode, run.milliseconds, log.toString()).judge()
+                    if (last && result is EngineTest.Passed) ready.writeText("")
+                    if (last || run.exitCode != 0) return result
+                }
+                error("the last step always returns")
             } finally {
                 stopAll()
             }
         } catch (e: IOException) {
-            EngineTest.Failed(e.stackTraceToString())
+            return EngineTest.Failed(e.stackTraceToString())
         }
     }
 
-    private fun run(timeoutSeconds: Long, vararg command: String): ProgramRun {
+    private class Step(val name: String, val timeoutSeconds: Long, vararg val command: String)
+
+    private fun run(step: Step): ProgramRun {
         home.mkdirs()
         drive.mkdirs()
-        return ProgramRun.start(listOf(File(unix, "wine").path) + command, home, environment(), timeoutSeconds)
-    }
-
-    private fun StringBuilder.step(name: String, run: ProgramRun) {
-        append("== $name: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n").append(run.output)
+        return ProgramRun.start(listOf(File(unix, "wine").path) + step.command, home, environment(), step.timeoutSeconds)
     }
 
     private fun describePhone() = "AndroPC ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, " +
@@ -80,6 +86,7 @@ class Windows(private val context: Context) {
         "USER" to "player",
         "LC_ALL" to "en_US.UTF-8",
         "WINEPREFIX" to drive.path,
+        "FONTCONFIG_FILE" to File(wine, "fonts.conf").path,
         // Which translator runs 32-bit programs.
         "HODLL" to "wowbox64.dll",
         "WINEDEBUG" to "err+all,fixme-all,+seh",

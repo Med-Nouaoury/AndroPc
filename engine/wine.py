@@ -29,6 +29,8 @@ PACKAGES = [l.split() + [base] for base, block in ((X11, """
 pool/main/h/hangover-wine/hangover-wine_11.16_aarch64.deb 2ec9527cb71d75b9ba7cd70024e170d059ffe1c599b8760d668733b7842a8c92
 pool/main/h/hangover-wowbox64/hangover-wowbox64_11.16_aarch64.deb 4c041e6c54b046e9f110472bf72a407d79ec506f60ccdfbcd06ed9a31da9024d
 """), (MAIN, """
+pool/main/f/fontconfig/fontconfig_2.18.4_aarch64.deb c0e36ace6e698259bb362925f377e0c3d728079ee124d7c3655de6900da43b10
+pool/main/libe/libexpat/libexpat_2.11.0_aarch64.deb ac744cb7cd047997da4410ca11d356ca9c952aa474b14a0032414d5677e0fbf1
 pool/main/f/freetype/freetype_2.15.0_aarch64.deb fe217807b22aa40029874eb1d9e01b89a01b5f1e4f0556c4de9c8e83c4db4256
 pool/main/libb/libbz2/libbz2_1.0.8-8_aarch64.deb 4335d7f060650b0aabef545d1334c2f9f280223d5962e13c24a00ec934b794ba
 pool/main/libp/libpng/libpng_1.6.59_aarch64.deb 32d61f0b1a60cf7283aa3a80e288737493df2c6b84c8c749606b77c94a10f2b2
@@ -116,6 +118,16 @@ def repath(data):
     return data
 
 
+# Wine crashes when fontconfig is missing. It only needs to know Wine's own fonts.
+FONTS = """<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <dir>/data/data/com.andropc.app/files/wine/share/wine/fonts</dir>
+  <cachedir>/data/data/com.andropc.app/cache/fontconfig</cachedir>
+</fontconfig>
+"""
+
+
 def build(arguments, target):
     clang = tool("clang.exe") if os.name == "nt" else tool("clang")
     subprocess.run([clang, "--target=aarch64-linux-android28", "-O2", "-Wall", "-Wextra", "-Werror", "-s",
@@ -196,6 +208,7 @@ def main():
     shutil.move(OUT / "bin/wineserver", PROGRAMS / "libwineserver.so")
     (OUT / "lib/wine/aarch64-unix/wine").unlink()
     build([str(HERE / "winestart.c"), "-fPIE", "-pie", "-rdynamic", "-ldl"], PROGRAMS / "libwinestart.so")
+    (OUT / "fonts.conf").write_text(FONTS, newline="\n")
     # Wine asks for this library by name, but Android has had its functions itself since version 9.
     empty = BUILD / "empty.c"
     empty.write_text("")
