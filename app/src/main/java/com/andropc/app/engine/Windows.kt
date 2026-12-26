@@ -39,6 +39,9 @@ class Windows(private val context: Context) {
                 val steps = buildList {
                     if (!ready.exists()) {
                         drive.deleteRecursively()
+                        drive.mkdirs()
+                        // Nothing shows Wine's windows yet; without this it refuses to create any.
+                        File(drive, "user.reg").writeText(NO_SCREEN)
                         add(Step("create the Windows folder", FIRST_RUN_SECONDS, "wineboot.exe", "--init"))
                         add(Step("64-bit program", 60, "cmd.exe", "/c", "ver"))
                     }
@@ -49,6 +52,7 @@ class Windows(private val context: Context) {
                     val run = run(step)
                     log.append("== ${step.name}: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n")
                     log.append(run.output)
+                    if (run.exitCode == null) log.append(describeStop())
                     val last = step === steps.last()
                     val result = ProgramRun(run.exitCode, run.milliseconds, log.toString()).judge()
                     if (last && result is EngineTest.Passed) ready.writeText("")
@@ -75,6 +79,16 @@ class Windows(private val context: Context) {
         "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, Linux ${System.getProperty("os.version")}, " +
         "page ${Os.sysconf(OsConstants._SC_PAGESIZE)}\n"
 
+    /** What was still going on when a step ran out of time. Call before [stopAll]. */
+    private fun describeStop() = buildString {
+        for (folder in listOf("system32", "syswow64")) {
+            val files = File(drive, "drive_c/windows/$folder").listFiles().orEmpty()
+            val age = files.maxOfOrNull { it.lastModified() }?.let { (System.currentTimeMillis() - it) / 1000 }
+            append("$folder: ${files.size} files, newest ${age ?: "-"} s ago\n")
+        }
+        for (process in runningPrograms()) append(process).append('\n')
+    }
+
     /** Ends every Windows program, including helpers that stay in the background. */
     private fun stopAll() {
         ProgramRun.start(listOf(File(wine, "bin/wineserver").path, "-k"), home, environment(), 10)
@@ -89,7 +103,7 @@ class Windows(private val context: Context) {
         "FONTCONFIG_FILE" to File(wine, "fonts.conf").path,
         // Which translator runs 32-bit programs.
         "HODLL" to "wowbox64.dll",
-        "WINEDEBUG" to "err+all,fixme-all,+seh",
+        "WINEDEBUG" to "err+all,fixme-all,+seh,+process,+timestamp,+pid",
         // .NET, web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d",
     )
@@ -144,5 +158,13 @@ class Windows(private val context: Context) {
     private companion object {
         // The first run also builds the Windows folder, which copies hundreds of files.
         const val FIRST_RUN_SECONDS = 300L
+
+        val NO_SCREEN = """
+            WINE REGISTRY Version 2
+
+            [Software\\Wine\\Drivers]
+            "Graphics"="null"
+
+        """.trimIndent()
     }
 }

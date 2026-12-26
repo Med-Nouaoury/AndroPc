@@ -5,6 +5,50 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
+/** Keeps the start and the end of what a program prints; a program that hangs says why at the end. */
+class ProgramLog(private val half: Int = 32 * 1024) {
+    private val start = StringBuilder()
+    private val end = ArrayDeque<String>()
+    private var endLength = 0
+    private var skipped = 0
+
+    @Synchronized
+    fun add(line: String) {
+        if (end.isEmpty() && start.length + line.length < half) {
+            start.append(line).append('\n')
+            return
+        }
+        end.addLast(line)
+        endLength += line.length + 1
+        while (endLength > half && end.size > 1) {
+            endLength -= end.removeFirst().length + 1
+            skipped++
+        }
+    }
+
+    @Synchronized
+    override fun toString() = buildString {
+        append(start)
+        if (skipped > 0) append("... $skipped lines left out ...\n")
+        end.forEach { append(it).append('\n') }
+    }
+}
+
+/** The app's own processes: name, state (R = busy, S = waiting) and processor time used. */
+fun runningPrograms(): List<String> = File("/proc").listFiles().orEmpty()
+    .filter { it.name.all(Char::isDigit) && it.name != android.os.Process.myPid().toString() }
+    .mapNotNull { process ->
+        try {
+            val name = File(process, "cmdline").readText().replace('\u0000', ' ').trim()
+            // After the name in brackets: state, then user and system time as the 12th and 13th values.
+            val stat = File(process, "stat").readText().substringAfterLast(')').trim().split(' ')
+            val seconds = (stat[11].toLong() + stat[12].toLong()) / 100.0
+            "running: ${process.name} $name, state ${stat[0]}, $seconds s"
+        } catch (_: IOException) {
+            null // It ended meanwhile, or belongs to another app.
+        }
+    }
+
 /** How a program ended. [exitCode] is null when it had to be stopped. */
 class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String) {
     /** The test programs exit with 0 and print result=ok only when all their checks pass. */
@@ -16,7 +60,6 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
     }
 
     companion object {
-        private const val MAX_LOG = 64 * 1024
 
         /** Runs a program and collects what it prints. Blocks. */
         @Throws(IOException::class)
@@ -26,12 +69,10 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
             val start = System.nanoTime()
             val process = builder.start()
             process.outputStream.close()
-            val output = StringBuffer()
+            val output = ProgramLog()
             val reader = thread {
                 try {
-                    process.inputStream.bufferedReader().forEachLine {
-                        if (output.length < MAX_LOG) output.append(it).append('\n')
-                    }
+                    process.inputStream.bufferedReader().forEachLine(output::add)
                 } catch (_: IOException) {
                     // The stream closes when the process is killed.
                 }
