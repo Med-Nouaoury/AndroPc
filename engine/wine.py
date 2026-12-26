@@ -5,7 +5,7 @@ data, and packs the result into the app:
   app/src/main/assets/wine/*.tar.xz   Wine and the graphics driver for Adreno chips (Mesa's Turnip),
                                       unpacked by the app on first use
   app/src/main/assets/dxvk            DXVK, which turns DirectX 9 into Vulkan
-  app/src/main/jniLibs/arm64-v8a      the two programs Android must be able to start
+  app/src/main/jniLibs/arm64-v8a      the programs Android must be able to start
 Run: python -I engine/wine.py        (or "python -I engine/wine.py dxvk" for DXVK alone)
 """
 import concurrent.futures as cf, glob, hashlib, io, lzma, os, pathlib, re, shutil, subprocess, sys, tarfile, threading, urllib.request
@@ -137,18 +137,6 @@ def repath(data):
             data = data[:start] + data[start:end].replace(old, new).ljust(end - start, b"\0") + data[end:]
             start = data.find(old)
     return data
-
-
-def free_cores(server):
-    """Lets Android choose the processor core for every thread.
-
-    Old games tie their busiest thread to core 0. On a PC all cores are equal, but on a phone core 0
-    is one of the slowest. Wine's server carries that out with sched_setaffinity(thread, size, cores).
-    sched_getaffinity takes the same arguments and changes nothing, so the game is told it worked.
-    """
-    data = server.read_bytes()
-    assert data.count(b"\0sched_getaffinity\0"), server
-    server.write_bytes(data.replace(b"\0sched_setaffinity\0", b"\0sched_getaffinity\0"))
 
 
 # Wine crashes when fontconfig is missing. It only needs to know Wine's own fonts.
@@ -316,8 +304,8 @@ def main():
             if source.exists() and not target.exists():
                 shutil.copyfile(source, target)
     PROGRAMS.mkdir(parents=True, exist_ok=True)
-    shutil.move(OUT / "bin/wineserver", PROGRAMS / "libwineserver.so")
-    free_cores(PROGRAMS / "libwineserver.so")
+    (OUT / "bin/wineserver").unlink()
+    subprocess.run([sys.executable, "-I", str(HERE / "quickwait.py")], check=True)
     (OUT / "lib/wine/aarch64-unix/wine").unlink()
     build([str(HERE / "winestart.c"), "-fPIE", "-pie", "-rdynamic", "-ldl"], PROGRAMS / "libwinestart.so")
     subprocess.run([sys.executable, "-I", str(HERE / "wowbox64.py"), str(HEADERS)], check=True)

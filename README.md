@@ -2,9 +2,9 @@
 
 An Android app for running Windows PC games. The app is written from scratch; the engine underneath is built on open-source parts such as Wine and Box64.
 
-> **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra, but slowly. No other game or phone has been tried yet.
+> **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. No other game or phone has been tried yet.
 
-## Status: 0.3.4
+## Status: 0.3.5
 
 | Part | State |
 |---|---|
@@ -14,7 +14,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
 | Wine with 32-bit support | Works on a Galaxy S24 Ultra |
-| GTA IV | On a Galaxy S24 Ultra it opens, starts a new game, and the first mission can be driven. Menus run at 60 pictures per second, the first streets at about 22 to 28, at 1024x768 |
+| GTA IV | On a Galaxy S24 Ultra it opens, starts a new game, and the first mission can be driven. Menus run at 60 pictures per second, the start of the first mission at about 40 to 50, at 1024x768. A hot phone slows its processor down, and the game with it |
 | Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture is 4:3, and some keys the game asks for have no button yet |
 | Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
 | Game controllers | Not started |
@@ -22,6 +22,10 @@ An Android app for running Windows PC games. The app is written from scratch; th
 The interface is in English and Arabic.
 
 The **Play** button is limited to 32-bit DirectX 9 games, and 32-bit programs that open them, on Adreno chips. Wine cannot run on the Android emulator, so games can only be tested on a phone.
+
+### How threads wait
+
+A game's threads wait for each other thousands of times per second. Wine asks a separate process, its server, each time. Newer PC kernels have a device for this (`/dev/ntsync`), but Android does not. AndroPC changes Wine so that these objects live in memory shared by all programs, and a thread calls the kernel only when it really has to sleep (`engine/quickwait.h`). On a Galaxy S24 Ultra, the same room in GTA IV went from about 31 to about 60 pictures per second, and over a run of several minutes the server's use of the processor fell from about 40% to about 2% of one core. To compare, put `ANDROPC_SLOW_WAIT=1` in the settings file described under Building.
 
 ## Requirements
 
@@ -50,6 +54,8 @@ bash engine/build.sh
 python -I engine/wine.py
 ```
 
+`wine.py` also builds the two changed parts of Wine from its source. After a change in `quickwait.h`, `python -I engine/quickwait.py` is enough. `engine/quickwait_test.c` checks it with many threads; run it on a phone.
+
 Then build the app, in PowerShell:
 
 ```powershell
@@ -66,7 +72,7 @@ To look for a fault in a game, a debug build reads `files/home/settings.txt` in 
 
 | Folder | Purpose |
 |---|---|
-| `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), and the test programs |
+| `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), quick waiting (`quickwait.h`), and the test programs |
 | `app/src/main/cpp` | Vulkan check, the Vulkan and sound libraries that Wine uses (`windows_vulkan.cpp`, `windows_audio.cpp`), and the screen that shows its pictures (`screen.cpp`) |
 | `app/src/main/java/com/andropc/app/device` | Phone report and verdict |
 | `app/src/main/java/com/andropc/app/engine` | Runs PC programs through Box64 and Windows programs through Wine |
@@ -82,7 +88,7 @@ To look for a fault in a game, a debug build reads `files/home/settings.txt` in 
 - [wowbox64](https://github.com/ptitSeb/box64/tree/1ae1ea7e1b17f6a82cfafd98f76ec03537239476/wine/wow64), also from Box64 (MIT), translates 32-bit programs inside Wine. `engine/wowbox64.py` builds it.
 - [Mesa's Turnip](https://docs.mesa3d.org/drivers/freedreno.html) (MIT) is the Vulkan driver for Adreno chips, packaged by Termux together with the libraries it needs.
 - [DXVK](https://github.com/doitsujin/dxvk) 3.2.1 (zlib license) turns DirectX 9 into Vulkan.
-- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
+- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). `engine/quickwait.py` holds AndroPC's changes to its source, under the same licence, and `engine/wine.py` changes paths in the packaged files. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
 
 `engine/wine.py` pins the exact packages and their checksums. It removes debug data and files games do not need, and changes built-in folder paths to AndroPC's own. It does not change Wine's code.
 

@@ -259,6 +259,8 @@ class Windows(private val context: Context) {
         // Android starts programs only from the app's own library folder, which moves on every update.
         link(File(unix, "wine"), File(programs, "libwinestart.so"))
         link(File(wine, "bin/wineserver"), File(programs, "libwineserver.so"))
+        // Belongs to that wineserver, see engine/quickwait.h. Wine finds its folder through this file, so no link.
+        File(programs, "libwinentdll.so").copyTo(File(unix, "ntdll.so"), overwrite = true)
         return version
     }
 
