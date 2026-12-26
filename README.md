@@ -4,7 +4,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development: AndroPC does not run games yet.** The first target is GTA IV (32-bit, DirectX 9).
 
-## Status: 0.3.0
+## Status: 0.3.1
 
 | Part | State |
 |---|---|
@@ -13,13 +13,13 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Game analysis: 32 or 64-bit, DirectX version, anti-cheat | Works |
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
-| Wine with 32-bit support | On a Galaxy S24 Ultra it runs a 64-bit and a 32-bit Windows program; every check passed except division by zero, which 0.3.0 changes |
-| Display, touch controls and DirectX 9 for games | New in 0.3.0, not tested on a phone yet |
+| Wine with 32-bit support | On a Galaxy S24 Ultra it runs a 64-bit and a 32-bit Windows program; every check passed except division by zero. The change for it is not confirmed on a phone yet |
+| Display, touch controls and DirectX 9 for games | Not confirmed on a phone yet: 0.3.0 stopped earlier, while making the Windows folder. 0.3.1 changes how that is done |
 | Sound and game controllers | Not started |
 
 The interface is in English and Arabic.
 
-0.3.0 is the first version with a **Play** button that does something. It is limited to 32-bit DirectX 9 games on Adreno chips, and no game has been confirmed to run yet. On the Android emulator the new display was tested with a small Vulkan program, but not with Wine, which cannot run there. The DirectX 9 test program and DXVK were tested together on a PC.
+The **Play** button is limited to 32-bit DirectX 9 games on Adreno chips, and no game has been confirmed to run yet. On the Android emulator the new display was tested with a small Vulkan program, but not with Wine, which cannot run there. The DirectX 9 test program and DXVK were tested together on a PC.
 
 ## Requirements
 

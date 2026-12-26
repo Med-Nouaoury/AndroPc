@@ -24,6 +24,12 @@ class Windows(private val context: Context) {
 
     /** Holds the version of Wine that made [drive]. Without it a half-made folder is thrown away. */
     private val ready = File(drive, "andropc-ready")
+
+    /** Holds 1 when 32-bit programs work with errors for division by zero, otherwise 0. */
+    private val division = File(drive, "andropc-division")
+
+    /** The name under which Wine looks for Vulkan. */
+    private val graphicsLibrary = File(wine, "lib/libvulkan.so.1")
     private val home = File(context.filesDir, "home")
     private val unix = File(wine, "lib/wine/aarch64-unix")
     private val programs = File(context.applicationInfo.nativeLibraryDir)
@@ -34,10 +40,9 @@ class Windows(private val context: Context) {
         if (!available) return@synchronized EngineTest.NotOnThisCpu
         val log = StringBuilder(describePhone())
         try {
-            val failed = prepare(log) { onProgress(if (it is PlayState.Installing) EngineTest.Installing(it.percent) else EngineTest.Running) }
+            val last = prepare(log) { onProgress(if (it is PlayState.Installing) EngineTest.Installing(it.percent) else EngineTest.Running) }
                 ?: run(Step("64-bit program", 60, "cmd.exe", "/c", "ver"), log).takeIf { it.exitCode != 0 }
-            val program = context.unpackAsset("engine/wintest.exe", File(home, "wintest.exe"))
-            val last = failed ?: run(Step("32-bit program", 60, program.path), log)
+                ?: check32Bit(log)
             ProgramRun(last.exitCode, last.milliseconds, log.toString()).judge()
         } catch (e: IOException) {
             EngineTest.Failed("$log${e.stackTraceToString()}")
@@ -48,17 +53,24 @@ class Windows(private val context: Context) {
 
     /** Runs a small program that draws with DirectX 9 and checks its own picture. */
     fun graphicsTest(onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
+        // Apart from the graphics, so that the log tells which of the two has a problem.
+        val simple = check32Bit(log)
+        if (stopReport != null) return@play simple
         val program = context.unpackAsset("engine/gfxtest.exe", File(home, "gfxtest.exe"))
-        run(Step("DirectX 9 program", 120, program.path), log)
+        run(Step("DirectX 9 program", 60, program.path, graphics = true, debug = ",+loaddll"), log)
     }
 
-    /** Runs a game until it ends or [stopAll] is called. [program] is inside [folder], with / between the names. */
+    /** Runs a game until it ends or [stop] is called. [program] is inside [folder], with / between the names. */
     fun play(folder: File, program: String, onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
         link(File(drive, "dosdevices/$GAME_DRIVE"), folder)
         val path = "$GAME_DRIVE\\${program.replace('/', '\\')}"
         val file = File(folder, program)
         log.append("$file, ${file.length()} bytes\n")
-        run(Step("game", DAY_SECONDS, path, folder = file.parentFile!!, debug = ",+loaddll"), log).also {
+        if (!division.exists()) {
+            val simple = check32Bit(log)
+            if (stopReport != null) return@play simple
+        }
+        run(Step("game", DAY_SECONDS, path, folder = file.parentFile!!, graphics = true, debug = ",+loaddll"), log).also {
             // Some games start through a small program that hands over to the real one.
             while (runningPrograms().any { it.contains("$GAME_DRIVE\\", ignoreCase = true) }) Thread.sleep(1_000)
         }
@@ -69,14 +81,19 @@ class Windows(private val context: Context) {
         if (!available) return@synchronized PlayState.Ended(false, "${log}the engine needs an ARM64 processor")
         try {
             if (!Screen.listen(screen.path)) throw IOException("the screen could not start")
+            stopReport = null
             var last = prepare(log, onProgress)
             if (last == null) {
+                // Windows looks for the graphics chip when it starts, so it has to start again with the graphics library.
+                stopAll()
+                link(graphicsLibrary, File(programs, "libwindowsvulkan.so"))
                 File(wine, "dxvk/d3d9.dll").copyTo(File(drive, "drive_c/windows/syswow64/d3d9.dll"), overwrite = true)
                 onProgress(PlayState.Starting)
                 val before = Screen.frames()
                 last = program(log)
                 log.append("pictures shown: ${Screen.frames() - before}\n")
             }
+            stopReport?.let { log.append("stopped by the player, before that:\n").append(it) }
             PlayState.Ended(ProgramRun(last.exitCode, last.milliseconds, log.toString()).judge() is EngineTest.Passed, log.toString())
         } catch (e: IOException) {
             PlayState.Ended(false, "$log${e.stackTraceToString()}")
@@ -85,11 +102,33 @@ class Windows(private val context: Context) {
         }
     }
 
+    /**
+     * Runs the 32-bit test program with errors for division by zero turned on. If it fails that way,
+     * it runs again without them, and programs then also go without.
+     */
+    private fun check32Bit(log: StringBuilder): ProgramRun {
+        val program = context.unpackAsset("engine/wintest.exe", File(home, "wintest.exe"))
+        division.writeText("1")
+        val run = run(Step("32-bit program", 30, program.path), log)
+        if (run.judge() is EngineTest.Passed) return run
+        if (stopReport != null) {
+            // Ended by the player, which says nothing about the program.
+            division.delete()
+            return run
+        }
+        if (run.exitCode == null) stopAll()
+        division.writeText("0")
+        run(Step("32-bit program without division errors", 30, program.path), log)
+        return run
+    }
+
     private val available get() = File(programs, "libwinestart.so").exists()
 
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
     private fun prepare(log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
         val version = install { onProgress(PlayState.Installing(it)) }
+        // Making the folder needs no graphics, and is known to work without them.
+        graphicsLibrary.delete()
         if (ready.exists() && ready.readText() == version) return null
         onProgress(PlayState.MakingWindows)
         val step = if (ready.exists()) {
@@ -113,13 +152,14 @@ class Windows(private val context: Context) {
         val timeoutSeconds: Long,
         vararg val command: String,
         val folder: File = home,
+        val graphics: Boolean = false,
         val debug: String = "",
     )
 
     private fun run(step: Step, log: StringBuilder): ProgramRun {
         home.mkdirs()
         val run = ProgramRun.start(
-            listOf(File(unix, "wine").path) + step.command, step.folder, environment(step.debug), step.timeoutSeconds,
+            listOf(File(unix, "wine").path) + step.command, step.folder, environment(step.graphics, step.debug), step.timeoutSeconds,
         )
         log.append("== ${step.name}: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n")
         log.append(run.output)
@@ -141,12 +181,20 @@ class Windows(private val context: Context) {
         for (process in runningPrograms()) append(process).append('\n')
     }
 
+    /** Ends the program at the player's wish. The log then says what was going on. */
+    fun stop() {
+        stopReport = describeStop()
+        stopAll()
+    }
+
+    @Volatile private var stopReport: String? = null
+
     /** Ends every Windows program, including helpers that stay in the background. */
-    fun stopAll() {
+    private fun stopAll() {
         if (File(wine, "bin/wineserver").exists()) ProgramRun.start(listOf(File(wine, "bin/wineserver").path, "-k"), home, environment(), 10)
     }
 
-    private fun environment(debug: String = "") = mapOf(
+    private fun environment(graphics: Boolean = false, debug: String = "") = mapOf(
         "HOME" to home.path,
         "TMPDIR" to temp.path,
         "USER" to "player",
@@ -156,7 +204,7 @@ class Windows(private val context: Context) {
         // Which translator runs 32-bit programs.
         "HODLL" to "wowbox64.dll",
         // Programs expect an error when they divide by zero; ARM processors just answer 0.
-        "BOX64_DYNAREC_DIV0" to "1",
+        "BOX64_DYNAREC_DIV0" to if (division.exists()) division.readText() else "0",
         // Read by windows_vulkan.cpp.
         "ANDROPC_SCREEN" to screen.path,
         "ANDROPC_VULKAN" to File(wine, "lib/libvulkan_freedreno.so").path,
@@ -165,7 +213,7 @@ class Windows(private val context: Context) {
         "DXVK_LOG_PATH" to "none",
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // .NET, web pages, menus and the crash window are not part of the app.
-        "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d;d3d9=n",
+        "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d" + if (graphics) ";d3d9=n" else "",
     )
 
     /** Returns the version of Wine. */
@@ -182,7 +230,6 @@ class Windows(private val context: Context) {
         // Android starts programs only from the app's own library folder, which moves on every update.
         link(File(unix, "wine"), File(programs, "libwinestart.so"))
         link(File(wine, "bin/wineserver"), File(programs, "libwineserver.so"))
-        link(File(wine, "lib/libvulkan.so.1"), File(programs, "libwindowsvulkan.so"))
         return version
     }
 
@@ -223,7 +270,7 @@ class Windows(private val context: Context) {
         val oneAtATime = Any()
 
         // The first run also builds the Windows folder, which copies hundreds of files.
-        const val FIRST_RUN_SECONDS = 300L
+        const val FIRST_RUN_SECONDS = 120L
 
         const val DAY_SECONDS = 86_400L
 
@@ -231,18 +278,13 @@ class Windows(private val context: Context) {
         const val GAME_DRIVE = "g:"
 
         // Wine does not draw windows itself, only what games draw with Vulkan reaches the screen.
-        // The desktop's size is what games find as the screen's size.
+        // Without a display driver the screen's size is 1024x768. Do not set a virtual desktop to
+        // change that: Wine 11.16 then finds no screen at all.
         val SETTINGS = """
             WINE REGISTRY Version 2
 
             [Software\\Wine\\Drivers]
             "Graphics"="null"
-
-            [Software\\Wine\\Explorer]
-            "Desktop"="AndroPC"
-
-            [Software\\Wine\\Explorer\\Desktops]
-            "AndroPC"="1280x720"
 
         """.trimIndent()
     }

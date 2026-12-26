@@ -84,7 +84,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The program ends, and [start] then reports it. */
     fun stop() {
-        thread { windows.stopAll() }
+        thread { windows.stop() }
     }
 
     override fun onCleared() {

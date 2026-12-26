@@ -10,7 +10,7 @@
 #include "vertex.h"
 #include "pixel.h"
 
-enum { WIDTH = 1280, HEIGHT = 720, SECONDS = 10 };
+enum { WIDTH = 1024, HEIGHT = 768, SECONDS = 10 };
 
 struct corner { float x, y, z; D3DCOLOR color; float u, v; };
 
