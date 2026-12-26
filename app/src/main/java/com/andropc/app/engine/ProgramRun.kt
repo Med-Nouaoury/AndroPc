@@ -14,6 +14,7 @@ class ProgramLog(private val half: Int = 32 * 1024) {
 
     @Synchronized
     fun add(line: String) {
+        if (line.contains(OWN_LIBRARY)) return
         if (end.isEmpty() && start.length + line.length < half) {
             start.append(line).append('\n')
             return
@@ -31,6 +32,11 @@ class ProgramLog(private val half: Int = 32 * 1024) {
         append(start)
         if (skipped > 0) append("... $skipped lines left out ...\n")
         end.forEach { append(it).append('\n') }
+    }
+
+    private companion object {
+        /** Wine loaded one of its own 64-bit libraries. There are hundreds, and games here are 32-bit. */
+        val OWN_LIBRARY = Regex(""":loaddll:.* at [0-9A-Fa-f]{16}: builtin""")
     }
 }
 

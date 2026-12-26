@@ -127,6 +127,7 @@ fun PlayScreen(
 private fun startText(state: PlayState) = when (state) {
     is PlayState.Installing -> stringResource(R.string.engine_installing, state.percent)
     PlayState.MakingWindows -> stringResource(R.string.making_windows)
+    PlayState.Stopping -> stringResource(R.string.stopping)
     else -> stringResource(R.string.starting)
 }
 

@@ -12,3 +12,10 @@ target_link_libraries(andropc PRIVATE vulkan android nativewindow log)
 add_library(windowsvulkan SHARED windows_vulkan.cpp)
 target_compile_options(windowsvulkan PRIVATE -O2 -fvisibility=hidden)
 target_link_libraries(windowsvulkan PRIVATE dl -Wl,--exclude-libs,ALL)
+
+# Also loaded by Wine, which asks for the name libpulse.so and for functions of the version PULSE_0.
+add_library(windowsaudio SHARED windows_audio.cpp)
+target_compile_options(windowsaudio PRIVATE -O2 -fvisibility=hidden)
+set_target_properties(windowsaudio PROPERTIES NO_SONAME ON LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/windows_audio.map)
+target_link_libraries(windowsaudio PRIVATE dl -Wl,-soname,libpulse.so -Wl,--exclude-libs,ALL
+    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/windows_audio.map)

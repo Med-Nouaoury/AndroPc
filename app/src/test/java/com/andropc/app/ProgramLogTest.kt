@@ -24,4 +24,13 @@ class ProgramLogTest {
         assertEquals(1000, lines.size - 1 + left)
         assertTrue(log.toString().length < 300)
     }
+
+    @Test
+    fun leavesOutWinesOwn64BitLibraries() {
+        val log = ProgramLog()
+        val game = """123.456:0124:0128:trace:loaddll:build_module Loaded L"C:\\windows\\system32\\mmdevapi.dll" at 7A5D0000: builtin"""
+        log.add("""123.456:0020:0024:trace:loaddll:build_module Loaded L"C:\\windows\\system32\\sechost.dll" at 00006FFFFF5D0000: builtin""")
+        log.add(game)
+        assertEquals("$game\n", log.toString())
+    }
 }

@@ -6,5 +6,5 @@ set OUT=%~dp0..\build\gfxtest
 if not exist "%OUT%" mkdir "%OUT%"
 fxc /nologo /O3 /T vs_3_0 /E vertex /Fh "%OUT%\vertex.h" "%~dp0shaders.hlsl" >nul || exit /b 1
 fxc /nologo /O3 /T ps_3_0 /E pixel /Fh "%OUT%\pixel.h" "%~dp0shaders.hlsl" >nul || exit /b 1
-cl /nologo /std:c11 /O2 /W4 /MT /arch:SSE2 /I"%OUT%" "%~dp0gfxtest.c" /Fo"%OUT%\\" /Fe"%OUT%\gfxtest.exe" d3d9.lib user32.lib || exit /b 1
+cl /nologo /std:c11 /O2 /W4 /MT /arch:SSE2 /I"%OUT%" "%~dp0gfxtest.c" /Fo"%OUT%\\" /Fe"%OUT%\gfxtest.exe" d3d9.lib user32.lib winmm.lib || exit /b 1
 copy /y "%OUT%\gfxtest.exe" "%~dp0..\..\app\src\main\assets\engine\" >nul

@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <d3d9.h>
 #include <math.h>
+#include <mmsystem.h>
 #include <stdio.h>
 
 #include "vertex.h"
@@ -65,6 +66,31 @@ static HRESULT read_back(IDirect3DDevice9 *device, D3DCOLOR *middle, D3DCOLOR *c
     return result;
 }
 
+// A soft tone of one second. A computer may have no speakers, so it is only reported.
+enum { RATE = 44100 };
+static HWAVEOUT speaker;
+static WAVEHDR tone;
+
+static void start_tone(void) {
+    static short samples[RATE];
+    WAVEFORMATEX format = {WAVE_FORMAT_PCM, 1, RATE, RATE * 2, 2, 16, 0};
+    for (int i = 0; i < RATE; i++) samples[i] = (short)(6000 * sinf(i * 440 * 6.2831853f / RATE) * sinf(i * 3.1415927f / RATE));
+    tone.lpData = (char *)samples;
+    tone.dwBufferLength = sizeof(samples);
+    MMRESULT result = waveOutOpen(&speaker, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL);
+    if (!result) result = waveOutPrepareHeader(speaker, &tone, sizeof(tone));
+    if (!result) result = waveOutWrite(speaker, &tone, sizeof(tone));
+    printf("sound: %u devices, %s %u\n", waveOutGetNumDevs(), result ? "error" : "started", result);
+    fflush(stdout);
+}
+
+static void end_tone(void) {
+    MMTIME time = {.wType = TIME_SAMPLES};
+    if (!speaker || waveOutGetPosition(speaker, &time, sizeof(time))) return;
+    printf("sound: %s, %lu of %d samples\n", tone.dwFlags & WHDR_DONE ? "played" : "not finished", time.u.sample, RATE);
+    fflush(stdout);
+}
+
 int main(void) {
     printf("screen=%dx%d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     WNDCLASSW class = {.lpfnWndProc = on_message, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"gfxtest"};
@@ -119,6 +145,7 @@ int main(void) {
     QueryPerformanceFrequency(&unit);
     QueryPerformanceCounter(&start);
     int frames = 0, checked = 0;
+    start_tone();
     double seconds = 0;
     HRESULT drawn = S_OK;
     while (seconds < SECONDS && SUCCEEDED(drawn)) {
@@ -153,6 +180,7 @@ int main(void) {
     check("drawing", drawn);
     check("pictures", checked ? S_OK : E_FAIL);
     printf("frames=%d fps=%.1f\n", frames, frames / seconds);
+    end_tone();
     printf("clicks=%ld moves=%ld keys=%ld\n", clicks, moves, keys);
     printf("result=%s\n", failures ? "failed" : "ok");
     return failures ? 1 : 0;

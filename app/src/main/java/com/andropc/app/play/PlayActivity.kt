@@ -23,6 +23,7 @@ import com.andropc.app.ui.PlayScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import java.io.File
@@ -73,7 +74,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         if (started) return
         started = true
         viewModelScope.launch(Dispatchers.IO) {
-            val show = { state: PlayState -> mutableState.value = state }
+            val show = { state: PlayState -> mutableState.update { if (it is PlayState.Stopping) it else state } }
             val end = runInterruptible {
                 if (folder != null && program != null) windows.play(File(folder), program, show) else windows.graphicsTest(show)
             }
@@ -84,11 +85,12 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The program ends, and [start] then reports it. */
     fun stop() {
-        thread { windows.stop() }
+        mutableState.update { if (it is PlayState.Ended) it else PlayState.Stopping }
+        thread { windows.stop(explain = true) }
     }
 
     override fun onCleared() {
-        if (state.value !is PlayState.Ended) stop()
+        if (state.value !is PlayState.Ended) thread { windows.stop(explain = false) }
     }
 }
 

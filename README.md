@@ -4,7 +4,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development: AndroPC does not run games yet.** The first target is GTA IV (32-bit, DirectX 9).
 
-## Status: 0.3.2
+## Status: 0.3.3
 
 | Part | State |
 |---|---|
@@ -13,9 +13,11 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Game analysis: 32 or 64-bit, DirectX version, anti-cheat | Works |
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
-| Wine with 32-bit support | On a Galaxy S24 Ultra it runs a 64-bit and a 32-bit Windows program; every check passed except division by zero. The change for it is not confirmed on a phone yet |
-| Display, touch controls and DirectX 9 for games | Not confirmed on a phone yet: 0.3.0 stopped earlier, while making the Windows folder. 0.3.1 changes how that is done |
-| Sound and game controllers | Not started |
+| Wine with 32-bit support | On a Galaxy S24 Ultra it runs a 64-bit and a 32-bit Windows program; every check passed except division by zero, which later versions handle differently |
+| Starting GTA IV | On a Galaxy S24 Ultra, 0.3.2 starts the game and loads its libraries. Then the game waits, with no picture yet |
+| Display, touch controls and DirectX 9 for games | Not confirmed on a phone yet |
+| Sound | New in 0.3.3. Wine's sound driver plays a tone on the Android emulator; not confirmed on a phone yet |
+| Game controllers | Not started |
 
 The interface is in English and Arabic.
 
@@ -32,9 +34,10 @@ The **Play** button is limited to 32-bit DirectX 9 games, and 32-bit programs th
 1. Install the app and open **This phone**.
 2. Scroll down and press **Test engine**, which checks Box64.
 3. Press **Test Windows**. The first run unpacks Wine and can take a few minutes, so keep the app open.
-4. Press **Test graphics**. A turning triangle should appear for 10 seconds.
+4. Press **Test graphics**. A turning triangle should appear for 10 seconds, with a soft tone at the start.
 5. For a game, add its folder in **Library** and press **Play**. AndroPC asks once for access to all files, because Windows programs open the game's files by path.
-6. If something fails, press **Copy log** and include the log when you report it.
+6. If a game shows nothing, press **Stop**. The log then lists the texts of its hidden windows, such as error messages.
+7. If something fails, press **Copy log** and include the log when you report it.
 
 ## Building
 
@@ -55,14 +58,14 @@ Then build the app, in PowerShell:
 
 The result is `app/build/outputs/apk/debug/app-debug.apk`.
 
-The two Windows test programs are already included. To rebuild them, run `engine\wintest\build.bat` and `engine\gfxtest\build.bat`, which need Visual Studio with the C++ tools.
+The small Windows programs are already included: two tests, and one that reads the texts of windows. To rebuild them, run `build.bat` in `engine\wintest`, `engine\gfxtest` and `engine\wintext`, which need Visual Studio with the C++ tools.
 
 ## Code layout
 
 | Folder | Purpose |
 |---|---|
 | `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), and the test programs |
-| `app/src/main/cpp` | Vulkan check, the Vulkan library that Wine uses (`windows_vulkan.cpp`), and the screen that shows its pictures (`screen.cpp`) |
+| `app/src/main/cpp` | Vulkan check, the Vulkan and sound libraries that Wine uses (`windows_vulkan.cpp`, `windows_audio.cpp`), and the screen that shows its pictures (`screen.cpp`) |
 | `app/src/main/java/com/andropc/app/device` | Phone report and verdict |
 | `app/src/main/java/com/andropc/app/engine` | Runs PC programs through Box64 and Windows programs through Wine |
 | `app/src/main/java/com/andropc/app/library` | Game folder scan and saved library |

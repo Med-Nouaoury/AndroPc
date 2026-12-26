@@ -28,8 +28,11 @@ class Windows(private val context: Context) {
     /** Holds 1 when 32-bit programs work with errors for division by zero, otherwise 0. */
     private val division = File(drive, "andropc-division")
 
-    /** The name under which Wine looks for Vulkan. */
-    private val graphicsLibrary = File(wine, "lib/libvulkan.so.1")
+    /** The names under which Wine looks for Vulkan and for PulseAudio, and what the app has for them. */
+    private val playLibraries = mapOf(
+        File(wine, "lib/libvulkan.so.1") to "libwindowsvulkan.so",
+        File(wine, "lib/libpulse.so") to "libwindowsaudio.so",
+    )
     private val home = File(context.filesDir, "home")
     private val unix = File(wine, "lib/wine/aarch64-unix")
     private val programs = File(context.applicationInfo.nativeLibraryDir)
@@ -57,7 +60,7 @@ class Windows(private val context: Context) {
         val simple = check32Bit(log)
         if (stopReport != null) return@play simple
         val program = context.unpackAsset("engine/gfxtest.exe", File(home, "gfxtest.exe"))
-        run(Step("DirectX 9 program", 60, program.path, graphics = true, debug = ",+loaddll"), log)
+        run(Step("DirectX 9 program", 60, program.path, graphics = true, debug = GAME_DEBUG), log)
     }
 
     /** Runs a game until it ends or [stop] is called. [program] is inside [folder], with / between the names. */
@@ -71,7 +74,7 @@ class Windows(private val context: Context) {
             if (stopReport != null) return@play simple
         }
         // Some games start through a small program that hands over to the real one.
-        run(Step("game", DAY_SECONDS, path, folder = file.parentFile!!, graphics = true, debug = ",+loaddll"), log) {
+        run(Step("game", DAY_SECONDS, path, folder = file.parentFile!!, graphics = true, debug = GAME_DEBUG), log) {
             runningPrograms().any(::isPlayersProgram)
         }
     }
@@ -84,9 +87,9 @@ class Windows(private val context: Context) {
             stopReport = null
             var last = prepare(log, onProgress)
             if (last == null) {
-                // Windows looks for the graphics chip when it starts, so it has to start again with the graphics library.
+                // Windows looks for the graphics chip when it starts, so it has to start again with these libraries.
                 stopAll()
-                link(graphicsLibrary, File(programs, "libwindowsvulkan.so"))
+                playLibraries.forEach { (name, library) -> link(name, File(programs, library)) }
                 File(wine, "dxvk/d3d9.dll").copyTo(File(drive, "drive_c/windows/syswow64/d3d9.dll"), overwrite = true)
                 onProgress(PlayState.Starting)
                 val before = Screen.frames()
@@ -127,8 +130,8 @@ class Windows(private val context: Context) {
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
     private fun prepare(log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
         val version = install { onProgress(PlayState.Installing(it)) }
-        // Making the folder needs no graphics, and is known to work without them.
-        graphicsLibrary.delete()
+        // Making the folder needs no graphics or sound, and is known to work without them.
+        playLibraries.keys.forEach(File::delete)
         if (ready.exists() && ready.readText() == version) return null
         onProgress(PlayState.MakingWindows)
         val step = if (ready.exists()) {
@@ -180,11 +183,29 @@ class Windows(private val context: Context) {
             append("$folder: ${files.size} files, newest ${age ?: "-"} s ago\n")
         }
         for (process in runningPrograms()) append(process).append('\n')
+        if (playLibraries.keys.all(File::exists)) append(readWindows())
     }
 
-    /** Ends the program at the player's wish. The log then says what was going on. */
-    fun stop() {
-        stopReport = describeStop()
+    /** The texts in all open windows. They are never drawn, see [SETTINGS], but a game may wait for an answer. */
+    private fun readWindows(): String {
+        val program = context.unpackAsset("engine/wintext.exe", File(home, "wintext.exe"))
+        val run = ProgramRun.start(listOf(File(unix, "wine").path, program.path), home, environment(), WINDOWS_SECONDS)
+        val windows = run.output.lineSequence().filter { it.startsWith("window:") }.joinToString("") { "$it\n" }
+        return windows + if (run.exitCode == 0) "" else "windows not read, exit code ${run.exitCode ?: "none, stopped"}\n"
+    }
+
+    /** Ends the program at the player's wish. With [explain], the log then says what was going on. */
+    fun stop(explain: Boolean) {
+        val first = stopReport == null
+        if (first) stopReport = ""
+        // Pressed again: the player does not want to wait for the report.
+        if (first && explain) {
+            stopReport = try {
+                describeStop()
+            } catch (e: IOException) {
+                "$e\n"
+            }
+        }
         stopAll()
     }
 
@@ -275,6 +296,11 @@ class Windows(private val context: Context) {
 
         const val DAY_SECONDS = 86_400L
 
+        const val WINDOWS_SECONDS = 8L
+
+        /** Also logs which libraries a game loads, and the messages it shows or writes for its makers. */
+        const val GAME_DEBUG = ",+loaddll,+msgbox,+debugstr"
+
         /** The Windows drive that holds the game's folder. */
         const val GAME_DRIVE = "g:"
 
@@ -298,6 +324,9 @@ sealed interface PlayState {
     data object MakingWindows : PlayState
 
     data object Starting : PlayState
+
+    /** Takes some seconds, because the log then says what the program was doing. */
+    data object Stopping : PlayState
 
     /** [passed] is only true for the app's own test programs. */
     data class Ended(val passed: Boolean, val log: String) : PlayState

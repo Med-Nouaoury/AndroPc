@@ -80,7 +80,7 @@
     <string name="windows_intro">Runs a small 32-bit Windows program, the same kind as GTA IV. The first time needs about 2 GB of space and can take a few minutes.</string>
     <string name="windows_test">Test Windows</string>
     <string name="windows_passed">Windows works: a 32-bit Windows program ran on this phone in %1$d ms.</string>
-    <string name="play_note">An early version: there is no sound yet, and the game may not start. Copy the log when it ends.</string>
+    <string name="play_note">An early version: the game may not start. Copy the log when it ends.</string>
     <string name="cannot_start">This version only starts 32-bit DirectX 9 games, on phones with an Adreno graphics chip.</string>
     <string name="play_no_path">This folder is not on the phone\'s storage or a memory card. Move the game there, then add it again.</string>
     <string name="play_permission">Windows programs read the game\'s files directly. Android calls this “All files access”. Turn it on for AndroPC, then press Play again.</string>
@@ -92,6 +92,7 @@
     <string name="stop_title">Stop the game?</string>
     <string name="stop_body">Anything you haven\'t saved is lost.</string>
     <string name="stop">Stop</string>
+    <string name="stopping">Stopping, and writing the log…</string>
     <string name="keep_playing">Keep playing</string>
     <string name="frames_per_second">%1$d fps</string>
     <string name="mouse_left">Left</string>
