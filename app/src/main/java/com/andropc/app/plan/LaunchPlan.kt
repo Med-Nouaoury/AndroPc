@@ -2,6 +2,7 @@ package com.andropc.app.plan
 
 import com.andropc.app.device.DeviceReport
 import com.andropc.app.device.DeviceVerdict
+import com.andropc.app.device.GpuFamily
 import com.andropc.app.library.GameScan
 import com.andropc.app.library.GraphicsApi
 import com.andropc.app.pe.CpuArch
@@ -23,6 +24,8 @@ data class LaunchPlan(
     val api: GraphicsApi?,
     val layer: GraphicsLayer?,
     val warnings: List<PlanWarning>,
+    /** Whether this version of AndroPC has everything the game needs. */
+    val canStart: Boolean,
 )
 
 /** Chooses the components a game needs on this phone, so the user has nothing to configure. */
@@ -52,6 +55,9 @@ object LaunchPlanner {
             else -> if (vulkan13 && gpu!!.robustness2) GraphicsLayer.DXVK_2 else GraphicsLayer.DXVK_1
         }
         return LaunchPlan(
+            // The graphics driver that comes with the app is for Adreno chips.
+            canStart = device.verdict != DeviceVerdict.UNSUPPORTED && gpu?.family == GpuFamily.ADRENO &&
+                game.arch == CpuArch.X86 && api == GraphicsApi.D3D9,
             translatesCpu = game.arch != CpuArch.ARM64,
             api = api,
             layer = layer,

@@ -13,6 +13,7 @@ import com.andropc.app.plan.GraphicsLayer
 import com.andropc.app.plan.LaunchPlanner
 import com.andropc.app.plan.PlanWarning
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,5 +70,15 @@ class LaunchPlannerTest {
             LaunchPlanner.plan(scan, old).warnings,
         )
         assertEquals(emptyList<PlanWarning>(), LaunchPlanner.plan(game(GraphicsApi.D3D11), phone).warnings)
+    }
+
+    @Test
+    fun startsOnlyWhatIsComplete() {
+        val game = game(GraphicsApi.D3D9).copy(arch = CpuArch.X86)
+        assertTrue(LaunchPlanner.plan(game, phone).canStart)
+        assertFalse(LaunchPlanner.plan(game.copy(arch = CpuArch.X86_64), phone).canStart)
+        assertFalse(LaunchPlanner.plan(game.copy(apis = setOf(GraphicsApi.D3D11)), phone).canStart)
+        val mali = GpuInfo.parse("name=Mali-G715\nvendor=5045\ntype=1\napi=1.3.128\nrobustness2=1\n")!!
+        assertFalse(LaunchPlanner.plan(game, phone.copy(gpu = mali)).canStart)
     }
 }

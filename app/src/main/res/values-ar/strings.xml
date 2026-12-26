@@ -13,7 +13,6 @@
     <string name="error_load">قائمة الألعاب المحفوظة تالفة ولم تُفتح. إضافة لعبة ستبدأ قائمة جديدة.</string>
     <string name="back">رجوع</string>
     <string name="play">تشغيل</string>
-    <string name="engine_missing">لا يمكن تشغيل الألعاب في هذه النسخة: دعم Windows لم يكتمل بعد.</string>
     <string name="section_program">ملف التشغيل</string>
     <string name="section_plan">الإعدادات المختارة لهذا الهاتف</string>
     <string name="section_warnings">قبل أن تلعب</string>
@@ -79,4 +78,24 @@
     <string name="windows_intro">يشغّل برنامج Windows صغيراً من 32 بت، من نوع GTA IV نفسه. أول مرة تحتاج نحو 2 جيجابايت من المساحة وقد تستغرق بضع دقائق.</string>
     <string name="windows_test">اختبار Windows</string>
     <string name="windows_passed">برامج Windows تعمل: اشتغل برنامج من 32 بت على هذا الهاتف في %1$d مللي ثانية.</string>
+    <string name="play_note">نسخة مبكرة: لا يوجد صوت بعد، وقد لا تبدأ اللعبة. انسخ السجل عندما تنتهي.</string>
+    <string name="cannot_start">هذه النسخة تشغّل فقط ألعاب 32 بت بنظام DirectX 9، على الهواتف التي فيها معالج رسوميات Adreno.</string>
+    <string name="play_no_path">هذا المجلد ليس في ذاكرة الهاتف ولا في بطاقة ذاكرة. انقل اللعبة إليها ثم أضفها من جديد.</string>
+    <string name="play_permission">برامج Windows تقرأ ملفات اللعبة مباشرة، ويسمّي Android هذا الإذن «الوصول إلى جميع الملفات». فعّله لتطبيق AndroPC ثم اضغط «تشغيل» مرة أخرى.</string>
+    <string name="open_settings">فتح الإعدادات</string>
+    <string name="close">إغلاق</string>
+    <string name="starting">جارٍ التشغيل…</string>
+    <string name="making_windows">إنشاء مجلد Windows، لمرة واحدة فقط. يستغرق نحو دقيقة…</string>
+    <string name="game_ended">انتهت اللعبة.</string>
+    <string name="stop_title">إيقاف اللعبة؟</string>
+    <string name="stop_body">ستفقد كل ما لم تحفظه.</string>
+    <string name="stop">إيقاف</string>
+    <string name="keep_playing">متابعة اللعب</string>
+    <string name="frames_per_second">%1$d إطار/ث</string>
+    <string name="mouse_left">يسار</string>
+    <string name="mouse_right">يمين</string>
+    <string name="graphics_title">رسوميات الألعاب</string>
+    <string name="graphics_intro">يرسم مثلثاً يدور لمدة 10 ثوانٍ باستعمال DirectX 9، وهي رسوميات GTA IV.</string>
+    <string name="graphics_test">اختبار الرسوميات</string>
+    <string name="graphics_passed">الرسوميات تعمل: رسم برنامج DirectX 9 بشكل صحيح على هذا الهاتف.</string>
 </resources>

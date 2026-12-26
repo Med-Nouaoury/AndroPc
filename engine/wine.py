@@ -2,7 +2,8 @@
 
 Downloads pinned Termux packages, checks them, keeps what games need, removes debug
 data, and packs the result into the app:
-  app/src/main/assets/wine/*.tar.xz   Wine itself, unpacked by the app on first use
+  app/src/main/assets/wine/*.tar.xz   Wine, the graphics driver for Adreno chips (Mesa's Turnip) and
+                                      DXVK for DirectX 9, unpacked by the app on first use
   app/src/main/jniLibs/arm64-v8a      the two programs Android must be able to start
 Run: python -I engine/wine.py
 """
@@ -36,7 +37,26 @@ pool/main/libb/libbz2/libbz2_1.0.8-8_aarch64.deb 4335d7f060650b0aabef545d1334c2f
 pool/main/libp/libpng/libpng_1.6.59_aarch64.deb 32d61f0b1a60cf7283aa3a80e288737493df2c6b84c8c749606b77c94a10f2b2
 pool/main/z/zlib/zlib_1.4_aarch64.deb e3027565ae50bcd8ba5113c988b589754ae192c9cc3e6afbe3e4ed7c06b2598e
 pool/main/b/brotli/brotli_1.2.1_aarch64.deb 4fba29438b2b44f8470d52173b4548e938542dc2fc632f8699be5a284cbb9485
+pool/main/m/mesa-vulkan-icd-freedreno/mesa-vulkan-icd-freedreno_26.3.3_aarch64.deb 81466dd9ca170a3715953d50015f15b9f98a5b8199bccb9db46cbb0374e0005d
+pool/main/libc/libc++/libc++_30_aarch64.deb 53d0b84a7ba7459024257cb94d5b136fe13ef858567f65a8064b35950799f2ca
+pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
+pool/main/libd/libdrm/libdrm_2.4.134_aarch64.deb 0cbe82140cf325c15473fbf53a3711fc7a2fb88e36a3eea58a3267c461ab4a17
+pool/main/libx/libx11/libx11_1.8.14_aarch64.deb c5206ee9cc26a63985d110b57bc24f23c7c97505e6100c4d6a8547a1aeed5532
+pool/main/libx/libxcb/libxcb_1.17.0-1_aarch64.deb 191c3642b6a8c754bc75b69b94a81858ecb5f18766dc085aff55559b8087ad34
+pool/main/libx/libxshmfence/libxshmfence_1.3.3-1_aarch64.deb 7644c2969c2ce4d763785bd2a85eb32ccf8e5ad40228cd92b193f7edb6398d92
+pool/main/libw/libwayland/libwayland_1.26.0_aarch64.deb f03ea02f7d523399514e2463c5459dab234b802bbda41a61c0340b4011dc773d
+pool/main/z/zstd/zstd_1.6.0_aarch64.deb c487af7d68664585cc5187330acc7a7a054614cb742fcbb1d8a62e214bb3368a
+pool/main/liba/libandroid-support/libandroid-support_29-1_aarch64.deb f2f145d6135ad4843ac9670153be3e3944dc1e6f1736d46d2306c28f2b86f517
+pool/main/libx/libxau/libxau_1.0.12-2_aarch64.deb 2d86bed61ce89dd8fdb55e565aede10155f2ce3adaccb61d5f1375aec3314083
+pool/main/libx/libxdmcp/libxdmcp_1.1.5-2_aarch64.deb caea0cf5c0028af0840774094b8900ef7afffd8f9bbd7b1abfbe66851f0d6077
+pool/main/libf/libffi/libffi_3.8.3_aarch64.deb b02d4d1ce52c70c621f2c550d4b79b465b5ab4b89a0f29719657ccef946de73b
 """)) for l in block.split("\n") if l.strip()]
+
+DXVK = ("dxvk-3.2.1.tar.gz", "18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c",
+        "https://github.com/doitsujin/dxvk/releases/download/v3.2.1/")
+
+# Libraries that Wine and the app open by name; others are kept only when one of these needs them.
+OPENED = ("libfreetype.so", "libfontconfig.so", "libvulkan_freedreno.so")
 
 
 def tool(name):
@@ -46,7 +66,7 @@ def tool(name):
 
 def fetch(package):
     path, digest, base = package
-    target = DEBS / path.rsplit("/", 1)[1]
+    target = DEBS / path.rsplit("/", 1)[-1]
     if not target.exists():
         target.write_bytes(urllib.request.urlopen(base + path, timeout=100).read())
     if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
@@ -186,11 +206,52 @@ def check_setup():
         sys.exit(f"wine.inf needs files that are left out: {sorted(missing)}")
 
 
+def keep_needed_libraries():
+    """Drops libraries nothing uses, and checks that the others find every function they need."""
+    nm, readelf = tool("llvm-nm*"), tool("llvm-readelf*")
+    system = pathlib.Path(nm).parents[1] / "sysroot/usr/lib/aarch64-linux-android"
+
+    def lines(program, *arguments):
+        return subprocess.run([program, *arguments], capture_output=True, text=True, check=True).stdout.splitlines()
+
+    def functions(file, kind):
+        return {line.split()[-1].split("@")[0] for line in lines(nm, "-D", kind, str(file)) if " w " not in line and " v " not in line}
+
+    todo = [*(OUT / "lib/wine/aarch64-unix").glob("*.so"), *(OUT / "lib" / name for name in OPENED)]
+    known, used, offered, wanted = {f.name for f in todo}, set(OPENED), set(), {}
+    while todo:
+        file = todo.pop()
+        offered |= functions(file, "--defined-only")
+        wanted[file.name] = functions(file, "--undefined-only")
+        for line in lines(readelf, "-d", str(file)):
+            if "(NEEDED)" not in line:
+                continue
+            name = line.split("[")[1].rstrip("]")
+            if name in known:
+                continue
+            known.add(name)
+            if (OUT / "lib" / name).exists():
+                used.add(name)
+                todo.append(OUT / "lib" / name)
+            elif (system / "30" / name).exists():
+                offered |= functions(system / "30" / name, "--defined-only")
+            else:
+                print(f"{file.name} will not load: it needs {name}")
+    for name in ("libvulkan_freedreno.so", *used):
+        lost = wanted[name] - offered
+        if lost:
+            sys.exit(f"{name} needs functions that nothing has: {sorted(lost)[:8]}")
+    for file in (OUT / "lib").iterdir():
+        if file.is_file() and file.name not in used:
+            file.unlink()
+
+
 def main():
     DEBS.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(OUT, ignore_errors=True)
     strip = tool("llvm-strip*")
     with cf.ThreadPoolExecutor(6) as pool:
+        dxvk = pool.submit(fetch, DXVK)
         debs = list(pool.map(fetch, PACKAGES))
     room = threading.Semaphore(32)
 
@@ -243,6 +304,10 @@ def main():
     empty = BUILD / "empty.c"
     empty.write_text("")
     build([str(empty), "-shared", "-Wl,-soname,libandroid-spawn.so"], OUT / "lib/libandroid-spawn.so")
+    keep_needed_libraries()
+    (OUT / "dxvk").mkdir()
+    with tarfile.open(dxvk.result()) as tar:
+        (OUT / "dxvk/d3d9.dll").write_bytes(tar.extractfile("dxvk-3.2.1/x32/d3d9.dll").read())
     print("\n".join(problems[:10]), f"{len(problems)} files not stripped")
     for d in sorted(p for p in OUT.rglob("*") if p.is_dir()):
         files = [f for f in d.iterdir() if f.is_file()]

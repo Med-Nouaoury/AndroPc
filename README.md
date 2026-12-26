@@ -4,7 +4,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development: AndroPC does not run games yet.** The first target is GTA IV (32-bit, DirectX 9).
 
-## Status: 0.2.4
+## Status: 0.3.0
 
 | Part | State |
 |---|---|
@@ -13,16 +13,17 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Game analysis: 32 or 64-bit, DirectX version, anti-cheat | Works |
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
-| Wine with 32-bit support | On a Galaxy S24 Ultra it runs a 64-bit and a 32-bit Windows program; the 32-bit test stopped at error handling |
-| Display, graphics, sound and input for games | Not started |
+| Wine with 32-bit support | On a Galaxy S24 Ultra it runs a 64-bit and a 32-bit Windows program; every check passed except division by zero, which 0.3.0 changes |
+| Display, touch controls and DirectX 9 for games | New in 0.3.0, not tested on a phone yet |
+| Sound and game controllers | Not started |
 
 The interface is in English and Arabic.
 
-On the Android emulator, which translates ARM64 code, Wine starts and then stops before it finishes creating its Windows folder. On a Galaxy S24 Ultra, 0.2.3 created that folder in 15 seconds and ran a 32-bit program: calculation, threads, files and the registry passed. Then the program hung when it caused an error on purpose, because of a bug in the packaged `wowbox64`. 0.2.4 has a newer one, built from source; it has not been tested on a phone yet.
+0.3.0 is the first version with a **Play** button that does something. It is limited to 32-bit DirectX 9 games on Adreno chips, and no game has been confirmed to run yet. On the Android emulator the new display was tested with a small Vulkan program, but not with Wine, which cannot run there. The DirectX 9 test program and DXVK were tested together on a PC.
 
 ## Requirements
 
-- An ARM64 phone with Android 9 or later. The app's phone check tells you if yours is suitable.
+- An ARM64 phone with Android 11 or later, and an Adreno graphics chip for games. The app's phone check tells you if yours is suitable.
 - About 3 GB of free space for the Windows test, on top of the games themselves.
 - Your own copy of each game. AndroPC does not include or download games.
 
@@ -31,7 +32,9 @@ On the Android emulator, which translates ARM64 code, Wine starts and then stops
 1. Install the app and open **This phone**.
 2. Scroll down and press **Test engine**, which checks Box64.
 3. Press **Test Windows**. The first run unpacks Wine and can take a few minutes, so keep the app open.
-4. If a test fails, press **Copy log** and include the log when you report it.
+4. Press **Test graphics**. A turning triangle should appear for 10 seconds.
+5. For a game, add its folder in **Library** and press **Play**. AndroPC asks once for access to all files, because Windows programs open the game's files by path.
+6. If something fails, press **Copy log** and include the log when you report it.
 
 ## Building
 
@@ -52,25 +55,28 @@ Then build the app, in PowerShell:
 
 The result is `app/build/outputs/apk/debug/app-debug.apk`.
 
-The 32-bit Windows test program is already included. To rebuild it, run `engine\wintest\build.bat`, which needs Visual Studio with the C++ tools.
+The two Windows test programs are already included. To rebuild them, run `engine\wintest\build.bat` and `engine\gfxtest\build.bat`, which need Visual Studio with the C++ tools.
 
 ## Code layout
 
 | Folder | Purpose |
 |---|---|
-| `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), and the two test programs |
-| `app/src/main/cpp` | Vulkan check (C++) |
+| `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), and the test programs |
+| `app/src/main/cpp` | Vulkan check, the Vulkan library that Wine uses (`windows_vulkan.cpp`), and the screen that shows its pictures (`screen.cpp`) |
 | `app/src/main/java/com/andropc/app/device` | Phone report and verdict |
 | `app/src/main/java/com/andropc/app/engine` | Runs PC programs through Box64 and Windows programs through Wine |
 | `app/src/main/java/com/andropc/app/library` | Game folder scan and saved library |
 | `app/src/main/java/com/andropc/app/pe` | Reads EXE and DLL files |
 | `app/src/main/java/com/andropc/app/plan` | Chooses the parts for each game |
+| `app/src/main/java/com/andropc/app/play` | Shows a running game and passes touches to it |
 | `app/src/main/java/com/andropc/app/ui` | Screens |
 
 ## Third-party parts
 
 - [Box64](https://github.com/ptitSeb/box64) 0.4.5 (MIT) translates x86_64 code to ARM64.
 - [wowbox64](https://github.com/ptitSeb/box64/tree/1ae1ea7e1b17f6a82cfafd98f76ec03537239476/wine/wow64), also from Box64 (MIT), translates 32-bit programs inside Wine. `engine/wowbox64.py` builds it.
+- [Mesa's Turnip](https://docs.mesa3d.org/drivers/freedreno.html) (MIT) is the Vulkan driver for Adreno chips, packaged by Termux together with the libraries it needs.
+- [DXVK](https://github.com/doitsujin/dxvk) 3.2.1 (zlib license) turns DirectX 9 into Vulkan.
 - Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
 
 `engine/wine.py` pins the exact packages and their checksums. It removes debug data and files games do not need, and changes built-in folder paths to AndroPC's own. It does not change Wine's code.

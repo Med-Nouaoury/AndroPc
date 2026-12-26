@@ -36,6 +36,7 @@ fun DeviceScreen(
     onTestEngine: () -> Unit,
     windowsTest: EngineTest?,
     onTestWindows: () -> Unit,
+    onTestGraphics: () -> Unit,
 ) {
     if (device == null) return
     val context = LocalContext.current
@@ -79,6 +80,12 @@ fun DeviceScreen(
             windowsTest, onTestWindows,
             R.string.windows_title, R.string.windows_intro, R.string.windows_test, R.string.windows_passed,
         )
+        SectionTitle(stringResource(R.string.graphics_title))
+        Text(stringResource(R.string.graphics_intro), Modifier.padding(vertical = 6.dp))
+        // The tests share one Windows folder, so they run one at a time.
+        Button(onClick = onTestGraphics, enabled = windowsTest?.inProgress != true) {
+            Text(stringResource(R.string.graphics_test))
+        }
     }
 }
 

@@ -61,6 +61,25 @@ def adapt(headers):
     text = path.read_text(encoding="utf-8")
     path.write_text(re.sub(r"typedef (struct|enum) (\w+) \{[^}]*\} (\w+)[^;]*;", keep, text), encoding="utf-8")
 
+    # Division by zero must reach the program at the instruction that caused it, like other errors.
+    path = SOURCE / "src/os/emit_signal_wine.c"
+    text = path.read_text(encoding="utf-8")
+    old = """    rec.ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO;
+    rec.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
+    rec.ExceptionRecord = NULL;
+    rec.ExceptionAddress = addr;
+    rec.NumberParameters = 0;
+    RtlRaiseException(&rec);
+"""
+    new = """    memset(&rec, 0, sizeof(rec));
+    rec.ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO;
+    rec.ExceptionAddress = addr;
+    WowBox64_RaiseGuestException(emu, &rec);
+"""
+    if new not in text:
+        assert text.count(old) == 1, "the division by zero code has changed"
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
 
 def main(headers):
     fetch()
@@ -97,11 +116,12 @@ def main(headers):
         file, extra = job
         out = OBJECTS / ("_".join([*file.split("/"), *extra]).replace("=", "") + ".o")
         note = out.with_suffix(".flags")
-        if out.exists() and note.exists() and note.read_text() == stamp:
+        now = stamp + hashlib.sha256((SOURCE / file).read_bytes()).hexdigest()
+        if out.exists() and note.exists() and note.read_text() == now:
             return out, ""
         done = subprocess.run([tools / "clang", *flags, *extra, "-c", SOURCE / file, "-o", out], capture_output=True, text=True)
         if done.returncode == 0:
-            note.write_text(stamp)
+            note.write_text(now)
         return out, done.stderr if done.returncode else ""
 
     with ThreadPoolExecutor(int(os.environ.get("JOBS", 10))) as pool:

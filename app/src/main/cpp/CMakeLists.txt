@@ -1,8 +1,14 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(andropc CXX)
 
-add_library(andropc SHARED vulkan_probe.cpp)
-target_compile_features(andropc PRIVATE cxx_std_17)
+set(CMAKE_CXX_STANDARD 17)
 # Vulkan structs are meant to be started with sType only; the rest is zeroed.
-target_compile_options(andropc PRIVATE -Wall -Wextra -Werror -Wno-missing-field-initializers)
-target_link_libraries(andropc PRIVATE vulkan)
+add_compile_options(-Wall -Wextra -Werror -Wno-missing-field-initializers)
+
+add_library(andropc SHARED vulkan_probe.cpp screen.cpp)
+target_link_libraries(andropc PRIVATE vulkan android nativewindow log)
+
+# Loaded by Wine, not by the app. It runs with every picture of a game, so it is always optimized.
+add_library(windowsvulkan SHARED windows_vulkan.cpp)
+target_compile_options(windowsvulkan PRIVATE -O2 -fvisibility=hidden)
+target_link_libraries(windowsvulkan PRIVATE dl -Wl,--exclude-libs,ALL)

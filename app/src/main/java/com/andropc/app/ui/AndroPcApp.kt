@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.andropc.app.AppViewModel
 import com.andropc.app.R
+import com.andropc.app.play.PlayActivity
 
 private val colors = darkColorScheme(
     primary = Color(0xFFF2B544),
@@ -66,10 +67,11 @@ private enum class Tab(@StringRes val label: Int, @DrawableRes val icon: Int) {
 }
 
 @Composable
-fun AndroPcApp(model: AppViewModel = viewModel()) {
-    MaterialTheme(colorScheme = colors) {
-        Surface { Screens(model) }
-    }
+fun AndroPcTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = colors, content = content)
+
+@Composable
+fun AndroPcApp(model: AppViewModel = viewModel()) = AndroPcTheme {
+    Surface { Screens(model) }
 }
 
 @Composable
@@ -137,8 +139,9 @@ private fun Screens(model: AppViewModel) {
                 )
                 tab == Tab.LIBRARY -> LibraryScreen(state.games, state.busy) { openGameId = it.id }
                 else -> DeviceScreen(
-                state.device, state.engineTest, model::testEngine, state.windowsTest, model::testWindows,
-            )
+                    state.device, state.engineTest, model::testEngine, state.windowsTest, model::testWindows,
+                    onTestGraphics = { context.startActivity(PlayActivity.forTest(context)) },
+                )
             }
             if (state.busy) {
                 Column(Modifier.fillMaxWidth()) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
