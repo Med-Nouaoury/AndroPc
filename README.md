@@ -14,10 +14,10 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
 | Wine with 32-bit support | Works on a Galaxy S24 Ultra |
-| GTA IV | On a Galaxy S24 Ultra it opens, starts a new game, and the first mission can be driven. Menus run at 60 pictures per second, the start of the first mission at about 40 to 50, and driving through the city at about 26 to 56, at 1024x768. A hot phone slows its processor down, and the game with it |
-| Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture is 4:3, with the buttons beside it |
+| GTA IV | On a Galaxy S24 Ultra it opens, loads saved games, and can be played. At 1950x900 its menus reach 120 pictures per second, a room in the first flat about 90 on a cool phone, and the streets about 20 to 44. A hot phone slows its graphics chip to less than half, and the game with it |
+| Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture fills the screen |
 | Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
-| Xbox controller on the screen | Its library works on a PC; not yet tried in a game |
+| Xbox controller on the screen | Works in GTA IV: both sticks, the cross, A, B, Y and Menu were tried. Aiming and shooting with the triggers has not been checked |
 | Bluetooth and USB controllers | Not started |
 
 The interface is in English and Arabic.
@@ -27,6 +27,18 @@ The **Play** button is limited to 32-bit DirectX 9 games, and 32-bit programs th
 ### The Windows screen
 
 Wine has no display driver on Android, and then offers games a fixed list of sizes that ends at 1024x768 with 60 pictures per second. AndroPC changes that list in the unpacked `win32u.so` before a game starts (`ScreenModes.kt`), so that the Windows screen has the shape of the phone's screen and its refresh rate. The game's page has two choices: how sharp the picture is, from 720 to 1080 rows, and the most pictures per second.
+
+### What makes GTA IV faster
+
+With a wide picture the graphics chip is the limit, not the processor. These were measured in one view of GTA IV on a Galaxy S24 Ultra, with the graphics chip at about the same speed (629 MHz):
+
+| Picture | Shadows in the game's menu | Pictures per second |
+|---|---|---|
+| 1950x900 | Medium | 47 |
+| 1560x720 | Medium | 57 |
+| 1560x720 | High | 46 |
+
+So set **Shadow Quality** to Medium under **Graphics** in the game's menu, and leave Night Shadows off. Drawing in tiles was about 10% slower than drawing straight to memory, and weaker texture filtering made no difference, so AndroPC uses neither.
 
 ### How threads wait
 
