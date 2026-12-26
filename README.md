@@ -1,63 +1,79 @@
 # AndroPC
 
-تطبيق Android لتشغيل ألعاب Windows. كود التطبيق مكتوب من الصفر.
+An Android app for running Windows PC games. The app is written from scratch; the engine underneath is built on open-source parts such as Wine and Box64.
 
-## الحالة: 0.1.0
+> **Early development: AndroPC does not run games yet.** The first target is GTA IV (32-bit, DirectX 9).
 
-يعمل الآن:
+## Status: 0.2.0
 
-- فحص الهاتف: المعالج، الذاكرة، حجم صفحات النظام، وبطاقة الرسوميات عبر Vulkan.
-- إضافة لعبة من مجلد، مع اختيار ملف التشغيل تلقائياً وإمكانية تغييره.
-- قراءة ملف اللعبة لمعرفة نوعه (32 أو 64 بت) ونسخة DirectX والحماية ضد الغش.
-- اختيار طبقة الرسوميات المناسبة للعبة وللهاتف.
-- العربية والإنجليزية.
-- محرك Box64 داخل التطبيق: يشغّل برنامج x86_64 صغيراً، من زر «اختبار المحرك» في صفحة «هذا الهاتف».
-- Wine مع دعم 32 بت داخل التطبيق، ويُفك عند أول ضغطة على «اختبار Windows».
-
-لا يعمل بعد: **تشغيل الألعاب**. الهدف الأول GTA IV (32 بت، DirectX 9). ينقص نجاح «اختبار Windows» على هاتف حقيقي، ثم الشاشة والرسوميات والصوت والإدخال.
-
-Box64 نجح على محاكي Android يترجم ARM64. وعلى المحاكي نفسه يبدأ Wine ثم يقف قبل إنشاء مجلد Windows، ولم تُعرف نتيجته بعد على هاتف حقيقي.
-
-## بنية الكود
-
-| المجلد | الوظيفة |
+| Part | State |
 |---|---|
-| `app/src/main/cpp` | فحص Vulkan ‏(C++) |
-| `engine` (في جذر المشروع) | تجهيز Box64 وWine، ومشغّل Wine ‏(`winestart.c`)، وبرنامجا الاختبار |
-| `engine` | تشغيل برامج الحاسوب عبر Box64، وبرامج Windows عبر Wine |
-| `device` | تقرير الهاتف والحكم عليه |
-| `pe` | قراءة ملفات EXE وDLL |
-| `library` | فحص مجلدات الألعاب وحفظ المكتبة |
-| `plan` | اختيار المكوّنات لكل لعبة |
-| `ui` | الشاشات |
+| Phone check: processor, memory, page size, graphics chip through Vulkan | Works |
+| Game library: pick a folder, and the app finds the game's program | Works |
+| Game analysis: 32 or 64-bit, DirectX version, anti-cheat | Works |
+| Choice of graphics layer for the game and the phone | Works |
+| Box64: runs a small x86_64 test program | Works on an emulator, not yet confirmed on a phone |
+| Wine with 32-bit support | Starts, but has not run a Windows program yet |
+| Display, graphics, sound and input for games | Not started |
 
-المجلدات الستة الأخيرة داخل `app/src/main/java/com/andropc/app`.
+The interface is in English and Arabic.
 
-## المكوّنات الخارجية
+On the Android emulator, which translates ARM64 code, Wine starts and then stops before it finishes creating its Windows folder. The result on a real phone is not known yet.
 
-موجود:
+## Requirements
 
-- Box64 ‏0.4.5 لترجمة المعالج (MIT).
-- Wine ‏11.16 من [Hangover](https://github.com/AndreRH/hangover) ‏(LGPL)، من حزم [Termux](https://github.com/termux/termux-packages)، ومعه `wowbox64` لترجمة برامج 32 بت، وFreeType وlibpng وzlib وbzip2 وbrotli. النسخ وبصماتها في `engine/wine.py`. نغيّر فيها المسارات الثابتة فقط.
+- An ARM64 phone with Android 9 or later. The app's phone check tells you if yours is suitable.
+- About 3 GB of free space for the Windows test, on top of the games themselves.
+- Your own copy of each game. AndroPC does not include or download games.
 
-مخطط له: DXVK وVKD3D-Proton للرسوميات. لكل منها ترخيصه، ويجب نشر أي تعديل نجريه على Wine أو VKD3D-Proton ‏(LGPL).
+## Trying it
 
-لا يُنسخ أي كود من Winlator أو GameNative أو DroidDeck أو Bannerlator أو BannerHub.
+1. Install the app and open **This phone**.
+2. Scroll down and press **Test engine**, which checks Box64.
+3. Press **Test Windows**. The first run unpacks Wine and can take a few minutes, so keep the app open.
+4. If a test fails, press **Copy log** and include the log when you report it.
 
-## البناء
+## Building
 
-المحرك أولاً، من Git Bash (مرة واحدة، أو بعد تغيير شيء في `engine`):
+You need JDK 17, Python 3, Git Bash, and the Android SDK with NDK 27.1.12297006 and CMake 3.22.1. Set `ANDROID_HOME` to the SDK folder. The build has only been tried on Windows.
+
+Prepare the engine first, in Git Bash. This is needed once, and again after a change in `engine`:
 
 ```bash
 bash engine/build.sh
 python -I engine/wine.py
-engine/wintest/build.bat
 ```
 
-ثم التطبيق:
+Then build the app, in PowerShell:
 
 ```powershell
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
 
-الملف الناتج: `app/build/outputs/apk/debug/app-debug.apk`
+The result is `app/build/outputs/apk/debug/app-debug.apk`.
+
+The 32-bit Windows test program is already included. To rebuild it, run `engine\wintest\build.bat`, which needs Visual Studio with the C++ tools.
+
+## Code layout
+
+| Folder | Purpose |
+|---|---|
+| `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), and the two test programs |
+| `app/src/main/cpp` | Vulkan check (C++) |
+| `app/src/main/java/com/andropc/app/device` | Phone report and verdict |
+| `app/src/main/java/com/andropc/app/engine` | Runs PC programs through Box64 and Windows programs through Wine |
+| `app/src/main/java/com/andropc/app/library` | Game folder scan and saved library |
+| `app/src/main/java/com/andropc/app/pe` | Reads EXE and DLL files |
+| `app/src/main/java/com/andropc/app/plan` | Chooses the parts for each game |
+| `app/src/main/java/com/andropc/app/ui` | Screens |
+
+## Third-party parts
+
+- [Box64](https://github.com/ptitSeb/box64) 0.4.5 (MIT) translates x86_64 code to ARM64.
+- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later), with `wowbox64` for 32-bit programs. It comes from [Termux packages](https://github.com/termux/termux-packages), together with FreeType, libpng, zlib, bzip2 and Brotli.
+
+`engine/wine.py` pins the exact packages and their checksums. It removes debug data and files games do not need, and changes built-in folder paths to AndroPC's own. It does not change Wine's code.
+
+DXVK and VKD3D-Proton are planned for graphics.
+
+AndroPC contains no code from Winlator, GameNative, DroidDeck, Bannerlator or BannerHub.
