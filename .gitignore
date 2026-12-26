@@ -1,0 +1,13 @@
+.gradle/
+build/
+.cxx/
+.kotlin/
+.idea/
+local.properties
+*.apk
+*.jks
+*.keystore
+
+# Made by engine/build.sh and engine/wine.py, too large to keep here
+app/src/main/jniLibs/
+app/src/main/assets/wine/

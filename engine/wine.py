@@ -1,0 +1,214 @@
+"""Prepares the Windows layer (Wine with 32-bit support) for AndroPC.
+
+Downloads pinned Termux packages, checks them, keeps what games need, removes debug
+data, and packs the result into the app:
+  app/src/main/assets/wine/*.tar.xz   Wine itself, unpacked by the app on first use
+  app/src/main/jniLibs/arm64-v8a      the two programs Android must be able to start
+Run: python -I engine/wine.py
+"""
+import concurrent.futures as cf, glob, hashlib, io, lzma, os, pathlib, shutil, subprocess, sys, tarfile, threading, urllib.request
+
+HERE = pathlib.Path(__file__).resolve().parent
+BUILD = HERE / "build"
+DEBS = BUILD / "debs"
+OUT = BUILD / "wine"
+MAIN_DIR = HERE.parent / "app" / "src" / "main"
+ASSETS = MAIN_DIR / "assets" / "wine"
+PROGRAMS = MAIN_DIR / "jniLibs" / "arm64-v8a"
+PARTS = 6
+MAIN = "https://packages.termux.dev/apt/termux-main/"
+X11 = "https://packages.termux.dev/apt/termux-x11/"
+USR = "./data/data/com.termux/files/usr/"
+WINE = USR + "opt/hangover-wine/"
+STRIP_TYPES = (".dll", ".exe", ".sys", ".drv", ".ocx", ".cpl", ".acm", ".ax", ".com", ".so")
+SKIP_TYPES = (".a", ".dll16", ".exe16", ".drv16", ".mod16", ".vxd", ".winmd")
+SKIP_NAMES = {"icudtl.dat", "wine-preloader"}  # ICU data is 30 MB and games do not use it
+
+# path in the repository, sha256
+PACKAGES = [l.split() + [base] for base, block in ((X11, """
+pool/main/h/hangover-wine/hangover-wine_11.16_aarch64.deb 2ec9527cb71d75b9ba7cd70024e170d059ffe1c599b8760d668733b7842a8c92
+pool/main/h/hangover-wowbox64/hangover-wowbox64_11.16_aarch64.deb 4c041e6c54b046e9f110472bf72a407d79ec506f60ccdfbcd06ed9a31da9024d
+"""), (MAIN, """
+pool/main/f/freetype/freetype_2.15.0_aarch64.deb fe217807b22aa40029874eb1d9e01b89a01b5f1e4f0556c4de9c8e83c4db4256
+pool/main/libb/libbz2/libbz2_1.0.8-8_aarch64.deb 4335d7f060650b0aabef545d1334c2f9f280223d5962e13c24a00ec934b794ba
+pool/main/libp/libpng/libpng_1.6.59_aarch64.deb 32d61f0b1a60cf7283aa3a80e288737493df2c6b84c8c749606b77c94a10f2b2
+pool/main/z/zlib/zlib_1.4_aarch64.deb e3027565ae50bcd8ba5113c988b589754ae192c9cc3e6afbe3e4ed7c06b2598e
+pool/main/b/brotli/brotli_1.2.1_aarch64.deb 4fba29438b2b44f8470d52173b4548e938542dc2fc632f8699be5a284cbb9485
+""")) for l in block.split("\n") if l.strip()]
+
+
+def tool(name):
+    sdk = os.environ.get("ANDROID_HOME") or os.path.join(os.environ["LOCALAPPDATA"], "Android", "Sdk")
+    return sorted(glob.glob(sdk + "/ndk/*/toolchains/llvm/prebuilt/*/bin/" + name))[-1]
+
+
+def fetch(package):
+    path, digest, base = package
+    target = DEBS / path.rsplit("/", 1)[1]
+    if not target.exists():
+        target.write_bytes(urllib.request.urlopen(base + path, timeout=100).read())
+    if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+        target.unlink()
+        sys.exit(f"wrong checksum: {path}")
+    return target
+
+
+class Part(io.RawIOBase):
+    def __init__(self, file, size):
+        self.file, self.left = file, size
+
+    def readable(self):
+        return True
+
+    def read(self, count=-1):
+        data = self.file.read(self.left if count < 0 else min(count, self.left))
+        self.left -= len(data)
+        return data
+
+
+def members(deb):
+    with open(deb, "rb") as file:
+        assert file.read(8) == b"!<arch>\n"
+        while header := file.read(60):
+            size = int(header[48:58])
+            if header.startswith(b"data.tar.xz"):
+                with tarfile.open(fileobj=lzma.open(Part(file, size)), mode="r|") as tar:
+                    for m in tar:
+                        yield tar, m
+                return
+            file.seek(size + (size & 1), 1)
+
+
+def place(name):
+    """Where a packaged file goes in the finished folder, or None to leave it out."""
+    base = name.rsplit("/", 1)[-1]
+    if base.endswith(SKIP_TYPES) or base in SKIP_NAMES:
+        return None
+    if name.startswith(WINE):
+        rel = name[len(WINE):]
+        if rel.startswith("lib/wine/") or rel.startswith("share/wine/") or rel == "bin/wineserver":
+            return rel
+    elif name.startswith(USR + "lib/") and name.count("/") == USR.count("/") + 1 and ".so" in base:
+        return "lib/" + base
+    return None
+
+
+# Termux builds its own folder into Wine for the server socket; ours must not be longer.
+PATHS = (
+    (b"/data/data/com.termux/files/usr/tmp/.wine-%u", b"/data/data/com.andropc.app/cache/.wine-%u"),
+    (b"/data/data/com.termux/files/usr/opt/hangover-wine", b"/data/data/com.andropc.app/files/wine"),
+)
+
+
+# Where a library looks for others: its own folder, or lib/ seen from lib/wine/aarch64-unix.
+OLD_LIBRARIES = b"\0/data/data/com.termux/files/usr/lib\0"
+LIBRARIES = b"\0$ORIGIN:$ORIGIN/../..".ljust(len(OLD_LIBRARIES), b"\0")
+
+
+def repath(data):
+    for old, new in PATHS:
+        start = data.find(old)
+        assert start >= 0, old
+        while start >= 0:
+            end = data.index(b"\0", start)
+            data = data[:start] + data[start:end].replace(old, new).ljust(end - start, b"\0") + data[end:]
+            start = data.find(old)
+    return data
+
+
+def build(arguments, target):
+    clang = tool("clang.exe") if os.name == "nt" else tool("clang")
+    subprocess.run([clang, "--target=aarch64-linux-android28", "-O2", "-Wall", "-Wextra", "-Werror", "-s",
+                    "-Wl,-z,max-page-size=16384", *arguments, "-o", str(target)], check=True)
+
+
+def pack():
+    """Splits the folder into parts of similar size, so that both sides can work in parallel."""
+    shutil.rmtree(ASSETS, ignore_errors=True)
+    ASSETS.mkdir(parents=True)
+    files = sorted((f for f in OUT.rglob("*") if f.is_file()), key=lambda f: (f.parent, f.suffix, f.name))
+    share = sum(f.stat().st_size for f in files) / PARTS
+    parts, done = [[] for _ in range(PARTS)], 0
+    for f in files:
+        parts[min(int(done / share), PARTS - 1)].append(f)
+        done += f.stat().st_size
+
+    def one(number):
+        path = ASSETS / f"part{number}.tar.xz"
+        with lzma.open(path, "wb", preset=6) as xz, tarfile.open(fileobj=xz, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
+            for f in parts[number]:
+                info = tarfile.TarInfo(f.relative_to(OUT).as_posix())
+                info.size = f.stat().st_size
+                with open(f, "rb") as data:
+                    tar.addfile(info, data)
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    with cf.ThreadPoolExecutor(PARTS) as pool:
+        digests = list(pool.map(one, range(PARTS)))
+    # The app unpacks again when this changes.
+    version = hashlib.sha256("".join(digests).encode()).hexdigest()[:16]
+    (ASSETS / "version").write_text(f"{version} {len(files)} {PARTS}")
+
+
+def main():
+    DEBS.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(OUT, ignore_errors=True)
+    strip = tool("llvm-strip*")
+    with cf.ThreadPoolExecutor(6) as pool:
+        debs = list(pool.map(fetch, PACKAGES))
+    room = threading.Semaphore(32)
+
+    def write(data, target):
+        try:
+            target.write_bytes(data)
+            if target.name.endswith(STRIP_TYPES) or ".so." in target.name or b"\x7fELF" == data[:4]:
+                r = subprocess.run([strip, "--strip-debug", str(target)], capture_output=True, text=True)
+                if r.returncode:
+                    return f"not stripped: {target.name}: {r.stderr.strip()[:150]}"
+        finally:
+            room.release()
+
+    links, jobs = [], []
+    with cf.ThreadPoolExecutor(6) as pool:
+        for deb in debs:
+            for tar, m in members(deb):
+                rel = place(m.name)
+                if rel is None or m.isdir():
+                    continue
+                target = OUT / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if m.issym() or m.islnk():
+                    links.append((target, target.parent / m.linkname.rsplit("/", 1)[-1]))
+                elif m.isfile():
+                    data = tar.extractfile(m).read()
+                    if target.name in ("wineserver", "ntdll.so"):
+                        data = repath(data)
+                    if data[:4] == b"\x7fELF":
+                        data = data.replace(OLD_LIBRARIES, LIBRARIES)
+                    room.acquire()
+                    jobs.append(pool.submit(write, data, target))
+        problems = [p for j in jobs if (p := j.result())]
+    for _ in range(3):
+        for target, source in links:
+            if source.exists() and not target.exists():
+                shutil.copyfile(source, target)
+    PROGRAMS.mkdir(parents=True, exist_ok=True)
+    shutil.move(OUT / "bin/wineserver", PROGRAMS / "libwineserver.so")
+    (OUT / "lib/wine/aarch64-unix/wine").unlink()
+    build([str(HERE / "winestart.c"), "-fPIE", "-pie", "-rdynamic", "-ldl"], PROGRAMS / "libwinestart.so")
+    # Wine asks for this library by name, but Android has had its functions itself since version 9.
+    empty = BUILD / "empty.c"
+    empty.write_text("")
+    build([str(empty), "-shared", "-Wl,-soname,libandroid-spawn.so"], OUT / "lib/libandroid-spawn.so")
+    print("\n".join(problems[:10]), f"{len(problems)} files not stripped")
+    for d in sorted(p for p in OUT.rglob("*") if p.is_dir()):
+        files = [f for f in d.iterdir() if f.is_file()]
+        if files:
+            print(f"{sum(f.stat().st_size for f in files) / 2**20:8.1f} MB {len(files):5} {d.relative_to(OUT).as_posix()}")
+    pack()
+    shutil.rmtree(OUT)
+    print("packed:", sum(f.stat().st_size for f in ASSETS.iterdir()) >> 20, "MB", (ASSETS / "version").read_text())
+
+
+if __name__ == "__main__":
+    main()

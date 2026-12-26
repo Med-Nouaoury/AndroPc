@@ -1,0 +1,141 @@
+package com.andropc.app.engine
+
+import android.content.Context
+import android.os.Build
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import org.tukaani.xz.XZInputStream
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Runs Windows programs through Wine. Its 32-bit parts translate the processor with Box64. */
+class Windows(private val context: Context) {
+    // Wine's files name these two folders, see PATHS in engine/wine.py.
+    private val wine = File(context.filesDir, "wine")
+    private val temp = context.cacheDir
+
+    private val drive = File(context.filesDir, "windows")
+
+    /** Present once a Windows program has run in [drive]; until then a failed start is thrown away. */
+    private val ready = File(drive, "andropc-ready")
+    private val home = File(context.filesDir, "home")
+    private val unix = File(wine, "lib/wine/aarch64-unix")
+    private val programs = File(context.applicationInfo.nativeLibraryDir)
+
+    /** Runs a small 32-bit Windows program that checks its own results. Blocks for up to minutes the first time. */
+    fun selfTest(onProgress: (EngineTest) -> Unit): EngineTest {
+        if (!File(programs, "libwinestart.so").exists()) return EngineTest.NotOnThisCpu
+        return try {
+            install { onProgress(EngineTest.Installing(it)) }
+            onProgress(EngineTest.Running)
+            val program = context.unpackAsset("engine/wintest.exe", File(home, "wintest.exe"))
+            try {
+                // Separate steps, so that the log shows how far a phone gets.
+                val log = StringBuilder(describePhone())
+                if (!ready.exists()) {
+                    drive.deleteRecursively()
+                    log.step("create the Windows folder", run(FIRST_RUN_SECONDS, "wineboot.exe", "--init"))
+                    log.step("64-bit program", run(60, "cmd.exe", "/c", "ver"))
+                }
+                val test = run(60, program.path)
+                log.step("32-bit program", test)
+                val result = ProgramRun(test.exitCode, test.milliseconds, log.toString()).judge()
+                if (result is EngineTest.Passed) ready.writeText("")
+                result
+            } finally {
+                stopAll()
+            }
+        } catch (e: IOException) {
+            EngineTest.Failed(e.stackTraceToString())
+        }
+    }
+
+    private fun run(timeoutSeconds: Long, vararg command: String): ProgramRun {
+        home.mkdirs()
+        drive.mkdirs()
+        return ProgramRun.start(listOf(File(unix, "wine").path) + command, home, environment(), timeoutSeconds)
+    }
+
+    private fun StringBuilder.step(name: String, run: ProgramRun) {
+        append("== $name: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n").append(run.output)
+    }
+
+    private fun describePhone() = "AndroPC ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, " +
+        "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, Linux ${System.getProperty("os.version")}, " +
+        "page ${Os.sysconf(OsConstants._SC_PAGESIZE)}\n"
+
+    /** Ends every Windows program, including helpers that stay in the background. */
+    private fun stopAll() {
+        ProgramRun.start(listOf(File(wine, "bin/wineserver").path, "-k"), home, environment(), 10)
+    }
+
+    private fun environment() = mapOf(
+        "HOME" to home.path,
+        "TMPDIR" to temp.path,
+        "USER" to "player",
+        "LC_ALL" to "en_US.UTF-8",
+        "WINEPREFIX" to drive.path,
+        // Which translator runs 32-bit programs.
+        "HODLL" to "wowbox64.dll",
+        "WINEDEBUG" to "err+all,fixme-all,+seh",
+        // .NET, web pages, menus and the crash window are not part of the app.
+        "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d",
+    )
+
+    @Throws(IOException::class)
+    private fun install(onPercent: (Int) -> Unit) {
+        val (version, files, parts) = context.assets.open("wine/version").use { it.reader().readText() }.trim().split(' ')
+        val done = File(wine, "version")
+        if (!done.exists() || done.readText() != version) {
+            onPercent(0)
+            wine.deleteRecursively()
+            unpack(parts.toInt(), files.toInt(), onPercent)
+            done.writeText(version)
+        }
+        // Android starts programs only from the app's own library folder, which moves on every update.
+        link(File(unix, "wine"), "libwinestart.so")
+        link(File(wine, "bin/wineserver"), "libwineserver.so")
+    }
+
+    private fun unpack(parts: Int, files: Int, onPercent: (Int) -> Unit) {
+        val count = AtomicInteger()
+        val pool = Executors.newFixedThreadPool(minOf(parts, Runtime.getRuntime().availableProcessors()))
+        try {
+            val jobs = (0 until parts).map { part ->
+                pool.submit(Callable {
+                    context.assets.open("wine/part$part.tar.xz").use { file ->
+                        TarReader.unpack(XZInputStream(file), wine) {
+                            val now = count.incrementAndGet()
+                            if (now * 100 / files != (now - 1) * 100 / files) onPercent(now * 100 / files)
+                        }
+                    }
+                })
+            }
+            jobs.forEach { it.get() }
+        } catch (e: ExecutionException) {
+            throw IOException("could not unpack Wine", e.cause)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun link(link: File, program: String) {
+        link.parentFile?.mkdirs()
+        link.delete()
+        try {
+            Os.symlink(File(programs, program).path, link.path)
+        } catch (e: ErrnoException) {
+            throw IOException("could not link $program", e)
+        }
+    }
+
+    private companion object {
+        // The first run also builds the Windows folder, which copies hundreds of files.
+        const val FIRST_RUN_SECONDS = 300L
+    }
+}
