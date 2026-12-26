@@ -12,7 +12,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Game library: pick a folder, and the app finds the game's program | Works |
 | Game analysis: 32 or 64-bit, DirectX version, anti-cheat | Works |
 | Choice of graphics layer for the game and the phone | Works |
-| Box64: runs a small x86_64 test program | Works on an emulator, not yet confirmed on a phone |
+| Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
 | Wine with 32-bit support | Starts, but has not run a Windows program yet |
 | Display, graphics, sound and input for games | Not started |
 
