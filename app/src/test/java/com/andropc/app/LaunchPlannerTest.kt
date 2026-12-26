@@ -78,6 +78,10 @@ class LaunchPlannerTest {
         assertTrue(LaunchPlanner.plan(game, phone).canStart)
         assertFalse(LaunchPlanner.plan(game.copy(arch = CpuArch.X86_64), phone).canStart)
         assertFalse(LaunchPlanner.plan(game.copy(apis = setOf(GraphicsApi.D3D11)), phone).canStart)
+        // A program that only opens the game shows no graphics.
+        val opener = LaunchPlanner.plan(game.copy(apis = emptySet(), isDotNet = true), phone)
+        assertTrue(opener.canStart)
+        assertEquals(listOf(PlanWarning.NEEDS_DOTNET, PlanWarning.UNKNOWN_GRAPHICS), opener.warnings)
         val mali = GpuInfo.parse("name=Mali-G715\nvendor=5045\ntype=1\napi=1.3.128\nrobustness2=1\n")!!
         assertFalse(LaunchPlanner.plan(game, phone.copy(gpu = mali)).canStart)
     }

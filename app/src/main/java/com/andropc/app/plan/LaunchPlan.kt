@@ -17,6 +17,7 @@ enum class PlanWarning {
     UNKNOWN_GRAPHICS,
     GUESSED_GRAPHICS,
     UNKNOWN_CPU,
+    NEEDS_DOTNET,
 }
 
 data class LaunchPlan(
@@ -56,8 +57,9 @@ object LaunchPlanner {
         }
         return LaunchPlan(
             // The graphics driver that comes with the app is for Adreno chips.
+            // Programs that only open the game do not show which graphics it uses.
             canStart = device.verdict != DeviceVerdict.UNSUPPORTED && gpu?.family == GpuFamily.ADRENO &&
-                game.arch == CpuArch.X86 && api == GraphicsApi.D3D9,
+                game.arch == CpuArch.X86 && (api == GraphicsApi.D3D9 || api == null),
             translatesCpu = game.arch != CpuArch.ARM64,
             api = api,
             layer = layer,
@@ -69,6 +71,7 @@ object LaunchPlanner {
                 if (api == GraphicsApi.D3D12 && device.totalRamBytes < 7_000_000_000L) {
                     add(PlanWarning.HEAVY_FOR_RAM)
                 }
+                if (game.isDotNet) add(PlanWarning.NEEDS_DOTNET)
                 if (api == null) add(PlanWarning.UNKNOWN_GRAPHICS)
                 if (game.apisGuessed) add(PlanWarning.GUESSED_GRAPHICS)
             },

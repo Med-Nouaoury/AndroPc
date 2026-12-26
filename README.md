@@ -4,7 +4,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development: AndroPC does not run games yet.** The first target is GTA IV (32-bit, DirectX 9).
 
-## Status: 0.3.1
+## Status: 0.3.2
 
 | Part | State |
 |---|---|
@@ -19,7 +19,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 The interface is in English and Arabic.
 
-The **Play** button is limited to 32-bit DirectX 9 games on Adreno chips, and no game has been confirmed to run yet. On the Android emulator the new display was tested with a small Vulkan program, but not with Wine, which cannot run there. The DirectX 9 test program and DXVK were tested together on a PC.
+The **Play** button is limited to 32-bit DirectX 9 games, and 32-bit programs that open them, on Adreno chips, and no game has been confirmed to run yet. On the Android emulator the new display was tested with a small Vulkan program, but not with Wine, which cannot run there. The DirectX 9 test program and DXVK were tested together on a PC.
 
 ## Requirements
 

@@ -43,7 +43,8 @@
     <string name="warn_anticheat">The game has anti-cheat protection. Online play will most likely not work.</string>
     <string name="warn_d3d12">The game needs DirectX 12, which requires Vulkan 1.3. This phone doesn\'t have it.</string>
     <string name="warn_ram">DirectX 12 games use a lot of memory. This one may close by itself on this phone.</string>
-    <string name="warn_unknown_graphics">AndroPC couldn\'t tell which graphics the game uses. Check that the right program is chosen.</string>
+    <string name="warn_unknown_graphics">AndroPC couldn\'t tell which graphics this program uses. That is normal for a program that only opens the game.</string>
+    <string name="warn_dotnet">This program needs .NET, which this version doesn\'t have. If it doesn\'t open the game, use Change to choose the game\'s own program.</string>
     <string name="warn_guessed">The graphics type is a guess based on the game engine.</string>
     <string name="warn_cpu">The program is made for a processor AndroPC doesn\'t support.</string>
     <string name="verdict_good">Ready for PC games</string>

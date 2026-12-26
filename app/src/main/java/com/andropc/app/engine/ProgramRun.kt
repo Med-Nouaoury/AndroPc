@@ -49,6 +49,20 @@ fun runningPrograms(): List<String> = File("/proc").listFiles().orEmpty()
         }
     }
 
+private val windowsHelpers = setOf(
+    "services", "svchost", "winedevice", "plugplay", "rpcss", "explorer", "conhost", "tabtip", "wineboot",
+)
+
+/**
+ * Whether a line of [runningPrograms] is a program of the player and not a part of Windows that stays
+ * in the background. A program that another one started can appear without its folder.
+ */
+internal fun isPlayersProgram(line: String): Boolean {
+    val end = line.indexOf(".exe", ignoreCase = true)
+    if (end < 0) return false
+    return line.substring(0, end).substringAfterLast(' ').substringAfterLast('\\').lowercase() !in windowsHelpers
+}
+
 /** How a program ended. [exitCode] is null when it had to be stopped. */
 class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String) {
     /** The test programs exit with 0 and print result=ok only when all their checks pass. */
@@ -61,9 +75,18 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
 
     companion object {
 
-        /** Runs a program and collects what it prints. Blocks. */
+        /**
+         * Runs a program and collects what it prints. Blocks until it ends, and then for as long as
+         * [othersRun] is true: some programs only start another one, which prints to the same place.
+         */
         @Throws(IOException::class)
-        fun start(command: List<String>, folder: File, environment: Map<String, String>, timeoutSeconds: Long): ProgramRun {
+        fun start(
+            command: List<String>,
+            folder: File,
+            environment: Map<String, String>,
+            timeoutSeconds: Long,
+            othersRun: () -> Boolean = { false },
+        ): ProgramRun {
             val builder = ProcessBuilder(command).directory(folder).redirectErrorStream(true)
             builder.environment().putAll(environment)
             val start = System.nanoTime()
@@ -78,8 +101,8 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
                 }
             }
             val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+            if (finished) while (othersRun()) Thread.sleep(1_000) else process.destroyForcibly()
             val milliseconds = (System.nanoTime() - start) / 1_000_000
-            if (!finished) process.destroyForcibly()
             // Helpers the program left running may keep the stream open, so do not wait for its end.
             reader.join(1_000)
             return ProgramRun(if (finished) process.exitValue() else null, milliseconds, output.toString())

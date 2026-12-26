@@ -42,7 +42,8 @@
     <string name="warn_anticheat">في اللعبة حماية ضد الغش. اللعب عبر الإنترنت لن يعمل على الأغلب.</string>
     <string name="warn_d3d12">اللعبة تحتاج DirectX 12، وهو يتطلب Vulkan 1.3 غير المتوفر في هذا الهاتف.</string>
     <string name="warn_ram">ألعاب DirectX 12 تستهلك ذاكرة كبيرة. قد تُغلق هذه اللعبة وحدها على هذا الهاتف.</string>
-    <string name="warn_unknown_graphics">لم يستطع AndroPC معرفة نوع رسوميات اللعبة. تأكد أن ملف التشغيل المختار صحيح.</string>
+    <string name="warn_unknown_graphics">لم يستطع AndroPC معرفة نوع رسوميات هذا البرنامج. هذا طبيعي إذا كان يفتح اللعبة فقط.</string>
+    <string name="warn_dotnet">يحتاج هذا البرنامج إلى ‎.NET، وهو غير موجود في هذه النسخة. إذا لم يفتح اللعبة، فاختر ملف اللعبة نفسها بزر «تغيير».</string>
     <string name="warn_guessed">نوع الرسوميات تخمين مبني على محرك اللعبة.</string>
     <string name="warn_cpu">البرنامج مصنوع لمعالج لا يدعمه AndroPC.</string>
     <string name="verdict_good">مناسب لألعاب الحاسوب</string>

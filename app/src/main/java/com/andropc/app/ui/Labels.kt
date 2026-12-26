@@ -45,6 +45,7 @@ val PlanWarning.label: Int
         PlanWarning.UNKNOWN_GRAPHICS -> R.string.warn_unknown_graphics
         PlanWarning.GUESSED_GRAPHICS -> R.string.warn_guessed
         PlanWarning.UNKNOWN_CPU -> R.string.warn_cpu
+        PlanWarning.NEEDS_DOTNET -> R.string.warn_dotnet
     }
 
 val DeviceVerdict.label: Int

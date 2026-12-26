@@ -70,9 +70,9 @@ class Windows(private val context: Context) {
             val simple = check32Bit(log)
             if (stopReport != null) return@play simple
         }
-        run(Step("game", DAY_SECONDS, path, folder = file.parentFile!!, graphics = true, debug = ",+loaddll"), log).also {
-            // Some games start through a small program that hands over to the real one.
-            while (runningPrograms().any { it.contains("$GAME_DRIVE\\", ignoreCase = true) }) Thread.sleep(1_000)
+        // Some games start through a small program that hands over to the real one.
+        run(Step("game", DAY_SECONDS, path, folder = file.parentFile!!, graphics = true, debug = ",+loaddll"), log) {
+            runningPrograms().any(::isPlayersProgram)
         }
     }
 
@@ -156,10 +156,11 @@ class Windows(private val context: Context) {
         val debug: String = "",
     )
 
-    private fun run(step: Step, log: StringBuilder): ProgramRun {
+    private fun run(step: Step, log: StringBuilder, othersRun: () -> Boolean = { false }): ProgramRun {
         home.mkdirs()
         val run = ProgramRun.start(
             listOf(File(unix, "wine").path) + step.command, step.folder, environment(step.graphics, step.debug), step.timeoutSeconds,
+            othersRun,
         )
         log.append("== ${step.name}: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n")
         log.append(run.output)
