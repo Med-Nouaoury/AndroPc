@@ -14,7 +14,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 |---|---|
 | Phone check: processor, memory, page size, graphics chip through Vulkan | Works |
 | Game library: pick a folder, and the app finds the game's program and its icon | Works |
-| Settings for all games and for each game | Every page opens and saves on the Android emulator. What each choice does to a game has not been checked on a phone, apart from the usual values |
+| Settings for all games and for each game | Every page opens and saves on the Android emulator, and those tried on a Galaxy S24 Ultra open too. What each choice does to a game has not been checked, apart from the usual values |
 | Game analysis: 32 or 64-bit, DirectX version, anti-cheat | Works |
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
