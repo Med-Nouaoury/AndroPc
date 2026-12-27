@@ -72,7 +72,9 @@ inline bool receive(int socket, Message* message, int* fd) {
     header.msg_controllen = sizeof(control);
     *fd = -1;
     ssize_t size = TEMP_FAILURE_RETRY(recvmsg(socket, &header, MSG_CMSG_CLOEXEC));
-    for (cmsghdr* part = CMSG_FIRSTHDR(&header); part; part = CMSG_NXTHDR(&header, part)) {
+    // After an error, as when the other side ended with a message unread, nobody filled in "control", and this loop would
+    // never get past an entry of size 0.
+    for (cmsghdr* part = size > 0 ? CMSG_FIRSTHDR(&header) : nullptr; part; part = CMSG_NXTHDR(&header, part)) {
         if (part->cmsg_level == SOL_SOCKET && part->cmsg_type == SCM_RIGHTS) std::memcpy(fd, CMSG_DATA(part), sizeof(int));
     }
     if (size == sizeof(*message)) return true;

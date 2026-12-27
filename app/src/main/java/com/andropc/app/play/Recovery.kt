@@ -33,10 +33,13 @@ object Recovery {
     fun needsFewerPixels(speed: SessionSpeed, options: PlayOptions): Boolean {
         val pictures = speed.average ?: return false
         val busy = speed.chipBusy ?: return false
-        return AutoSetting.FEWER_PIXELS.worksWith(options) && speed.seconds >= MEASURED_SECONDS && busy >= 88 && pictures < options.speedLimit * 0.75
+        return AutoSetting.FEWER_PIXELS.worksWith(options) && speed.seconds >= MEASURED_SECONDS && busy >= MOSTLY && pictures < options.speedLimit * 0.75
     }
 
     private const val MEASURED_SECONDS = 180
+
+    /** Not all of the time, because a game loads in between. */
+    private const val MOSTLY = 0.65
 
     private fun Attempt.with(setting: AutoSetting, options: PlayOptions) =
         if (setting in auto || !setting.worksWith(options)) null else copy(auto = auto + setting)

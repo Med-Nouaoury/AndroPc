@@ -28,8 +28,8 @@ class PlayHistory(context: Context) {
 /** Adds up the pictures per second of one session. Seconds without a picture are loading, not play. */
 class SessionSpeed {
     private var sum = 0L
-    private var chipSum = 0L
     private var chipSeconds = 0
+    private var busySeconds = 0
     var seconds = 0
         private set
     var lowest = 0
@@ -37,18 +37,23 @@ class SessionSpeed {
 
     val average get() = if (seconds > 0) (sum.toDouble() / seconds + 0.5).toInt() else null
 
-    /** How busy the graphics chip was, in percent. Null when the phone does not tell. */
-    val chipBusy get() = if (chipSeconds > 0) (chipSum / chipSeconds).toInt() else null
+    /** In how much of the time the graphics chip had hardly a pause, from 0 to 1. Null when the phone does not tell. */
+    val chipBusy get() = if (chipSeconds > 0) busySeconds.toDouble() / chipSeconds else null
 
     /** [chip] is how busy the graphics chip was in this second, in percent. */
     fun add(pictures: Int, chip: Int? = null) {
         if (pictures <= 0) return
         if (chip != null) {
-            chipSum += chip
             chipSeconds++
+            if (chip >= BUSY) busySeconds++
         }
         lowest = if (seconds == 0) pictures else minOf(lowest, pictures)
         sum += pictures
         seconds++
+    }
+
+    private companion object {
+        /** A game that is held back by the chip still leaves it short pauses between two pictures. */
+        const val BUSY = 80
     }
 }
