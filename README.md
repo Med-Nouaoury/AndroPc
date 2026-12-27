@@ -6,7 +6,7 @@
 
 An Android app for running Windows PC games. The app is written from scratch; the engine underneath is built on open-source parts such as Wine and Box64.
 
-> **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. 64-bit programs and DirectX 11 and 12 work in the app's own tests on that phone, but no newer game has run with them yet.
+> **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. The first 64-bit game with DirectX 12, Red Dead Redemption, starts and can be played on that phone since 0.6.2.
 
 ## Status: 0.6.2
 
@@ -21,8 +21,9 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Wine with 32-bit programs, translated by Box64 | Works on a Galaxy S24 Ultra |
 | Wine with 64-bit programs, translated by FEX | The app's test program works on a Galaxy S24 Ultra. FEX does not report a division by zero, which Windows would. Since 0.6.1 it also starts programs with long names at the top of a game's folder, see `closeTranslatorSettings` in `Windows.kt`. It cannot yet run code from shared memory (`MapViewOfFile` with `FILE_MAP_EXECUTE`) |
 | GTA IV | On a Galaxy S24 Ultra it opens, loads saved games, and can be played. At 1950x900 its menus reach 120 pictures per second, and a room in the first flat about 90 on a cool phone. In seven minutes of real play with a limit of 60, a cooler on the phone and Medium shadows, it averaged 52: most of the time 50 to 60, at worst 37. A hot phone slows its graphics chip, and the game with it |
+| Red Dead Redemption (64-bit, DirectX 12) | On a Galaxy S24 Ultra it opens and its first mission can be played. At 1950x900 it averaged 37 pictures per second in the first four minutes, with the graphics chip as the limit. Longer play has not been checked |
 | Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture fills the screen |
-| DirectX 11 and 12 | The app's test program draws, calculates and checks its own picture on a Galaxy S24 Ultra. No game has been played with them yet |
+| DirectX 11 and 12 | The app's test program draws, calculates and checks its own picture on a Galaxy S24 Ultra. Red Dead Redemption runs with DirectX 12; no game has been played with DirectX 11 yet |
 | DirectX 8 and 10 | Included, not tried |
 | Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
 | Xbox controller on the screen | Works in GTA IV: both sticks, the cross, A, B, Y and Menu were tried. Aiming and shooting with the triggers has not been checked |
