@@ -394,7 +394,7 @@ private fun ProcessorPage(options: PlayOptions, onChange: (PlayOptions) -> Unit)
 @Composable
 internal fun ControlRows(options: PlayOptions, onChange: (PlayOptions) -> Unit) {
     SegmentRow(
-        stringResource(R.string.controls), null, Controls.entries.map { it to stringResource(it.label) }, options.controls,
+        stringResource(R.string.controls), stringResource(R.string.controls_about), Controls.entries.map { it to stringResource(it.label) }, options.controls,
     ) { onChange(options.copy(controls = it)) }
     SliderRow(stringResource(R.string.button_size), null, options.buttonSize, PlayOptions.BUTTON_SIZE) { onChange(options.copy(buttonSize = it)) }
     SliderRow(stringResource(R.string.button_opacity), null, options.buttonOpacity, PlayOptions.BUTTON_OPACITY) { onChange(options.copy(buttonOpacity = it)) }

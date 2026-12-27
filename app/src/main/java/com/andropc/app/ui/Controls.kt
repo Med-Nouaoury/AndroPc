@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.andropc.app.R
 import com.andropc.app.play.Screen
 import com.andropc.app.play.Screen.Key
+import com.andropc.app.play.stickKeys
 import kotlinx.coroutines.delay
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -165,6 +166,19 @@ internal fun WindowControls(onMenu: () -> Unit, onKeyboard: () -> Unit, onClick:
             val spots = remember(maxWidth, maxHeight) { PadLayout(maxWidth.value, maxHeight.value) }
             MenuButton(spots.settings, onMenu)
             KeyboardButton(spots.menu, onKeyboard)
+        }
+    }
+
+/** Leaves the picture free. Dragging still moves the mouse, and with [clicks] a short tap clicks. */
+@Composable
+internal fun PictureControls(clicks: Boolean, onMenu: () -> Unit, onKeyboard: () -> Unit) =
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val speed = LocalMouseSpeed.current
+            Box(Modifier.fillMaxSize().pointerInput(speed, clicks) { mouse(clicks, speed) })
+            val spots = remember(maxWidth, maxHeight) { PadLayout(maxWidth.value, maxHeight.value) }
+            MenuButton(spots.settings, onMenu)
+            if (clicks) KeyboardButton(spots.menu, onKeyboard)
         }
     }
 
@@ -380,16 +394,4 @@ private fun Stick(modifier: Modifier) {
                 .size(56.dp).clip(CircleShape).background(Color(0x66FFFFFF)),
         )
     }
-}
-
-/** The keys for a stick position, where 1 is the edge of the stick. Down and right count up. */
-internal fun stickKeys(x: Float, y: Float): Set<Key> = buildSet {
-    val length = hypot(x, y)
-    if (length < 0.25f) return@buildSet
-    // Each key covers a bit more than a quarter of the circle, so that corners hold two.
-    val part = 0.4f * length
-    if (y < -part) add(Key.W)
-    if (y > part) add(Key.S)
-    if (x < -part) add(Key.A)
-    if (x > part) add(Key.D)
 }

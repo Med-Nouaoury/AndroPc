@@ -21,23 +21,37 @@ class GamepadTest {
     /** The places are those of struct shared in engine/gamepad/gamepad.c. */
     @Test
     fun writesWhatWindowsReads() {
-        val memory = ByteBuffer.allocate(Gamepad.SIZE)
-        val pad = Gamepad(memory)
+        val memory = ByteBuffer.allocate(Gamepad.MEMORY)
+        val told = mutableListOf<Int>()
+        val pads = Gamepad.of(memory) { _, number -> told += number }
+        val pad = pads[0]
         val read = memory.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals(listOf(1, 0), listOf(read.getInt(0), read.getInt(4)))
+        assertEquals(listOf(1, 0, 0, 0), List(4) { read.getInt(it * 32) })
+        told.clear()
         pad.press(Button.A, true)
         pad.press(Button.LB, true)
         pad.press(Button.Y, true)
         pad.press(Button.A, false)
         assertEquals(0x8100.toShort(), read.getShort(8))
-        pad.pull(Side.RIGHT, true)
+        pad.pull(Side.RIGHT, 1f)
         assertEquals(listOf<Byte>(0, -1), listOf(read.get(10), read.get(11)))
         pad.move(Side.LEFT, 0f, -1f)
         pad.move(Side.RIGHT, -1f, 0f)
         assertEquals(listOf<Short>(0, 32767, -32767, 0), List(4) { read.getShort(12 + 2 * it) })
         pad.move(Side.LEFT, 0f, 0f)
         assertEquals(0.toShort(), read.getShort(14))
-        assertEquals(8, read.getInt(4))
+        assertEquals(List(8) { 0 }, told)
+
+        pads[2].connected = true
+        pads[2].pull(Side.LEFT, 0.2f)
+        pads[2].tilt(Side.LEFT, 0.1f, -0.5f)
+        assertEquals(listOf(1, 51), listOf(read.getInt(64), read.get(74).toInt()))
+        assertEquals(listOf<Short>(3277, 16384), List(2) { read.getShort(76 + 2 * it) })
+        read.putInt(84, 0xFFFF_0010.toInt())
+        assertEquals(Pair(16, 65535), pads[2].rumble)
+        assertEquals(Pair(0, 0), pads[0].rumble)
+        pads[2].connected = false
+        assertEquals(List(8) { 0 }, List(8) { read.getInt(64 + 4 * it) })
     }
 
     @Test

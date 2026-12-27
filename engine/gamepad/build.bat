@@ -13,6 +13,9 @@ exit /b 0
 set OUT=%~dp0..\build\%1
 if not exist "%OUT%" mkdir "%OUT%"
 cl /nologo /std:c11 /O2 /W4 /GS- %~4 /LD "%~dp0gamepad.c" /Fo"%OUT%\\" /Fe"%OUT%\%2.dll" /link /NODEFAULTLIB /ENTRY:DllEntry /DEF:"%~dp0%1.def" kernel32.lib || exit /b 1
+cl /nologo /std:c11 /O2 /W4 /GS- %~4 /LD /DPADS_FILE=L\"pads.test\" "%~dp0gamepad.c" /Fo"%OUT%\\" /Fe"%OUT%\%3.dll" /link /NODEFAULTLIB /ENTRY:DllEntry /DEF:"%~dp0%1.def" kernel32.lib || exit /b 1
 cl /nologo /std:c11 /O2 /W4 /MT "%~dp0padtest.c" /Fo"%OUT%\\" /Fe"%OUT%\%3.exe" >nul || exit /b 1
+pushd "%OUT%" && .\%3.exe .\%2.dll .\%3.dll || exit /b 1
+popd
 copy /y "%OUT%\%2.dll" "%~dp0..\..\app\src\main\assets\engine\" >nul
 exit /b 0

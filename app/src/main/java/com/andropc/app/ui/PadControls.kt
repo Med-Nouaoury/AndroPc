@@ -85,8 +85,8 @@ internal fun PadControls(size: Float, onMenu: () -> Unit) = CompositionLocalProv
 
         val top = 14.dp * spots.unit
         val trigger = RoundedCornerShape(topStart = top * 1.5f, topEnd = top * 1.5f, bottomStart = top, bottomEnd = top)
-        PadButton(spots.leftTrigger, trigger, movesMouse = true, onHold = { pad.pull(Side.LEFT, it) }) { Word("LT", 16f * words) }
-        PadButton(spots.rightTrigger, trigger, movesMouse = true, onHold = { pad.pull(Side.RIGHT, it) }) { Word("RT", 16f * words) }
+        PadButton(spots.leftTrigger, trigger, movesMouse = true, onHold = { pad.pull(Side.LEFT, if (it) 1f else 0f) }) { Word("LT", 16f * words) }
+        PadButton(spots.rightTrigger, trigger, movesMouse = true, onHold = { pad.pull(Side.RIGHT, if (it) 1f else 0f) }) { Word("RT", 16f * words) }
         PadButton(spots.leftBumper, RoundedCornerShape(50), onHold = { pad.press(Button.LB, it) }) { Word("LB", 14f * words) }
         PadButton(spots.rightBumper, RoundedCornerShape(50), onHold = { pad.press(Button.RB, it) }) { Word("RB", 14f * words) }
 

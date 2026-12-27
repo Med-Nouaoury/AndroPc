@@ -1,6 +1,7 @@
 package com.andropc.app.play
 
 import android.view.Surface
+import java.nio.ByteBuffer
 
 /** The screen of the Windows side: its pictures come in here and touches go back. */
 object Screen {
@@ -61,6 +62,9 @@ object Screen {
 
     /** Turns the mouse wheel, away from the player when [steps] is above 0. */
     fun turnWheel(steps: Int) = input(4, steps * 120, 0, 0)
+
+    /** Tells Windows that the controller with this [number] changed in the [memory] that both share. See pads.h. */
+    external fun announcePad(memory: ByteBuffer, number: Int)
 
     /** See InputKind in screen_protocol.h. */
     private external fun input(kind: Int, b: Int, c: Int, d: Int)

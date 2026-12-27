@@ -84,17 +84,21 @@ import com.andropc.app.play.SessionSpeed
 import com.andropc.app.play.TypingView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /** With no [title] it is the check of what games need. */
 @Composable
-fun PlayScreen(model: PlayViewModel, title: String?, measures: Boolean, setup: Boolean, onClose: () -> Unit, gameView: (Context) -> View) = AndroPcTheme {
+fun PlayScreen(
+    model: PlayViewModel, title: String?, measures: Boolean, setup: Boolean, realController: StateFlow<Boolean>, onClose: () -> Unit, gameView: (Context) -> View,
+) = AndroPcTheme {
     val state by model.state.collectAsStateWithLifecycle()
     val options by model.options.collectAsStateWithLifecycle()
     val cover by model.cover.collectAsStateWithLifecycle()
-    var menu by rememberSaveable { mutableStateOf(false) }
+    val menu by model.menu.collectAsStateWithLifecycle()
+    val holdsController by realController.collectAsStateWithLifecycle()
     val before by model.framesBefore.collectAsStateWithLifecycle()
     var frames by remember { mutableIntStateOf(Screen.frames()) }
     var numbers by remember { mutableStateOf<Numbers?>(null) }
@@ -131,7 +135,7 @@ fun PlayScreen(model: PlayViewModel, title: String?, measures: Boolean, setup: B
             Ended(end, title, measures, cover, model.speed, onClose)
             return@Box
         }
-        BackHandler { menu = !menu }
+        BackHandler { model.menu.value = !menu }
         AndroidKeyboard(typing) { typing = false }
         val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
         var height by remember { mutableIntStateOf(0) }
@@ -140,7 +144,7 @@ fun PlayScreen(model: PlayViewModel, title: String?, measures: Boolean, setup: B
         if (frames == before || state is PlayState.Stopping) {
             Loading(state, title, cover)
         } else {
-            if (title != null) Box(lift) { TouchControls(options, windows, { typing = true }, { clicked = it.y }) { menu = true } }
+            if (title != null) Box(lift) { TouchControls(options, windows, holdsController, { typing = true }, { clicked = it.y }) { model.menu.value = true } }
             // Ordinary windows only change when something happens in them, so their speed says nothing.
             if (options.bar != Bar.NONE && !windows) {
                 numbers?.let {
@@ -152,8 +156,8 @@ fun PlayScreen(model: PlayViewModel, title: String?, measures: Boolean, setup: B
         }
         AnimatedVisibility(menu, enter = fadeIn(), exit = fadeOut()) {
             GameMenu(
-                title, options, setup, onChange = model::change, onClose = { menu = false }, onKeyboard = { menu = false; typing = true },
-                onStop = { menu = false; model.stop() },
+                title, options, setup, onChange = model::change, onClose = { model.menu.value = false }, onKeyboard = { model.menu.value = false; typing = true },
+                onStop = { model.menu.value = false; model.stop() },
             )
         }
     }
@@ -195,7 +199,9 @@ private object NoTouch : HapticFeedback {
 }
 
 @Composable
-private fun TouchControls(options: PlayOptions, windows: Boolean, onKeyboard: () -> Unit, onClick: (Offset) -> Unit, onMenu: () -> Unit) {
+private fun TouchControls(
+    options: PlayOptions, windows: Boolean, holdsController: Boolean, onKeyboard: () -> Unit, onClick: (Offset) -> Unit, onMenu: () -> Unit,
+) {
     val touch = if (options.vibration) LocalHapticFeedback.current else NoTouch
     val size = options.buttonSize / 100f
     // Fading each part by itself is much cheaper than drawing all of them to a picture first.
@@ -208,6 +214,8 @@ private fun TouchControls(options: PlayOptions, windows: Boolean, onKeyboard: ()
         CompositionLocalProvider(LocalHapticFeedback provides touch, LocalMouseSpeed provides options.mouseSpeed / 100f) {
             when {
                 windows || options.controls == Controls.TOUCH -> WindowControls(onMenu, onKeyboard, onClick)
+                // Its buttons do the same, and the picture stays free.
+                holdsController -> PictureControls(options.controls == Controls.KEYBOARD, onMenu, onKeyboard)
                 options.controls == Controls.KEYBOARD -> KeyboardControls(size, onMenu)
                 else -> PadControls(size, onMenu)
             }

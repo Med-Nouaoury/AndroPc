@@ -250,6 +250,7 @@
     <string name="delay_normal">عادي</string>
     <string name="delay_long">طويل</string>
     <string name="controls">الأزرار على الشاشة</string>
+    <string name="controls_about">يد التحكم الحقيقية (USB أو Bluetooth) تعمل بمجرد أن تضغط عليها. ومع «لوحة مفاتيح» تضغط اليد المفاتيح وتحرّك الفأرة.</string>
     <string name="controls_pad">يد Xbox</string>
     <string name="controls_keyboard">لوحة مفاتيح</string>
     <string name="controls_touch">اللمس</string>
@@ -258,7 +259,7 @@
     <string name="mouse_speed">سرعة النظر</string>
     <string name="mouse_speed_about">سرعة دوران النظر عند سحب الإصبع.</string>
     <string name="vibration">الاهتزاز</string>
-    <string name="vibration_about">نقرة خفيفة مع كل زر.</string>
+    <string name="vibration_about">نقرة خفيفة مع كل زر، والاهتزاز الذي تطلبه الألعاب.</string>
     <string name="bar">شريط الأرقام</string>
     <string name="bar_about">السرعة والمعالج ومعالج الرسوميات والحرارة والبطارية، فوق اللعبة.</string>
     <string name="bar_all">الكل</string>

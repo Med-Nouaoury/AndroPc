@@ -1,6 +1,6 @@
 """Builds changed parts of Wine for Android, from the source that the packaged Wine 11.16 was built from.
 
-quickwait.py and win32u.py use this.
+quickwait.py, win32u.py and winebus.py use this.
 """
 import concurrent.futures as cf
 import glob

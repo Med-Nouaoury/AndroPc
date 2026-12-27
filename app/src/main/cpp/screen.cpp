@@ -6,14 +6,17 @@
 #include <android/native_window_jni.h>
 #include <android/surface_control.h>
 #include <jni.h>
+#include <linux/futex.h>
 #include <poll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <condition_variable>
 #include <functional>
@@ -23,6 +26,7 @@
 #include <thread>
 #include <vector>
 
+#include "pads.h"
 #include "screen_protocol.h"
 #include "sharp_scaler.h"
 
@@ -539,6 +543,14 @@ Java_com_andropc_app_play_Screen_setSurface(JNIEnv* env, jobject, jobject surfac
 
 // Whether games that draw fewer pixels than the phone has are drawn larger with clear edges.
 extern "C" JNIEXPORT void JNICALL Java_com_andropc_app_play_Screen_scaleSharply(JNIEnv*, jobject, jboolean on) { display.sharp = on; }
+
+extern "C" JNIEXPORT void JNICALL Java_com_andropc_app_play_Screen_announcePad(JNIEnv* env, jobject, jobject memory, jint number) {
+    auto* pads = static_cast<struct pads*>(env->GetDirectBufferAddress(memory));
+    if (!pads) return;
+    __atomic_add_fetch(&pads->pad[number].packet, 1, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&pads->changes, 1, __ATOMIC_SEQ_CST);
+    syscall(__NR_futex, &pads->changes, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+}
 
 extern "C" JNIEXPORT jint JNICALL Java_com_andropc_app_play_Screen_frames(JNIEnv*, jobject) {
     return static_cast<jint>(display.frames.load());

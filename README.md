@@ -39,7 +39,9 @@ The goal is an app that runs PC games in general, not a list of them. [Architect
 | Videos in games, .NET, secure connections | The app's test programs pass on a Galaxy S24 Ultra, in 32 and 64 bits |
 | Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
 | Xbox controller on the screen | Works in GTA IV: both sticks, the cross, A, B, Y and Menu were tried. Aiming and shooting with the triggers has not been checked |
-| Bluetooth and USB controllers | Not started |
+| Bluetooth and USB controllers | A pretend Xbox controller works on the Android emulator: buttons, sticks, triggers, and the menu. No real one has been tried yet |
+| Controllers in games that do not use XInput (DirectInput, raw input) | Built. The driver passes its own test on the Android emulator, without Wine. Not yet tried in Wine on a phone |
+| Vibration | Shakes the phone on the Android emulator. Not yet tried with a game or a real controller |
 
 The interface is in English and Arabic.
 
@@ -106,11 +108,14 @@ The usual values are the ones GTA IV was measured with. There are also pages for
 
 ## Touch controls
 
-Games see an Xbox controller: two sticks, the cross, A, B, X and Y, the bumpers LB and RB, the triggers LT and RT, View and Menu. **LS** and **RS** press a stick down. Dragging on the picture moves the mouse, and so does dragging a finger that holds a trigger. The app writes the controller's state into a small file, and a library of its own in place of XInput (`engine/gamepad`) reads it from there.
+Games see an Xbox controller: two sticks, the cross, A, B, X and Y, the bumpers LB and RB, the triggers LT and RT, View and Menu. **LS** and **RS** press a stick down. Dragging on the picture moves the mouse, and so does dragging a finger that holds a trigger. 
+The app keeps the state of up to four controllers in a small file that Windows shares. Two parts read it: a library in place of XInput (`engine/gamepad`), and Wine's controller driver (`engine/winebus`) for games that ask DirectInput or raw input instead. When a game wants a controller to shake, that goes back the same way.
+
+**Real controllers** on USB or Bluetooth work from the first button you press. The first one takes the place of the buttons on the screen, which come back when it is gone, and up to three more are other players. The button with the maker's sign opens the menu.
 
 The bar at the top shows pictures per second, how busy the processor and the graphics chip are, the battery's temperature and its charge. A tap leaves only the first number, and another tap brings the rest back.
 
-For games that know no controller, choose **Keyboard and mouse** in the menu that opens while playing. There the stick is W, A, S and D, and a short tap on the picture clicks the left button. **•••** changes the right side to the numbers, the number pad and the less common keys.
+For games that know no controller, choose **Keyboard and mouse** in the menu that opens while playing. There the stick is W, A, S and D, and a short tap on the picture clicks the left button. A real controller then presses keys and moves the mouse. **•••** changes the right side to the numbers, the number pad and the less common keys.
 
 **Typing:** in ordinary windows, press the button with the keyboard at the top. In a game, choose **Keyboard** in the menu. The picture moves up, so that the place you last tapped stays in sight.
 
@@ -141,11 +146,12 @@ python -I engine/wine.py
 | `quickwait.py` | Wine's quick waiting, from `quickwait.h`. `quickwait_test.c` checks it with many threads; run it on a phone |
 | `win32u.py` | Wine's screen, windows and OpenGL, from `win32u` |
 | `opengl.py`, `video.py`, `secure.py` | OpenGL, video playback and secure connections |
+| `winebus.py` | Wine's controller driver, from `winebus`. `bustest.py` builds a test of it that needs no Wine |
 | `dotnet.py` | .NET |
 | `wowbox64.py` | The translator for 32-bit programs |
 | `native.py` | DXVK and VKD3D-Proton for 64-bit games, built for ARM processors. Downloads a compiler, about 190 MB |
 
-After `win32u.py`, `opengl.py`, `video.py` or `secure.py`, run `python -I engine/added.py`, which packs their results for the app.
+After `win32u.py`, `winebus.py`, `opengl.py`, `video.py` or `secure.py`, run `python -I engine/added.py`, which packs their results for the app.
 
 Then build the app, in PowerShell:
 
@@ -163,7 +169,7 @@ To look for a fault in a game, add variables under **Advanced** in the settings.
 
 | Folder | Purpose |
 |---|---|
-| `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), quick waiting (`quickwait.h`), the controller library (`gamepad`), and the test programs |
+| `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), quick waiting (`quickwait.h`), the controller library (`gamepad`), the controller driver (`winebus`), and the test programs |
 | `app/src/main/cpp` | Vulkan check, the Vulkan and sound libraries that Wine uses (`windows_vulkan.cpp`, `windows_audio.cpp`), the screen that shows its pictures (`screen.cpp`), and what draws them larger (`sharp_scaler.cpp`) |
 | `app/src/main/java/com/andropc/app/device` | Phone report and verdict |
 | `app/src/main/java/com/andropc/app/engine` | Runs PC programs through Box64 and Windows programs through Wine |

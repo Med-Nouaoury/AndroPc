@@ -251,6 +251,7 @@
     <string name="delay_normal">Normal</string>
     <string name="delay_long">Long</string>
     <string name="controls">Buttons on the screen</string>
+    <string name="controls_about">A real controller on USB or Bluetooth takes over when you press something on it. With Keyboard, it presses keys and moves the mouse.</string>
     <string name="controls_pad">Controller</string>
     <string name="controls_keyboard">Keyboard</string>
     <string name="controls_touch">Touch</string>
@@ -259,7 +260,7 @@
     <string name="mouse_speed">Look speed</string>
     <string name="mouse_speed_about">How fast dragging a finger turns the view.</string>
     <string name="vibration">Vibration</string>
-    <string name="vibration_about">A light tap for every button.</string>
+    <string name="vibration_about">A light tap for every button, and the shaking that games ask for.</string>
     <string name="bar">Number bar</string>
     <string name="bar_about">Speed, processor, graphics chip, heat and battery, above the game.</string>
     <string name="bar_all">All</string>

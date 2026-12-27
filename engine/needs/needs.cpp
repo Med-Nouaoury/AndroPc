@@ -389,6 +389,27 @@ static void controllers() {
     input->EnumDevices(DI8DEVCLASS_GAMECTRL, count_device, &pads, DIEDFL_ATTACHEDONLY);
     check("mouse and keyboard", found - pads >= 2, found);
     printf("  DirectInput controllers=%d\n", pads);
+    if (answer != ERROR_SUCCESS) return;
+    // The same controller has to reach the games that do not ask XInput. Windows needs a moment to find it.
+    for (int i = 0; !pads && i < 50; i++) {
+        Sleep(100);
+        input->EnumDevices(DI8DEVCLASS_GAMECTRL, count_device, &pads, DIEDFL_ATTACHEDONLY);
+    }
+    check("controller in DirectInput", pads > 0, pads);
+    JOYINFOEX place = {sizeof place, JOY_RETURNALL};
+    const MMRESULT old = joyGetPosEx(JOYSTICKID1, &place);
+    check("controller for the oldest games", old == JOYERR_NOERROR, old);
+    RAWINPUTDEVICELIST list[64];
+    UINT room = 64;
+    const UINT devices = GetRawInputDeviceList(list, &room, sizeof *list);
+    int raw = 0;
+    for (UINT i = 0; devices != UINT(-1) && i < devices; i++) {
+        RID_DEVICE_INFO about = {sizeof about};
+        UINT size = sizeof about;
+        if (list[i].dwType != RIM_TYPEHID || GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICEINFO, &about, &size) == UINT(-1)) continue;
+        raw += about.hid.usUsagePage == 1 && (about.hid.usUsage == 4 || about.hid.usUsage == 5);
+    }
+    check("controller in raw input", raw > 0, raw);
 }
 
 static void text() {

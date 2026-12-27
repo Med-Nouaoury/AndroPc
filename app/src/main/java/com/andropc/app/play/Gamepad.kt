@@ -9,8 +9,22 @@ import java.nio.channels.FileChannel
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/** An Xbox controller for Windows games. engine/gamepad/gamepad.c reads it from the same memory. */
-class Gamepad(memory: ByteBuffer) {
+/** What the parts of a controller do. */
+interface PadTarget {
+    fun press(button: Gamepad.Button, down: Boolean)
+
+    /** 1 is all the way. */
+    fun pull(trigger: Gamepad.Side, amount: Float)
+
+    /** Puts a real stick somewhere. 1 is its edge; right and down count up. */
+    fun tilt(stick: Gamepad.Side, x: Float, y: Float)
+}
+
+/**
+ * An Xbox controller for Windows games, one of those in the shared [memory]. The places in it are those of pads.h.
+ * [announce] tells Windows that the one with this number changed.
+ */
+class Gamepad(private val memory: ByteBuffer, private val index: Int, private val announce: (ByteBuffer, Int) -> Unit) : PadTarget {
     /** The bits that XInput has for them. */
     enum class Button(val bit: Int) {
         UP(0x1), DOWN(0x2), LEFT(0x4), RIGHT(0x8),
@@ -20,44 +34,60 @@ class Gamepad(memory: ByteBuffer) {
 
     enum class Side { LEFT, RIGHT }
 
-    private val memory = memory.order(ByteOrder.LITTLE_ENDIAN)
+    private val start = index * SIZE
     private var buttons = 0
-    private var changes = 0
 
-    init {
-        for (i in 0 until SIZE) memory.put(i, 0)
-        memory.putInt(CONNECTED, 1)
-    }
+    /** Whether games see it. It is at rest after every change. */
+    var connected = false
+        set(value) {
+            field = value
+            buttons = 0
+            change {
+                for (at in BUTTONS until SIZE step 4) memory.putInt(start + at, 0)
+                memory.putInt(start + CONNECTED, if (value) 1 else 0)
+            }
+        }
 
-    fun press(button: Button, down: Boolean) = change {
+    override fun press(button: Button, down: Boolean) = change {
         buttons = if (down) buttons or button.bit else buttons and button.bit.inv()
-        memory.putShort(BUTTONS, buttons.toShort())
+        memory.putShort(start + BUTTONS, buttons.toShort())
     }
 
-    fun pull(trigger: Side, down: Boolean) = change {
-        memory.put(TRIGGERS + trigger.ordinal, if (down) -1 else 0)
+    override fun pull(trigger: Side, amount: Float) = change {
+        memory.put(start + TRIGGERS + trigger.ordinal, (amount.coerceIn(0f, 1f) * 255).roundToInt().toByte())
     }
 
-    /** Moves a stick. 1 is its edge; right and down count up, as on the screen. */
-    fun move(stick: Side, x: Float, y: Float) = change {
-        val at = STICKS + stick.ordinal * 4
-        val (right, up) = stickValues(x, y)
-        memory.putShort(at, right)
-        memory.putShort(at + 2, up)
+    override fun tilt(stick: Side, x: Float, y: Float) = set(stick, Pair((x * Short.MAX_VALUE).toInt16(), (-y * Short.MAX_VALUE).toInt16()))
+
+    /** Moves the stick on the screen, where every small way of a finger should count. Otherwise the same as [tilt]. */
+    fun move(stick: Side, x: Float, y: Float) = set(stick, stickValues(x, y))
+
+    private fun set(stick: Side, values: Pair<Short, Short>) = change {
+        val at = start + STICKS + stick.ordinal * 4
+        memory.putShort(at, values.first)
+        memory.putShort(at + 2, values.second)
     }
+
+    /** How strongly the game wants the slow and the fast motor to turn, up to 65535. */
+    val rumble get() = Pair(memory.getShort(start + RUMBLE).toInt() and 0xFFFF, memory.getShort(start + RUMBLE + 2).toInt() and 0xFFFF)
 
     private fun change(write: () -> Unit) {
         write()
-        memory.putInt(PACKET, ++changes)
+        announce(memory, index)
     }
 
     companion object {
-        const val SIZE = 20
+        /** How many controllers Windows can have, and the bytes for each. */
+        const val COUNT = 4
+        const val SIZE = 32
+
+        /** After them comes the number of changes. */
+        const val MEMORY = COUNT * SIZE + 4
         private const val CONNECTED = 0
-        private const val PACKET = 4
         private const val BUTTONS = 8
         private const val TRIGGERS = 10
         private const val STICKS = 12
+        private const val RUMBLE = 20
 
         /** Games ignore the first quarter of a real stick's way, because those never rest in the exact middle. */
         private const val IGNORED_BY_GAMES = 0.24f
@@ -75,16 +105,23 @@ class Gamepad(memory: ByteBuffer) {
 
         private fun Float.toInt16() = roundToInt().coerceIn(-Short.MAX_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
 
-        /** The controller of the running game. */
-        @Volatile var current: Gamepad? = null
+        /** Those of the running game. The first one is always there, and is also the one on the screen. */
+        @Volatile var all = emptyList<Gamepad>()
             private set
 
-        /** Connects the controller. [file] stays the same file, because Windows programs may still have it open. */
+        val current get() = all.firstOrNull()
+
+        internal fun of(memory: ByteBuffer, announce: (ByteBuffer, Int) -> Unit): List<Gamepad> {
+            memory.order(ByteOrder.LITTLE_ENDIAN)
+            return List(COUNT) { Gamepad(memory, it, announce) }.onEachIndexed { i, pad -> pad.connected = i == 0 }
+        }
+
+        /** Connects them. [file] stays the same file, because Windows programs may still have it open. */
         @Throws(IOException::class)
         fun connect(file: File) {
             RandomAccessFile(file, "rw").use {
-                it.setLength(SIZE.toLong())
-                current = Gamepad(it.channel.map(FileChannel.MapMode.READ_WRITE, 0, SIZE.toLong()))
+                it.setLength(MEMORY.toLong())
+                all = of(it.channel.map(FileChannel.MapMode.READ_WRITE, 0, MEMORY.toLong()), Screen::announcePad)
             }
         }
     }

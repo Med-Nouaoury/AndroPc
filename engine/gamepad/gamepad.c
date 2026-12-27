@@ -1,61 +1,76 @@
 // Takes the place of XInput, the library that tells Windows games about Xbox controllers.
-// The app writes the state of the controller on its screen into a small file, and this library
-// maps the same file, so both see one piece of memory. See Gamepad.kt.
+// The app writes the state of its controllers into a small file, and this library maps the same file, so both see
+// one piece of memory. See pads.h and Gamepad.kt. Games that do not ask XInput are served by engine/winebus.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <xinput.h>
+#include "../../app/src/main/cpp/pads.h"
 
-struct shared {
-    volatile LONG connected;
-    volatile DWORD packet;  // goes up with every change
-    XINPUT_GAMEPAD state;
-};
-C_ASSERT(sizeof(struct shared) == 20);
+#ifndef PADS_FILE
+#define PADS_FILE L"C:\\windows\\andropc-gamepad"
+#endif
 
-static struct shared *volatile shared;
+C_ASSERT(sizeof(struct pads) == 132);
+C_ASSERT(sizeof(XINPUT_GAMEPAD) == 12);
+
+static struct pads *volatile shared;
 static volatile LONG next_try;
 
-static struct shared *find(void) {
+static struct pads *find(void) {
     if (shared) return shared;
     // Games ask in every picture, so a missing file is looked for only once per second.
     DWORD now = GetTickCount();
     LONG wanted = next_try;
     if (wanted && (LONG)(now - (DWORD)wanted) < 0) return NULL;
     if (InterlockedCompareExchange(&next_try, (LONG)((now + 1000) | 1), wanted) != wanted) return shared;
-    HANDLE file = CreateFileW(L"C:\\windows\\andropc-gamepad", GENERIC_READ | GENERIC_WRITE,
+    HANDLE file = CreateFileW(PADS_FILE, GENERIC_READ | GENERIC_WRITE,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) return NULL;
-    HANDLE mapping = CreateFileMappingW(file, NULL, PAGE_READWRITE, 0, sizeof(struct shared), NULL);
+    HANDLE mapping = CreateFileMappingW(file, NULL, PAGE_READWRITE, 0, sizeof(struct pads), NULL);
     CloseHandle(file);
     if (!mapping) return NULL;
-    shared = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(struct shared));
+    shared = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(struct pads));
     CloseHandle(mapping);
     return shared;
 }
 
-static struct shared *connected(DWORD user) {
-    struct shared *pad = user == 0 ? find() : NULL;
-    return pad && pad->connected ? pad : NULL;
+static struct pad *connected(DWORD user) {
+    struct pads *pads = user < PADS ? find() : NULL;
+    return pads && pads->pad[user].connected ? &pads->pad[user] : NULL;
+}
+
+static void read_pad(const struct pad *pad, XINPUT_STATE *out) {
+    // Again when the app changed it in the meantime.
+    for (int i = 0; i < 4; i++) {
+        out->dwPacketNumber = pad->packet;
+        MemoryBarrier();
+        out->Gamepad.wButtons = pad->buttons;
+        out->Gamepad.bLeftTrigger = pad->triggers[0];
+        out->Gamepad.bRightTrigger = pad->triggers[1];
+        out->Gamepad.sThumbLX = pad->sticks[0];
+        out->Gamepad.sThumbLY = pad->sticks[1];
+        out->Gamepad.sThumbRX = pad->sticks[2];
+        out->Gamepad.sThumbRY = pad->sticks[3];
+        MemoryBarrier();
+        if (out->dwPacketNumber == pad->packet) break;
+    }
 }
 
 DWORD WINAPI PadGetState(DWORD user, XINPUT_STATE *out) {
     if (user >= XUSER_MAX_COUNT || !out) return ERROR_BAD_ARGUMENTS;
-    struct shared *pad = connected(user);
+    struct pad *pad = connected(user);
     if (!pad) return ERROR_DEVICE_NOT_CONNECTED;
-    // Read again when the app changed it in the meantime.
-    for (int i = 0; i < 4; i++) {
-        out->dwPacketNumber = pad->packet;
-        MemoryBarrier();
-        out->Gamepad = pad->state;
-        MemoryBarrier();
-        if (out->dwPacketNumber == pad->packet) break;
-    }
+    read_pad(pad, out);
     return ERROR_SUCCESS;
 }
 
 DWORD WINAPI PadSetState(DWORD user, XINPUT_VIBRATION *vibration) {
     if (user >= XUSER_MAX_COUNT || !vibration) return ERROR_BAD_ARGUMENTS;
-    return connected(user) ? ERROR_SUCCESS : ERROR_DEVICE_NOT_CONNECTED;
+    struct pad *pad = connected(user);
+    if (!pad) return ERROR_DEVICE_NOT_CONNECTED;
+    pad->rumble[0] = vibration->wLeftMotorSpeed;
+    pad->rumble[1] = vibration->wRightMotorSpeed;
+    return ERROR_SUCCESS;
 }
 
 DWORD WINAPI PadGetCapabilities(DWORD user, DWORD flags, XINPUT_CAPABILITIES *out) {
@@ -89,10 +104,57 @@ DWORD WINAPI PadGetBatteryInformation(DWORD user, BYTE device, XINPUT_BATTERY_IN
     return ERROR_SUCCESS;
 }
 
+// The keys that menus know a controller by, in the order of the bits in keys_of.
+static const WORD KEYS[] = {
+    VK_PAD_DPAD_UP, VK_PAD_DPAD_DOWN, VK_PAD_DPAD_LEFT, VK_PAD_DPAD_RIGHT, VK_PAD_START, VK_PAD_BACK, VK_PAD_LTHUMB_PRESS, VK_PAD_RTHUMB_PRESS,
+    VK_PAD_LSHOULDER, VK_PAD_RSHOULDER, 0, 0, VK_PAD_A, VK_PAD_B, VK_PAD_X, VK_PAD_Y, VK_PAD_LTRIGGER, VK_PAD_RTRIGGER,
+    VK_PAD_LTHUMB_UP, VK_PAD_LTHUMB_DOWN, VK_PAD_LTHUMB_LEFT, VK_PAD_LTHUMB_RIGHT,
+    VK_PAD_RTHUMB_UP, VK_PAD_RTHUMB_DOWN, VK_PAD_RTHUMB_LEFT, VK_PAD_RTHUMB_RIGHT,
+};
+
+static DWORD directions(SHORT x, SHORT y) {
+    const int enough = 16000;
+    return (y > enough) | (y < -enough) << 1 | (x < -enough) << 2 | (x > enough) << 3;
+}
+
+static DWORD keys_of(const XINPUT_GAMEPAD *pad) {
+    return (pad->wButtons & 0xF3FF) | (pad->bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD) << 16 | (pad->bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD) << 17 |
+           directions(pad->sThumbLX, pad->sThumbLY) << 18 | directions(pad->sThumbRX, pad->sThumbRY) << 22;
+}
+
+static volatile LONG told[PADS];  // the keys that the game knows to be down
+
+static DWORD keystroke(DWORD user, XINPUT_KEYSTROKE *out) {
+    struct pad *pad = connected(user);
+    if (!pad) return ERROR_DEVICE_NOT_CONNECTED;
+    XINPUT_STATE state;
+    read_pad(pad, &state);
+    const LONG before = told[user];
+    const DWORD now = keys_of(&state.Gamepad), changed = now ^ (DWORD)before;
+    for (int i = 0; i < (int)ARRAYSIZE(KEYS); i++) {
+        if (!(changed >> i & 1)) continue;
+        // Another thread of the game may have asked at the same time.
+        if (InterlockedCompareExchange(&told[user], before ^ (1L << i), before) != before) return ERROR_EMPTY;
+        out->VirtualKey = KEYS[i];
+        out->Unicode = 0;
+        out->Flags = now >> i & 1 ? XINPUT_KEYSTROKE_KEYDOWN : XINPUT_KEYSTROKE_KEYUP;
+        out->UserIndex = (BYTE)user;
+        out->HidCode = 0;
+        return ERROR_SUCCESS;
+    }
+    return ERROR_EMPTY;
+}
+
 DWORD WINAPI PadGetKeystroke(DWORD user, DWORD reserved, XINPUT_KEYSTROKE *out) {
     (void)reserved;
     if (!out || (user >= XUSER_MAX_COUNT && user != XUSER_INDEX_ANY)) return ERROR_BAD_ARGUMENTS;
-    return connected(user == XUSER_INDEX_ANY ? 0 : user) ? ERROR_EMPTY : ERROR_DEVICE_NOT_CONNECTED;
+    if (user != XUSER_INDEX_ANY) return keystroke(user, out);
+    DWORD result = ERROR_DEVICE_NOT_CONNECTED;
+    for (DWORD i = 0; i < PADS && result != ERROR_SUCCESS; i++) {
+        const DWORD answer = keystroke(i, out);
+        if (answer != ERROR_DEVICE_NOT_CONNECTED) result = answer;
+    }
+    return result;
 }
 
 DWORD WINAPI PadGetAudioDeviceIds(DWORD user, WCHAR *render, UINT *render_size, WCHAR *capture, UINT *capture_size) {

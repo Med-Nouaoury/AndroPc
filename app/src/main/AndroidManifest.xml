@@ -9,6 +9,8 @@
 
     <!-- For Windows programs that go online, such as launchers and games with other players. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- For the shaking that games ask a controller for. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:allowBackup="false"

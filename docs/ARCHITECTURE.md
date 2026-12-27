@@ -83,6 +83,17 @@ What it installed is found by comparing drive C before and after (`library/Insta
 
 A character that an American keyboard has is typed with its key, because games look at keys. Any other goes to Windows as a letter without a key (`KEYEVENTF_UNICODE`). Android's keyboards correct and replace what they typed before, and `play/Typing.kt` turns that into backspaces and new letters.
 
+### Controllers
+
+Games ask for a controller in four ways: XInput, DirectInput, the older `joyGetPosEx`, and raw input. All of them get the same Xbox 360 controller, from one shared memory (`pads.h`) that holds four.
+
+- **XInput** is a library of our own that reads the memory. It needs no driver, so it works even when Wine's devices do not.
+- **The other three** come from Wine's own driver. The part that Wine leaves to SDL (`winebus.so`) is replaced by `engine/winebus/pads.c`, which reads the same memory and sleeps until something changes.
+
+Some games ask in two ways and would then see two controllers. Real Windows has the same trap, and games know it by the letters `IG_` in the device's name.
+
+Real controllers differ in what they call their parts. `play/RealPad.kt` turns all of them into an Xbox controller: by name where Android knows the name, otherwise by what most controllers have in common. For games that know no controller at all, `play/PadKeys.kt` turns the same parts into keys and mouse. So a player with a controller can play every kind of game.
+
 ### Speed for heavy games
 
 Three things hold a heavy game back on a phone, and each has an answer for all games:
@@ -113,12 +124,12 @@ Sorted by how many games each step opens, and what it depends on.
 
 | | Step | Opens |
 |---|---|---|
-| 0 | Check on the phone what is built but not tried. Done for OpenGL, DirectDraw, .NET and video. Left: a launcher's windows, typing, setup programs, and automatic settings and the repair with real games | Everything below stands on it |
+| 0 | Check on the phone what is built but not tried. Done for OpenGL, DirectDraw, .NET and video. Left: a launcher's windows, typing, setup programs, controllers, and automatic settings and the repair with real games | Everything below stands on it |
 | 1 | A start that repairs itself | Games that miss a library or crash with the fast translation. Built, tried so far only with sample programs |
 | 2 | Typing into Windows programs, and installers (`setup.exe`) | Games that come as an installer, and sign-in windows. Built, tried so far only with a sample program on the Android emulator |
 | 3 | Store clients inside Playcrest, with the player's own account, Steam first | The largest group: owned games that need their store running |
 | 4 | Wine's own tests on the phone, and fixes by how many games ask for each part | Faults nobody has reported yet |
-| 5 | Controllers for games without XInput, and real Bluetooth and USB ones | Older and Japanese games |
+| 5 | Controllers for games without XInput, and real Bluetooth and USB ones | Older and Japanese games. Built, tried so far only in parts on the Android emulator |
 | 6 | Speed for all: shaders prepared ahead, picture size that follows the load, heat | The second number, 30 pictures per second |
 | 7 | Phones without Adreno | More phones, not more games |
 

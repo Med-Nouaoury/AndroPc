@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 object Keyboard {
     /** Waits when Windows is slower than the player, which must not hold up the app. */
     private val sender = Executors.newSingleThreadExecutor()
+    private val held = mutableSetOf<Key>()
 
     fun type(strokes: List<Stroke>) {
         if (strokes.isEmpty()) return
@@ -34,10 +35,19 @@ object Keyboard {
         val key = keyOf(event.keyCode)
         when {
             letter in 1..0xFFFF && !letter.toChar().isISOControl() -> if (down) type(Typing.strokes(letter.toChar().toString()))
-            key != null -> type(listOf(Stroke.OfKey(key, down)))
+            key != null -> {
+                if (down) held += key else held -= key
+                type(listOf(Stroke.OfKey(key, down)))
+            }
             else -> return false
         }
         return true
+    }
+
+    /** Lets go of the keys that a real keyboard still holds, for example when the player opens the menu. */
+    fun release() {
+        type(held.map { Stroke.OfKey(it, false) })
+        held.clear()
     }
 
     /** Back stays Android's own: it opens the menu. */

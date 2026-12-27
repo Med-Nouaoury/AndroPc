@@ -6,7 +6,9 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.util.Log
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -17,6 +19,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import com.andropc.app.engine.PlayState
 import com.andropc.app.engine.Windows
@@ -39,6 +42,7 @@ import kotlinx.coroutines.runInterruptible
 /** Shows a running Windows program, or one of the app's own tests when no program is given. */
 class PlayActivity : ComponentActivity() {
     private val model: PlayViewModel by viewModels()
+    private lateinit var controllers: Controllers
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,14 +64,50 @@ class PlayActivity : ComponentActivity() {
         val setup = intent.getBooleanExtra(SETUP, false)
         model.start(folder, program, intent.getStringExtra(GAME), auto, measures, setup)
         val title = intent.getStringExtra(TITLE)
+        controllers = Controllers(applicationContext, { model.options.value }, onBackPressedDispatcher::onBackPressed)
+        // Sticks then come as soon as they move, instead of once for every picture of the app.
+        window.decorView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK)
+        lifecycleScope.launch { model.menu.collect { if (it) release() } }
         setContent {
-            PlayScreen(model, title, measures, setup, onClose = ::finish) { GameView(it) }
+            PlayScreen(model, title, measures, setup, controllers.first, onClose = ::finish) { GameView(it) }
         }
     }
 
-    /** A real keyboard on USB or Bluetooth. Android's own one goes through [TypingView]. */
-    override fun dispatchKeyEvent(event: KeyEvent) =
-        (model.state.value !is PlayState.Ended && Keyboard.pass(event)) || super.dispatchKeyEvent(event)
+    override fun onStart() {
+        super.onStart()
+        controllers.start()
+    }
+
+    override fun onStop() {
+        controllers.stop()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        controllers.close()
+        super.onDestroy()
+    }
+
+    /** Whether keys and sticks are for the game, and not for the app's own pages. */
+    private val gameListens get() = model.state.value !is PlayState.Ended && !model.menu.value
+
+    /** Real controllers and keyboards on USB or Bluetooth. Android's own keyboard goes through [TypingView]. */
+    override fun dispatchKeyEvent(event: KeyEvent) = controllers.passMenu(event) ||
+        (gameListens && (controllers.pass(event) || Keyboard.pass(event))) || super.dispatchKeyEvent(event)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent) =
+        (gameListens && controllers.pass(event)) || super.dispatchGenericMotionEvent(event)
+
+    /** Nobody would say when the player lets go of what was held. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) release()
+    }
+
+    private fun release() {
+        controllers.release()
+        Keyboard.release()
+    }
 
     companion object {
         private const val FOLDER = "folder"
@@ -103,6 +143,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private val mutableState = MutableStateFlow<PlayState>(PlayState.Starting)
     val state: StateFlow<PlayState> = mutableState
     private val mutableOptions = MutableStateFlow(PlayOptions())
+
+    /** Whether the menu is open over the game. */
+    val menu = MutableStateFlow(false)
 
     /** Those for the controls and the bar also change a running game. */
     val options: StateFlow<PlayOptions> = mutableOptions

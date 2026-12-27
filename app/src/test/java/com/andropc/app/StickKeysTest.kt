@@ -4,7 +4,7 @@ import com.andropc.app.play.Screen.Key.A
 import com.andropc.app.play.Screen.Key.D
 import com.andropc.app.play.Screen.Key.S
 import com.andropc.app.play.Screen.Key.W
-import com.andropc.app.ui.stickKeys
+import com.andropc.app.play.stickKeys
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
