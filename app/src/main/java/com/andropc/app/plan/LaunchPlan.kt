@@ -25,7 +25,7 @@ data class LaunchPlan(
     val api: GraphicsApi?,
     val layer: GraphicsLayer?,
     val warnings: List<PlanWarning>,
-    /** Whether this version of AndroPC has everything the game needs. */
+    /** Whether this version of Playcrest has everything the game needs. */
     val canStart: Boolean,
 )
 

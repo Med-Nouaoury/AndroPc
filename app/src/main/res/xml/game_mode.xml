@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lets the player choose Android's performance mode, and keeps Android from shrinking the picture or limiting its speed by itself. -->
+<game-mode-config xmlns:android="http://schemas.android.com/apk/res/android"
+    android:supportsPerformanceGameMode="true"
+    android:supportsBatteryGameMode="false"
+    android:allowGameDownscaling="false"
+    android:allowGameFpsOverride="false" />

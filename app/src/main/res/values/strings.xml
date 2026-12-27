@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">AndroPC</string>
+    <string name="app_name" translatable="false">Playcrest</string>
     <string name="tab_library">Library</string>
     <string name="tab_device">This phone</string>
     <string name="add_game">Add game</string>
     <string name="empty_title">No games yet</string>
-    <string name="empty_body">Copy a Windows game folder to your phone, then choose it here. AndroPC finds the program to run and the settings it needs.</string>
+    <string name="empty_body">Copy a Windows game folder to your phone, then choose it here. Playcrest finds the program to run and the settings it needs.</string>
     <string name="scanning">Reading the game folder…</string>
     <string name="error_no_exe">This folder has no Windows program (.exe) that can be read.</string>
     <string name="error_already_added">This game is already in your library.</string>
@@ -50,10 +50,10 @@
     <string name="warn_anticheat">The game has anti-cheat protection. Online play will most likely not work.</string>
     <string name="warn_d3d12">The game needs DirectX 12, which requires Vulkan 1.3. This phone doesn\'t have it.</string>
     <string name="warn_ram">DirectX 12 games use a lot of memory. This one may close by itself on this phone.</string>
-    <string name="warn_unknown_graphics">AndroPC couldn\'t tell which graphics this program uses. That is normal for a program that only opens the game.</string>
+    <string name="warn_unknown_graphics">Playcrest couldn\'t tell which graphics this program uses. That is normal for a program that only opens the game.</string>
     <string name="warn_dotnet">This program needs .NET, which this version doesn\'t have. If it doesn\'t open the game, use Change to choose the game\'s own program.</string>
     <string name="warn_guessed">The graphics type is a guess based on the game engine.</string>
-    <string name="warn_cpu">The program is made for a processor AndroPC doesn\'t support.</string>
+    <string name="warn_cpu">The program is made for a processor Playcrest doesn\'t support.</string>
     <string name="verdict_good">Ready for PC games</string>
     <string name="verdict_limited">Some games will struggle</string>
     <string name="verdict_unsupported">Can\'t run PC games</string>
@@ -90,7 +90,7 @@
     <string name="play_note">An early version: the game may not start. Copy the log when it ends.</string>
     <string name="cannot_start">This version only starts 32-bit DirectX 9 games, on phones with an Adreno graphics chip.</string>
     <string name="play_no_path">This folder is not on the phone\'s storage or a memory card. Move the game there, then add it again.</string>
-    <string name="play_permission">Windows programs read the game\'s files directly. Android calls this “All files access”. Turn it on for AndroPC, then press Play again.</string>
+    <string name="play_permission">Windows programs read the game\'s files directly. Android calls this “All files access”. Turn it on for Playcrest, then press Play again.</string>
     <string name="open_settings">Open settings</string>
     <string name="close">Close</string>
     <string name="starting">Starting…</string>

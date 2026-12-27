@@ -124,7 +124,7 @@ private fun TestSection(
             else -> null
         }
         if (log != null) {
-            TextButton(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText("AndroPC", log)) }) {
+            TextButton(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText("Playcrest", log)) }) {
                 Text(stringResource(R.string.engine_copy_log))
             }
         }

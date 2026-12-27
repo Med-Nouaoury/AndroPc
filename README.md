@@ -1,4 +1,8 @@
-# AndroPC
+<img src="art/logo.png" width="128" alt="Playcrest: a robot's head that is also a window with four panes and a controller">
+
+# Playcrest
+
+*Called AndroPC up to version 0.4.0. The code still uses that name inside, so that updates install over older versions.*
 
 An Android app for running Windows PC games. The app is written from scratch; the engine underneath is built on open-source parts such as Wine and Box64.
 
@@ -26,7 +30,7 @@ The **Play** button is limited to 32-bit DirectX 9 games, and 32-bit programs th
 
 ### The Windows screen
 
-Wine has no display driver on Android, and then offers games a fixed list of sizes that ends at 1024x768 with 60 pictures per second. AndroPC changes that list in the unpacked `win32u.so` before a game starts (`ScreenModes.kt`), so that the Windows screen has the shape of the phone's screen and its refresh rate. The game's page has two choices: how sharp the picture is, from 720 to 1080 rows, and the most pictures per second.
+Wine has no display driver on Android, and then offers games a fixed list of sizes that ends at 1024x768 with 60 pictures per second. Playcrest changes that list in the unpacked `win32u.so` before a game starts (`ScreenModes.kt`), so that the Windows screen has the shape of the phone's screen and its refresh rate. The game's page has two choices: how sharp the picture is, from 720 to 1080 rows, and the most pictures per second.
 
 ### What makes GTA IV faster
 
@@ -38,17 +42,17 @@ With a wide picture the graphics chip is the limit, not the processor. These wer
 | 1560x720 | Medium | 57 |
 | 1560x720 | High | 46 |
 
-So set **Shadow Quality** to Medium under **Graphics** in the game's menu, and leave Night Shadows off. Drawing in tiles was about 10% slower than drawing straight to memory, and weaker texture filtering made no difference, so AndroPC uses neither.
+So set **Shadow Quality** to Medium under **Graphics** in the game's menu, and leave Night Shadows off. Drawing in tiles was about 10% slower than drawing straight to memory, and weaker texture filtering made no difference, so Playcrest uses neither.
 
 ### How threads wait
 
-A game's threads wait for each other thousands of times per second. Wine asks a separate process, its server, each time. Newer PC kernels have a device for this (`/dev/ntsync`), but Android does not. AndroPC changes Wine so that these objects live in memory shared by all programs, and a thread calls the kernel only when it really has to sleep (`engine/quickwait.h`). On a Galaxy S24 Ultra, the same room in GTA IV went from about 31 to about 60 pictures per second, and over a run of several minutes the server's use of the processor fell from about 40% to about 2% of one core. To compare, put `ANDROPC_SLOW_WAIT=1` in the settings file described under Building.
+A game's threads wait for each other thousands of times per second. Wine asks a separate process, its server, each time. Newer PC kernels have a device for this (`/dev/ntsync`), but Android does not. Playcrest changes Wine so that these objects live in memory shared by all programs, and a thread calls the kernel only when it really has to sleep (`engine/quickwait.h`). On a Galaxy S24 Ultra, the same room in GTA IV went from about 31 to about 60 pictures per second, and over a run of several minutes the server's use of the processor fell from about 40% to about 2% of one core. To compare, put `ANDROPC_SLOW_WAIT=1` in the settings file described under Building.
 
 ## Requirements
 
 - An ARM64 phone with Android 11 or later, and an Adreno graphics chip for games. The app's phone check tells you if yours is suitable.
 - About 3 GB of free space for the Windows test, on top of the games themselves.
-- Your own copy of each game. AndroPC does not include or download games.
+- Your own copy of each game. Playcrest does not include or download games.
 
 ## Trying it
 
@@ -56,7 +60,7 @@ A game's threads wait for each other thousands of times per second. Wine asks a 
 2. Scroll down and press **Test engine**, which checks Box64.
 3. Press **Test Windows**. The first run unpacks Wine and can take a few minutes, so keep the app open.
 4. Press **Test graphics**. A turning triangle should appear for 10 seconds, with a soft tone at the start.
-5. For a game, add its folder in **Library** and press **Play**. AndroPC asks once for access to all files, because Windows programs open the game's files by path.
+5. For a game, add its folder in **Library** and press **Play**. Playcrest asks once for access to all files, because Windows programs open the game's files by path.
 6. If a game shows nothing, press **Stop**. The log then lists the texts of its hidden windows, such as error messages.
 7. If something fails, press **Copy log** and include the log when you report it.
 
@@ -122,10 +126,12 @@ To look for a fault in a game, a debug build reads `files/home/settings.txt` in 
 - [wowbox64](https://github.com/ptitSeb/box64/tree/1ae1ea7e1b17f6a82cfafd98f76ec03537239476/wine/wow64), also from Box64 (MIT), translates 32-bit programs inside Wine. `engine/wowbox64.py` builds it.
 - [Mesa's Turnip](https://docs.mesa3d.org/drivers/freedreno.html) (MIT) is the Vulkan driver for Adreno chips, packaged by Termux together with the libraries it needs.
 - [DXVK](https://github.com/doitsujin/dxvk) 3.2.1 (zlib license) turns DirectX 9 into Vulkan.
-- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). `engine/quickwait.py` holds AndroPC's changes to its source, under the same licence, and `engine/wine.py` changes paths in the packaged files. The app changes the list of screen sizes in `win32u.so`. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
+- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). `engine/quickwait.py` holds Playcrest's changes to its source, under the same licence, and `engine/wine.py` changes paths in the packaged files. The app changes the list of screen sizes in `win32u.so`. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
 
-`engine/wine.py` pins the exact packages and their checksums. It removes debug data and files games do not need, and changes built-in folder paths to AndroPC's own. It does not change Wine's code.
+`engine/wine.py` pins the exact packages and their checksums. It removes debug data and files games do not need, and changes built-in folder paths to Playcrest's own. It does not change Wine's code.
 
 DXVK and VKD3D-Proton are planned for graphics.
 
-AndroPC contains no code from Winlator, GameNative, DroidDeck, Bannerlator or BannerHub.
+Playcrest contains no code from Winlator, GameNative, DroidDeck, Bannerlator or BannerHub.
+
+The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/). Android is a trademark of Google LLC. Windows is a trademark of the Microsoft group of companies. Playcrest is not made or endorsed by either.

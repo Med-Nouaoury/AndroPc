@@ -15,6 +15,9 @@
         android:localeConfig="@xml/locales"
         android:supportsRtl="true"
         android:theme="@style/Theme.AndroPC">
+        <meta-data
+            android:name="android.game_mode_config"
+            android:resource="@xml/game_mode" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

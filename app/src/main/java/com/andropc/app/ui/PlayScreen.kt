@@ -139,7 +139,7 @@ private fun Ended(end: PlayState.Ended, isTest: Boolean, onClose: () -> Unit) {
             style = MaterialTheme.typography.titleMedium,
         )
         Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText("AndroPC", end.log)) }) {
+            Button(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText("Playcrest", end.log)) }) {
                 Text(stringResource(R.string.engine_copy_log))
             }
             TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }

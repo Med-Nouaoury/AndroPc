@@ -25,7 +25,7 @@ class PlaySettings(private val context: Context) {
 
     /** The most pictures per second. */
     var speedLimit: Int
-        get() = store.getInt("speedLimit", SPEED_LIMITS.last())
+        get() = store.getInt("speedLimit", USUAL_SPEED_LIMIT)
         set(value) = store.edit().putInt("speedLimit", value).apply()
 
     /** Whether the keyboard is on the screen instead of the controller. */
@@ -46,5 +46,8 @@ class PlaySettings(private val context: Context) {
 
     companion object {
         val SPEED_LIMITS = listOf(30, 60, 120)
+
+        /** A light scene that ran faster would only heat the phone, and the next heavy one would be slower. */
+        private const val USUAL_SPEED_LIMIT = 60
     }
 }

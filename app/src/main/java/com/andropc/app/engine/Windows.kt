@@ -180,7 +180,7 @@ class Windows(private val context: Context) {
         return run
     }
 
-    private fun describePhone() = "AndroPC ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, " +
+    private fun describePhone() = "Playcrest ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, " +
         "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, Linux ${System.getProperty("os.version")}, " +
         "page ${Os.sysconf(OsConstants._SC_PAGESIZE)}\n"
 

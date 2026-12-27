@@ -4,7 +4,7 @@
     <string name="tab_device">هذا الهاتف</string>
     <string name="add_game">إضافة لعبة</string>
     <string name="empty_title">لا توجد ألعاب بعد</string>
-    <string name="empty_body">انسخ مجلد لعبة Windows إلى هاتفك، ثم اختره هنا. يجد AndroPC ملف التشغيل والإعدادات المناسبة وحده.</string>
+    <string name="empty_body">انسخ مجلد لعبة Windows إلى هاتفك، ثم اختره هنا. يجد Playcrest ملف التشغيل والإعدادات المناسبة وحده.</string>
     <string name="scanning">جارٍ قراءة مجلد اللعبة…</string>
     <string name="error_no_exe">لا يوجد في هذا المجلد برنامج Windows ‏(‎.exe) يمكن قراءته.</string>
     <string name="error_already_added">هذه اللعبة موجودة في مكتبتك.</string>
@@ -49,10 +49,10 @@
     <string name="warn_anticheat">في اللعبة حماية ضد الغش. اللعب عبر الإنترنت لن يعمل على الأغلب.</string>
     <string name="warn_d3d12">اللعبة تحتاج DirectX 12، وهو يتطلب Vulkan 1.3 غير المتوفر في هذا الهاتف.</string>
     <string name="warn_ram">ألعاب DirectX 12 تستهلك ذاكرة كبيرة. قد تُغلق هذه اللعبة وحدها على هذا الهاتف.</string>
-    <string name="warn_unknown_graphics">لم يستطع AndroPC معرفة نوع رسوميات هذا البرنامج. هذا طبيعي إذا كان يفتح اللعبة فقط.</string>
+    <string name="warn_unknown_graphics">لم يستطع Playcrest معرفة نوع رسوميات هذا البرنامج. هذا طبيعي إذا كان يفتح اللعبة فقط.</string>
     <string name="warn_dotnet">يحتاج هذا البرنامج إلى ‎.NET، وهو غير موجود في هذه النسخة. إذا لم يفتح اللعبة، فاختر ملف اللعبة نفسها بزر «تغيير».</string>
     <string name="warn_guessed">نوع الرسوميات تخمين مبني على محرك اللعبة.</string>
-    <string name="warn_cpu">البرنامج مصنوع لمعالج لا يدعمه AndroPC.</string>
+    <string name="warn_cpu">البرنامج مصنوع لمعالج لا يدعمه Playcrest.</string>
     <string name="verdict_good">مناسب لألعاب الحاسوب</string>
     <string name="verdict_limited">بعض الألعاب ستواجه صعوبة</string>
     <string name="verdict_unsupported">لا يستطيع تشغيل ألعاب الحاسوب</string>
@@ -89,7 +89,7 @@
     <string name="play_note">نسخة مبكرة: قد لا تبدأ اللعبة. انسخ السجل عندما تنتهي.</string>
     <string name="cannot_start">هذه النسخة تشغّل فقط ألعاب 32 بت بنظام DirectX 9، على الهواتف التي فيها معالج رسوميات Adreno.</string>
     <string name="play_no_path">هذا المجلد ليس في ذاكرة الهاتف ولا في بطاقة ذاكرة. انقل اللعبة إليها ثم أضفها من جديد.</string>
-    <string name="play_permission">برامج Windows تقرأ ملفات اللعبة مباشرة، ويسمّي Android هذا الإذن «الوصول إلى جميع الملفات». فعّله لتطبيق AndroPC ثم اضغط «تشغيل» مرة أخرى.</string>
+    <string name="play_permission">برامج Windows تقرأ ملفات اللعبة مباشرة، ويسمّي Android هذا الإذن «الوصول إلى جميع الملفات». فعّله لتطبيق Playcrest ثم اضغط «تشغيل» مرة أخرى.</string>
     <string name="open_settings">فتح الإعدادات</string>
     <string name="close">إغلاق</string>
     <string name="starting">جارٍ التشغيل…</string>
