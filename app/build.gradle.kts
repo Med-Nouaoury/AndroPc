@@ -13,8 +13,8 @@ android {
         applicationId = "com.andropc.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.7.0"
+        versionCode = 21
+        versionName = "0.8.0"
         externalNativeBuild {
             cmake { arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON" }
         }

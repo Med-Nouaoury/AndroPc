@@ -10,7 +10,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 The goal is an app that runs PC games in general, not a list of them. [Architecture and goal](docs/ARCHITECTURE.md) says how, in which order, and what stays out of reach.
 
-## Status: 0.7.0
+## Status: 0.8.0
 
 | Part | State |
 |---|---|
@@ -174,7 +174,7 @@ To look for a fault in a game, add variables under **Advanced** in the settings.
 - [Wine Mono](https://gitlab.winehq.org/mono/wine-mono) 11.3.0 (MIT, LGPL 2.1 and others) runs .NET Framework programs.
 - [FFmpeg](https://ffmpeg.org) (GPL 3 or later in this build) plays videos, and [GnuTLS](https://www.gnutls.org) 3.8.14 (LGPL 2.1 or later) opens secure connections. Both are packaged by Termux, with the libraries they need.
 - [FEX](https://github.com/FEX-Emu/FEX) (MIT) translates 64-bit programs inside Wine. The file is `libarm64ecfex.dll` from Hangover 11.16, packaged by Termux.
-- [DXVK](https://github.com/doitsujin/dxvk) 3.2.1 (zlib license) turns DirectX 8 to 11 into Vulkan. For 64-bit games `engine/native.py` builds it, and VKD3D-Proton, for ARM processors with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw).
+- [DXVK](https://github.com/doitsujin/dxvk) 3.2.1 (zlib license) turns DirectX 8 to 11 into Vulkan. For 64-bit games `engine/native.py` builds it, and VKD3D-Proton, for ARM processors with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw). That DXVK is an altered version: `engine/native/dxvk.patch` changes how it keeps finished shaders.
 - [Snapdragon Game Super Resolution 1](https://github.com/SnapdragonStudios/snapdragon-gsr) (BSD 3-Clause) draws small pictures larger with clear edges.
 - [VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton/tree/v3.2) 3.2 (LGPL 2.1 or later) turns DirectX 12 into Vulkan.
 - Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). `engine/quickwait.py`, `engine/win32u.py`, `engine/win32u` and `engine/video` hold Playcrest's changes and additions to its source, under the same licence, and `engine/wine.py` changes paths in the packaged files. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
