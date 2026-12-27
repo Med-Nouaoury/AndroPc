@@ -78,7 +78,7 @@ A game that the player stops, or that ran for 20 seconds, is never started again
 | Level | What it shows | State |
 |---|---|---|
 | Unit tests | The app's decisions, with real log lines and sample folders | Runs with every build |
-| **Check everything** in the app | One yes or no for each thing games need: DirectX, video, sound, .NET, secure connections and more | Built. Its newest parts still have to run on a phone |
+| **Check everything** in the app | One yes or no for each thing games need: DirectX, video, sound, .NET, secure connections and more | Built. Passes on a Galaxy S24 Ultra |
 | Wine's own tests | Thousands of checks of how Windows behaves, compared with a run on real Windows | Next |
 | Library coverage | Which functions that games ask for are missing in Wine, from the files alone | Next |
 | One game for each engine | That the layers work together | After those |

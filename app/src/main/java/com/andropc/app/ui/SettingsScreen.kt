@@ -496,7 +496,10 @@ private fun AboutPage() {
         FactRow("FEX", "MIT")
         FactRow("DXVK", "zlib")
         FactRow("VKD3D-Proton", "LGPL 2.1")
-        FactRow("Mesa Turnip", "MIT")
+        FactRow("Mesa Turnip, Zink", "MIT")
+        FactRow("Wine Mono", "MIT, LGPL 2.1")
+        FactRow("FFmpeg", "GPL 3")
+        FactRow("GnuTLS", "LGPL 2.1")
         FactRow("XZ for Java", "0BSD")
     }
     Note(stringResource(R.string.about_marks))

@@ -10,7 +10,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 The goal is an app that runs PC games in general, not a list of them. [Architecture and goal](docs/ARCHITECTURE.md) says how, in which order, and what stays out of reach.
 
-## Status: 0.6.2
+## Status: 0.7.0
 
 | Part | State |
 |---|---|
@@ -19,25 +19,32 @@ The goal is an app that runs PC games in general, not a list of them. [Architect
 | Settings for all games and for each game | Every page opens and saves on the Android emulator, and those tried on a Galaxy S24 Ultra open too. What each choice does to a game has not been checked, apart from the usual values |
 | Game analysis: 32 or 64-bit, DirectX version, anti-cheat | Works |
 | Choice of graphics layer for the game and the phone | Works |
+| **Check everything**, under This phone: one answer for each thing that games need | Passes on a Galaxy S24 Ultra |
+| Settings by themselves: the app finds out what a game was made with, and sets what that engine needs | Works on sample folders. Unity, Unreal, Godot, GameMaker, RPG Maker, Ren'Py and XNA are recognised; no game of theirs has been played yet |
+| A start that repairs itself: installs missing libraries from the game's own folder, and tries another way after a crash | Works on the Android emulator with sample programs. No real game has needed it yet |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
 | Wine with 32-bit programs, translated by Box64 | Works on a Galaxy S24 Ultra |
 | Wine with 64-bit programs, translated by FEX | The app's test program works on a Galaxy S24 Ultra. FEX does not report a division by zero, which Windows would. Since 0.6.1 it also starts programs with long names at the top of a game's folder, see `closeTranslatorSettings` in `Windows.kt`. It cannot yet run code from shared memory (`MapViewOfFile` with `FILE_MAP_EXECUTE`) |
 | GTA IV | On a Galaxy S24 Ultra it opens, loads saved games, and can be played. At 1950x900 its menus reach 120 pictures per second, and a room in the first flat about 90 on a cool phone. In seven minutes of real play with a limit of 60, a cooler on the phone and Medium shadows, it averaged 52: most of the time 50 to 60, at worst 37. A hot phone slows its graphics chip, and the game with it |
 | Red Dead Redemption (64-bit, DirectX 12) | On a Galaxy S24 Ultra it opens and its first mission can be played. At 1950x900 it averaged 37 pictures per second in the first four minutes, with the graphics chip as the limit. Longer play has not been checked |
 | Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture fills the screen |
-| DirectX 11 and 12 | The app's test program draws, calculates and checks its own picture on a Galaxy S24 Ultra. Red Dead Redemption runs with DirectX 12; no game has been played with DirectX 11 yet |
-| DirectX 8 and 10 | Included, not tried |
+| DirectX 11 and 12 | The app's test program draws, calculates and checks its own picture on a Galaxy S24 Ultra. Red Dead Redemption runs with DirectX 12. God of War, the first game with DirectX 11, opens and shows its picture, but at 3 to 12 pictures per second in the first minute and a half. The phone's memory was almost full |
+| DirectX 7 (DirectDraw), 8 and 10, OpenGL | The app's test programs draw on a Galaxy S24 Ultra. No game has been played |
+| Ordinary windows, such as messages and launchers | Shown on the screen: a tap clicks, a long press is the right button. Typing into them does not work yet |
+| Videos in games, .NET, secure connections | The app's test programs pass on a Galaxy S24 Ultra, in 32 and 64 bits |
 | Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
 | Xbox controller on the screen | Works in GTA IV: both sticks, the cross, A, B, Y and Menu were tried. Aiming and shooting with the triggers has not been checked |
 | Bluetooth and USB controllers | Not started |
 
 The interface is in English and Arabic.
 
-The **Play** button starts 32-bit and 64-bit programs that use DirectX 8 to 12 or Vulkan, on Adreno chips. DirectX 12 needs a 64-bit program. OpenGL and DirectDraw games do not start yet. Wine cannot run on the Android emulator, so games can only be tested on a phone.
+The **Play** button starts 32-bit and 64-bit programs that use DirectDraw, DirectX 8 to 12, OpenGL or Vulkan, on Adreno chips. DirectX 12 needs a 64-bit program. Wine cannot run on the Android emulator, so games can only be tested on a phone.
 
 ### The Windows screen
 
-Wine has no display driver on Android, and then offers games a fixed list of sizes that ends at 1024x768 with 60 pictures per second. Playcrest changes that list in the unpacked `win32u.so` before a game starts (`ScreenModes.kt`), so that the Windows screen has the shape chosen in the settings and the phone's refresh rate.
+Wine has no display driver on Android, and then offers games a fixed list of sizes that ends at 1024x768 with 60 pictures per second. Playcrest builds that part of Wine with a list of its own (`engine/win32u`), so that the Windows screen has the shape chosen in the settings and the phone's refresh rate.
+
+A game can set all the usual PC sizes. Games from the time of DirectX 9 see only two small ones and the chosen one, because many of them remember a size by its place in the list. The same part shows ordinary Windows windows and OpenGL pictures.
 
 ### What makes GTA IV faster
 
@@ -70,7 +77,7 @@ A game's threads wait for each other thousands of times per second. Wine asks a 
 1. Install the app and open **This phone**.
 2. Scroll down and press **Test engine**, which checks Box64.
 3. Press **Test Windows**. It runs a 32-bit and a 64-bit program. The first run unpacks Wine and can take a few minutes, so keep the app open.
-4. Press **Test graphics**. A turning triangle should appear three times, drawn with DirectX 9, 11 and 12, with a soft tone at the start.
+4. Press **Test graphics**. A turning triangle should appear three times, drawn with DirectX 9, 11 and 12, with a soft tone at the start. **Check everything** goes through all kinds of games and says what works on your phone.
 5. For a game, add its folder in **Library** and press **Play**. Playcrest asks once for access to all files, because Windows programs open the game's files by path.
 6. If a game shows nothing, press **Stop**. The log then lists the texts of its hidden windows, such as error messages.
 7. If something fails, press **Copy log** and include the log when you report it.
@@ -119,7 +126,17 @@ bash engine/build.sh
 python -I engine/wine.py
 ```
 
-`wine.py` also builds the two changed parts of Wine from its source. After a change in `quickwait.h`, `python -I engine/quickwait.py` is enough. `engine/quickwait_test.c` checks it with many threads; run it on a phone.
+`wine.py` also calls the other scripts. After a change in one part, its own script is enough:
+
+| Script | What it prepares |
+|---|---|
+| `quickwait.py` | Wine's quick waiting, from `quickwait.h`. `quickwait_test.c` checks it with many threads; run it on a phone |
+| `win32u.py` | Wine's screen, windows and OpenGL, from `win32u` |
+| `opengl.py`, `video.py`, `secure.py` | OpenGL, video playback and secure connections |
+| `dotnet.py` | .NET |
+| `wowbox64.py` | The translator for 32-bit programs |
+
+After `win32u.py`, `opengl.py`, `video.py` or `secure.py`, run `python -I engine/added.py`, which packs their results for the app.
 
 Then build the app, in PowerShell:
 
@@ -129,7 +146,7 @@ Then build the app, in PowerShell:
 
 The result is `app/build/outputs/apk/debug/app-debug.apk`.
 
-The small Windows programs are already included: the tests, one that reads the texts of windows, and the controller library. To rebuild them, run `build.bat` in `engine\wintest`, `engine\gfxtest`, `engine\gfxtest64`, `engine\wintext` and `engine\gamepad`, which need Visual Studio with the C++ tools. `gfxtest64.exe 11` and `gfxtest64.exe 12` also run on a PC, where they show what the phone should do.
+The small Windows programs are already included: the tests, one that reads the texts of windows, and the controller library. To rebuild them, run `build.bat` in `engine\wintest`, `engine\needs`, `engine\gfxtest`, `engine\gfxtest64`, `engine\wintext` and `engine\gamepad`, which need Visual Studio with the C++ tools. `gfxtest64.exe 11` and `gfxtest64.exe 12` also run on a PC, where they show what the phone should do.
 
 To look for a fault in a game, add variables under **Advanced** in the settings. A debug build also reads `files/home/settings.txt` in the app's private folder. Each line sets a variable, such as `WINEDEBUG=err+all,+seh`, and `WHOLE_LOG=<file>` saves everything the game prints.
 
@@ -151,13 +168,17 @@ To look for a fault in a game, add variables under **Advanced** in the settings.
 
 - [Box64](https://github.com/ptitSeb/box64) 0.4.5 (MIT) translates x86_64 code to ARM64.
 - [wowbox64](https://github.com/ptitSeb/box64/tree/1ae1ea7e1b17f6a82cfafd98f76ec03537239476/wine/wow64), also from Box64 (MIT), translates 32-bit programs inside Wine. `engine/wowbox64.py` builds it.
-- [Mesa's Turnip](https://docs.mesa3d.org/drivers/freedreno.html) (MIT) is the Vulkan driver for Adreno chips, packaged by Termux together with the libraries it needs.
+- [Mesa's Turnip](https://docs.mesa3d.org/drivers/freedreno.html) (MIT) is the Vulkan driver for Adreno chips, packaged by Termux together with the libraries it needs. Mesa's [Zink](https://docs.mesa3d.org/drivers/zink.html) turns OpenGL into Vulkan.
+- [Wine Mono](https://gitlab.winehq.org/mono/wine-mono) 11.3.0 (MIT, LGPL 2.1 and others) runs .NET Framework programs.
+- [FFmpeg](https://ffmpeg.org) (GPL 3 or later in this build) plays videos, and [GnuTLS](https://www.gnutls.org) 3.8.14 (LGPL 2.1 or later) opens secure connections. Both are packaged by Termux, with the libraries they need.
 - [FEX](https://github.com/FEX-Emu/FEX) (MIT) translates 64-bit programs inside Wine. The file is `libarm64ecfex.dll` from Hangover 11.16, packaged by Termux.
 - [DXVK](https://github.com/doitsujin/dxvk) 3.2.1 (zlib license) turns DirectX 8 to 11 into Vulkan.
 - [VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton/tree/v3.2) 3.2 (LGPL 2.1 or later) turns DirectX 12 into Vulkan.
-- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). `engine/quickwait.py` holds Playcrest's changes to its source, under the same licence, and `engine/wine.py` changes paths in the packaged files. The app changes the list of screen sizes in `win32u.so`. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
+- Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). `engine/quickwait.py`, `engine/win32u.py`, `engine/win32u` and `engine/video` hold Playcrest's changes and additions to its source, under the same licence, and `engine/wine.py` changes paths in the packaged files. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
 
-`engine/wine.py` pins the exact packages and their checksums. It removes debug data and files games do not need, and changes built-in folder paths to Playcrest's own. It does not change Wine's code.
+`engine/wine.py` pins the exact packages and their checksums. It removes debug data and files games do not need, and changes built-in folder paths to Playcrest's own.
+
+Playcrest uses the internet only when a program inside Windows asks for it.
 
 Playcrest contains no code from Winlator, GameNative, DroidDeck, Bannerlator or BannerHub.
 
