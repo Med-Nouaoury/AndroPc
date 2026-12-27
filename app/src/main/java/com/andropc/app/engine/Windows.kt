@@ -134,7 +134,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
                 // Windows looks for the graphics chip when it starts, so it has to start again with these libraries.
                 stopAll()
                 playLibraries.forEach { (name, library) -> link(name, File(programs, library)) }
-                addLibraries()
+                addLibraries(log, onProgress)
                 // Named in engine/gamepad/gamepad.c.
                 Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
                 val mode = options.screenMode(context)
@@ -198,10 +198,14 @@ class Windows(private val context: Context, private val options: PlayOptions = P
 
     private val available get() = File(programs, "libwinestart.so").exists()
 
-    /** Puts the app's DirectX and controller libraries in the place of Wine's, for 64-bit and for 32-bit programs. */
-    private fun addLibraries() {
+    /**
+     * Puts the app's DirectX and controller libraries in the place of Wine's, for 64-bit and for 32-bit programs,
+     * and adds the one that plays videos.
+     */
+    private fun addLibraries(log: StringBuilder, onProgress: (PlayState) -> Unit) {
         val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
         if (libraries.exists() && libraries.readText() == version) return
+        onProgress(PlayState.MakingWindows)
         libraries.delete()
         for ((bits, folder, gamepad) in listOf(Triple("x64", "system32", "xinput64.dll"), Triple("x86", "syswow64", "xinput.dll"))) {
             val target = File(drive, "drive_c/windows/$folder")
@@ -210,7 +214,12 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         }
         // VKD3D-Proton keeps finished shaders here, see environment(). Otherwise it writes into the game's folder.
         File(drive, "drive_c/$SHADER_FOLDER").mkdirs()
-        libraries.writeText(version)
+        val added = listOf("addlibrary64.exe", "addlibrary.exe").all { name ->
+            val program = context.unpackAsset("engine/$name", File(home, name))
+            run(Step(name, 30, program.path, VIDEO_LIBRARY), log).exitCode == 0
+        }
+        // Otherwise it is tried again the next time. Games without videos do not need it.
+        if (added) libraries.writeText(version)
     }
 
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
@@ -362,6 +371,13 @@ class Windows(private val context: Context, private val options: PlayOptions = P
             unpack(parts.toInt(), files.toInt(), onPercent)
             done.writeText(version)
         }
+        val added = context.assets.open("wine/added.txt").use { it.reader().readText() }
+        val doneAdded = File(wine, "added")
+        if (!doneAdded.exists() || doneAdded.readText() != added) {
+            onPercent(100)
+            context.assets.open("wine/added.tar.xz").use { TarReader.unpack(XZInputStream(it), wine) }
+            doneAdded.writeText(added)
+        }
         // Android starts programs only from the app's own library folder, which moves on every update.
         link(File(unix, "wine"), File(programs, "libwinestart.so"))
         link(File(wine, "bin/wineserver"), File(programs, "libwineserver.so"))
@@ -425,7 +441,10 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         /** Short and in plain letters, whatever the real name is: old games understand nothing else. */
         const val GAME_FOLDER = "Game"
 
-        /** The files in assets/layers, see engine/wine.py. */
+        /** Also in assets/layers, see engine/video.py. */
+        const val VIDEO_LIBRARY = "winegstreamer.dll"
+
+        /** The DirectX files in assets/layers, see engine/wine.py. */
         val DIRECTX_LIBRARIES = listOf("d3d8", "d3d9", "d3d10core", "d3d11", "d3d12", "d3d12core", "dxgi")
 
         /** On drive C. */

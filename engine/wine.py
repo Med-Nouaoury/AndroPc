@@ -339,6 +339,8 @@ def main():
     check_setup()
     pack()
     shutil.rmtree(OUT)
+    for script in ("video.py", "added.py"):
+        subprocess.run([sys.executable, "-I", str(HERE / script)], check=True)
     print("packed:", sum(f.stat().st_size for f in ASSETS.iterdir()) >> 20, "MB", (ASSETS / "version").read_text())
 
 
