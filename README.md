@@ -8,7 +8,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. 64-bit programs and DirectX 11 and 12 work in the app's own tests on that phone, but no newer game has run with them yet.
 
-## Status: 0.6.0
+## Status: 0.6.1
 
 | Part | State |
 |---|---|
@@ -19,7 +19,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
 | Wine with 32-bit programs, translated by Box64 | Works on a Galaxy S24 Ultra |
-| Wine with 64-bit programs, translated by FEX | The app's test program works on a Galaxy S24 Ultra. FEX does not report a division by zero, which Windows would |
+| Wine with 64-bit programs, translated by FEX | The app's test program works on a Galaxy S24 Ultra. FEX does not report a division by zero, which Windows would. Since 0.6.1 it also starts programs with long names at the top of a game's folder, see `closeTranslatorSettings` in `Windows.kt` |
 | GTA IV | On a Galaxy S24 Ultra it opens, loads saved games, and can be played. At 1950x900 its menus reach 120 pictures per second, and a room in the first flat about 90 on a cool phone. In seven minutes of real play with a limit of 60, a cooler on the phone and Medium shadows, it averaged 52: most of the time 50 to 60, at worst 37. A hot phone slows its graphics chip, and the game with it |
 | Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture fills the screen |
 | DirectX 11 and 12 | The app's test program draws, calculates and checks its own picture on a Galaxy S24 Ultra. No game has been played with them yet |

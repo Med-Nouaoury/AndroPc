@@ -52,7 +52,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
             val last = prepare(log) { onProgress(if (it is PlayState.Installing) EngineTest.Installing(it.percent) else EngineTest.Running) }
                 ?: run(Step("Windows itself", 60, "cmd.exe", "/c", "ver"), log).takeIf { it.exitCode != 0 }
                 ?: check32Bit(log).takeIf { it.judge() !is EngineTest.Passed }
-                ?: run(Step("64-bit program", 30, context.unpackAsset("engine/wintest64.exe", File(home, "wintest64.exe")).path), log)
+                ?: check64Bit(log)
             ProgramRun(last.exitCode, last.milliseconds, log.toString()).judge()
         } catch (e: IOException) {
             EngineTest.Failed("$log${e.stackTraceToString()}")
@@ -144,6 +144,27 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         return run
     }
 
+    /** The program lies where games do: at the start of a drive, with a long name. See [closeTranslatorSettings]. */
+    private fun check64Bit(log: StringBuilder): ProgramRun {
+        val program = context.unpackAsset("engine/wintest64.exe", File(drive, "drive_c/playcrest-64-bit-test.exe"))
+        try {
+            return run(Step("64-bit program", 30, "C:\\${program.name}"), log)
+        } finally {
+            program.delete()
+        }
+    }
+
+    /**
+     * FEX in Hangover 11.16 looks for settings named after each program, but it has already given back the memory
+     * that holds the name. What is left of the name can point to the settings folder itself. FEX then reads the
+     * folder like an empty file and ends the program. A folder that nobody may open means "no settings" to it.
+     */
+    private fun closeTranslatorSettings() {
+        val folder = File(home, ".config/fex-emu/AppConfig")
+        folder.mkdirs()
+        Os.chmod(folder.path, 0)
+    }
+
     private val available get() = File(programs, "libwinestart.so").exists()
 
     /** Puts the app's DirectX and controller libraries in the place of Wine's, for 64-bit and for 32-bit programs. */
@@ -197,6 +218,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
 
     private fun run(step: Step, log: StringBuilder, othersRun: () -> Boolean = { false }): ProgramRun {
         home.mkdirs()
+        closeTranslatorSettings()
         val run = ProgramRun.start(
             listOf(File(unix, "wine").path) + step.command, step.folder, environment(step.graphics, step.debug), step.timeoutSeconds,
             othersRun,
