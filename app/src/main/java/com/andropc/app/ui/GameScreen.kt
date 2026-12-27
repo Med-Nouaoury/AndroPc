@@ -191,7 +191,7 @@ private fun Details(
     Panel {
         LinkRow(
             R.drawable.ic_settings, stringResource(R.string.game_settings),
-            facts(stringResource(if (ownOptions) R.string.own_short else R.string.general_short), optionsSummary(options)), onClick = actions.onSettings,
+            "${stringResource(if (ownOptions) R.string.own_short else R.string.general_short)} · ${optionsSummary(options)}", onClick = actions.onSettings,
         )
     }
     if (!plan?.warnings.isNullOrEmpty()) {
