@@ -1,0 +1,74 @@
+diff --git a/src/dxvk/dxvk_shader_cache.cpp b/src/dxvk/dxvk_shader_cache.cpp
+index 7d5ff3c..fcd777d 100644
+--- a/src/dxvk/dxvk_shader_cache.cpp
++++ b/src/dxvk/dxvk_shader_cache.cpp
+@@ -83,8 +83,11 @@ namespace dxvk {
+       m_writeQueue.push(std::move(shader));
+       m_writeCond.notify_one();
+ 
+-      if (!m_writer.joinable())
++      if (!m_writer.joinable()) {
+         m_writer = dxvk::thread([this] { runWriter(); });
++        // Playcrest: it also converts every shader, and the game is more urgent.
++        m_writer.set_priority(ThreadPriority::Lowest);
++      }
+     }
+   }
+ 
+@@ -198,6 +201,23 @@ namespace dxvk {
+   }
+ 
+ 
++  bool DxvkShaderCache::cutLut(size_t size) {
++    std::vector<char> data(size);
++
++    if (!m_lutFile.read(0u, size, data.data()))
++      return false;
++
++    auto flags = util::FileFlags(
++      util::FileFlag::AllowRead,
++      util::FileFlag::AllowWrite,
++      util::FileFlag::Truncate,
++      util::FileFlag::Exclusive);
++
++    return m_lutFile.open(m_filePaths.directory + env::PlatformDirSlash + m_filePaths.lutFile, flags)
++        && m_lutFile.append(size, data.data());
++  }
++
++
+   bool DxvkShaderCache::parseLut() {
+     LutHeader header;
+ 
+@@ -220,9 +240,17 @@ namespace dxvk {
+       LutKey k;
+       LutEntry e;
+ 
++      size_t complete = offset;
++
+       if (!readShaderLutEntry(k, e, offset)) {
+-        Logger::warn("Failed to parse cache look-up table.");
+-        return false;
++        // Playcrest: Android ends programs without asking, also while they write.
++        // Drop the entry that is not complete, and keep all others.
++        Logger::warn("Cache look-up table ends in the middle of an entry.");
++
++        if (!cutLut(complete))
++          return false;
++
++        break;
+       }
+ 
+       m_lut.insert_or_assign(k, e);
+diff --git a/src/dxvk/dxvk_shader_cache.h b/src/dxvk/dxvk_shader_cache.h
+index 2392dda..891479b 100644
+--- a/src/dxvk/dxvk_shader_cache.h
++++ b/src/dxvk/dxvk_shader_cache.h
+@@ -149,6 +149,8 @@ namespace dxvk {
+ 
+     bool parseLut();
+ 
++    bool cutLut(size_t size);
++
+     Rc<DxvkIrShader> loadCachedShaderLocked(const LutKey& key, const LutEntry& entry);
+ 
+     bool writeShaderLutEntry(DxvkIrShader& shader, const LutEntry& entry);

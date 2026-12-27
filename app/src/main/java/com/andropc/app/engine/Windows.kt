@@ -426,7 +426,7 @@ class Windows(
         "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +
             if (graphics) layers() else "",
         // The player's options are for games. The app's own checks always run the same way.
-    ) + (if (graphics) options.environment(auto, phoneMemory) else PlayOptions().environment()) + extraSettings()
+    ) + (if (graphics) options.environment(auto, phoneMemory, Runtime.getRuntime().availableProcessors()) else PlayOptions().environment()) + extraSettings()
 
     /** Which libraries for graphics and controllers are the app's own ones, and which are Wine's. */
     private fun layers(): String {

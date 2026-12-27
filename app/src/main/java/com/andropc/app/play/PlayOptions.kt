@@ -119,9 +119,10 @@ data class PlayOptions(
 
     /**
      * What Wine, the translators, the DirectX layers and the app's own libraries read when a game starts.
-     * [Translation.BALANCED] leaves the choice to the app, so [auto] can change it. [phoneMemory] is in bytes.
+     * [Translation.BALANCED] leaves the choice to the app, so [auto] can change it. [phoneMemory] is in bytes,
+     * [cores] are those of the phone's processor.
      */
-    fun environment(auto: Set<AutoSetting> = emptySet(), phoneMemory: Long = Long.MAX_VALUE): Map<String, String> = buildMap {
+    fun environment(auto: Set<AutoSetting> = emptySet(), phoneMemory: Long = Long.MAX_VALUE, cores: Int = 8): Map<String, String> = buildMap {
         putAll(
             when (translation) {
                 Translation.SAFE -> safeDetails
@@ -134,7 +135,7 @@ data class PlayOptions(
                 Translation.OWN -> details
             }.environment(),
         )
-        put("DXVK_CONFIG", graphicsConfig(phoneMemory))
+        put("DXVK_CONFIG", graphicsConfig(phoneMemory, cores))
         put("VKD3D_FRAME_RATE", "$speedLimit")
         // For OpenGL. Read by windows_opengl.cpp.
         put("ANDROPC_SPEED_LIMIT", "$speedLimit")
@@ -146,7 +147,7 @@ data class PlayOptions(
     }
 
     /** DXVK reads "d3d9" for DirectX 8 and 9, "d3d11" for 10 and 11, and "dxgi" for everything from 10 on. */
-    private fun graphicsConfig(phoneMemory: Long) = buildList {
+    private fun graphicsConfig(phoneMemory: Long, cores: Int) = buildList {
         fun both(name: String, value: Any, newer: String = "dxgi", newerName: String = name) {
             add("d3d9.$name = $value")
             add("$newer.$newerName = $value")
@@ -157,6 +158,9 @@ data class PlayOptions(
         if (halfPrecision) add("d3d9.useFP16 = True")
         if (tiles != Tiles.AUTOMATIC) add("dxvk.tilerMode = ${tiles.value}")
         if (quickReaction) both("maxFrameLatency", 1)
+        // DXVK prepares every shader a game has, not only those it draws with, on five of eight cores. That heats a phone,
+        // which then slows its graphics chip down. With this, two do so, and all five work only on shaders needed now.
+        add("dxvk.numCompilerThreads = ${(cores * 5 / 8).coerceAtLeast(2)}")
         // Always, because a phone's graphics chip shares all of its memory. Games since DirectX 10 would be told of three
         // quarters of it, take as much, and the phone would spend its time moving memory to storage.
         // Older games cannot reach more than 4 GB in all, so they keep what they were measured with.

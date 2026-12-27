@@ -99,6 +99,13 @@ def source(name):
     found = subprocess.run(["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True, check=True).stdout.strip()
     if found != commit:
         sys.exit(f"{name} is at {found}, not at {commit}")
+    patch = HERE / "native" / f"{name}.patch"
+    if patch.exists():
+        # The files keep their times when nothing changed, so that only what changed is built again.
+        applied = subprocess.run(["git", "diff"], cwd=folder, capture_output=True, check=True).stdout.replace(b"\r\n", b"\n")
+        if applied != patch.read_bytes():
+            run("git", "checkout", "-q", "--", ".", cwd=folder)
+            run("git", "apply", "--ignore-whitespace", patch, cwd=folder)
     return folder
 
 

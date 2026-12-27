@@ -14,6 +14,7 @@ import com.andropc.app.play.Translation
 import com.andropc.app.play.TranslationDetails
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayOptionsTest {
@@ -44,9 +45,12 @@ class PlayOptionsTest {
         val environment = PlayOptions().environment()
         assertEquals(
             "d3d9.maxFrameRate = 60; dxgi.maxFrameRate = 60; d3d9.samplerAnisotropy = 16; d3d11.samplerAnisotropy = 16; " +
-                "d3d9.maxAvailableMemory = 4096; dxgi.maxDeviceMemory = 4096",
+                "dxvk.numCompilerThreads = 5; d3d9.maxAvailableMemory = 4096; dxgi.maxDeviceMemory = 4096",
             environment["DXVK_CONFIG"],
         )
+        for ((cores, threads) in listOf(8 to 5, 10 to 6, 4 to 2, 1 to 2)) {
+            assertTrue("numCompilerThreads = $threads;" in PlayOptions().environment(cores = cores)["DXVK_CONFIG"]!!)
+        }
         assertEquals(900, PlayOptions().rowsWith(emptySet()))
         assertEquals("60", environment["VKD3D_FRAME_RATE"])
         val box64 = mapOf("CALLRET" to "1", "STRONGMEM" to "0", "SAFEFLAGS" to "1", "BIGBLOCK" to "2", "FASTNAN" to "1", "FASTROUND" to "1", "X87DOUBLE" to "0")
@@ -83,7 +87,7 @@ class PlayOptionsTest {
         assertEquals(
             "d3d9.maxFrameRate = 40; dxgi.maxFrameRate = 40; d3d9.samplerLodBias = -0.5; d3d11.samplerLodBias = -0.5; " +
                 "d3d9.useFP16 = True; dxvk.tilerMode = False; d3d9.maxFrameLatency = 1; dxgi.maxFrameLatency = 1; " +
-                "d3d9.maxAvailableMemory = 1024; dxgi.maxDeviceMemory = 1024; d3d9.customVendorId = 10de; dxgi.customVendorId = 10de; " +
+                "dxvk.numCompilerThreads = 5; d3d9.maxAvailableMemory = 1024; dxgi.maxDeviceMemory = 1024; d3d9.customVendorId = 10de; dxgi.customVendorId = 10de; " +
                 "d3d9.customDeviceId = 1c03; dxgi.customDeviceId = 1c03; " +
                 "d3d9.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"; dxgi.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"",
             environment["DXVK_CONFIG"],
