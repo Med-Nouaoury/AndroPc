@@ -2,6 +2,7 @@ package com.andropc.app.play
 
 import com.andropc.app.library.GameEngine
 import com.andropc.app.library.GameScan
+import com.andropc.app.library.GraphicsApi
 import com.andropc.app.pe.CpuArch
 
 /** What the app sets by itself for a game, because its engine needs it or gains nothing from the usual value. */
@@ -21,6 +22,9 @@ enum class AutoSetting {
     /** They take OpenGL first, but offer DirectX, which has the shorter way to the phone's screen. */
     DIRECTX,
 
+    /** Many of the DirectX 9 age remember the size of their picture by its place in Windows' list. In a short list ours has a fixed one. */
+    FEW_SIZES,
+
     /** Only after a crash: like [Translation.SAFE]. See [Recovery]. */
     CAREFUL,
 
@@ -34,15 +38,19 @@ enum class AutoSetting {
         KEYBOARD -> options.controls == Controls.KEYBOARD
         TOUCH -> options.controls == Controls.TOUCH
         DIRECTX -> options.environment(setOf(this)).let { it == options.environment() + ("RENPY_RENDERER" to "angle2") }
-        OTHER_LAYER -> true
+        FEW_SIZES, OTHER_LAYER -> true
     }
 
     companion object {
+        private val newer = setOf(GraphicsApi.D3D10, GraphicsApi.D3D11, GraphicsApi.D3D12, GraphicsApi.VULKAN)
+
         fun of(scan: GameScan): Set<AutoSetting> = buildSet {
             // Box64 translates 32-bit programs. FEX, for the others, is strict enough as it is. Being made in .NET is not
             // enough: such a program may only open a game, which would then run slower for nothing.
             val makesCode = scan.engine == GameEngine.UNITY || scan.engine == GameEngine.XNA
             if (scan.arch == CpuArch.X86 && makesCode) add(MADE_CODE)
+            // Newer games remember the numbers, and older ones may insist on a size. Nothing is known about games behind a launcher.
+            if (scan.apis.isEmpty() || (GraphicsApi.D3D9 in scan.apis && scan.apis.none { it in newer })) add(FEW_SIZES)
             when (scan.engine) {
                 GameEngine.GAME_MAKER, GameEngine.RPG_MAKER_MV -> add(FLAT_PICTURES)
                 GameEngine.RPG_MAKER -> addAll(listOf(FLAT_PICTURES, KEYBOARD))

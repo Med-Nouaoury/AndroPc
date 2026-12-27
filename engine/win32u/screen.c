@@ -333,14 +333,24 @@ void screen_move_pointer( int x, int y )
 
 /* ---- The sizes of the Windows screen */
 
-/* The app says how large the picture should be and how often it can change, like 1950x900x60. */
+/* The app says how large the picture should be and how often it can change, like 1950x900x60.
+ *
+ * Every size here can be set, because many games ask for a fixed one. Which of them a game finds in the list is another
+ * question: some remember a size by its place in it. With ANDROPC_SCREEN_SIZES=few the list has two small sizes and the
+ * app's own, which then is always the third. */
 const DEVMODEW *screen_modes( UINT *count, UINT *chosen )
 {
-    static const struct { UINT width, height; } usual[] = { {640, 480}, {800, 600}, {1024, 768}, {1280, 720} };
+    static const struct { UINT width, height; BOOL listed; } usual[] =
+    {
+        {640, 480, TRUE}, {800, 600, TRUE}, {1024, 768, TRUE}, {1280, 720, TRUE},
+        {1152, 864}, {1280, 800}, {1280, 960}, {1280, 1024}, {1360, 768}, {1366, 768}, {1440, 900}, {1600, 900}, {1600, 1200},
+        {1680, 1050}, {1920, 1080}, {1920, 1200},
+    };
     static const UINT depths[] = { 32, 16, 8 };
     static DEVMODEW modes[ARRAY_SIZE(depths) * (ARRAY_SIZE(usual) + 1)];
     UINT width = 1024, height = 768, rate = 60, i, d, n = 0;
-    const char *wanted = getenv( "ANDROPC_SCREEN_SIZE" );
+    const char *wanted = getenv( "ANDROPC_SCREEN_SIZE" ), *sizes = getenv( "ANDROPC_SCREEN_SIZES" );
+    BOOL few = sizes && !strcmp( sizes, "few" );
 
     if (wanted) sscanf( wanted, "%ux%ux%u", &width, &height, &rate );
     for (d = 0; d < ARRAY_SIZE(depths); d++)
@@ -351,8 +361,6 @@ const DEVMODEW *screen_modes( UINT *count, UINT *chosen )
             DEVMODEW *mode = modes + n;
 
             if (!last && usual[i].width == width && usual[i].height == height) continue;
-            /* sizes that the phone would only shrink again are left out, except those that old games insist on */
-            if (!last && usual[i].height > height && usual[i].height > 768) continue;
             memset( mode, 0, sizeof(*mode) );
             mode->dmSize = sizeof(*mode);
             mode->dmFields = DM_DISPLAYORIENTATION | DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY;
@@ -360,6 +368,8 @@ const DEVMODEW *screen_modes( UINT *count, UINT *chosen )
             mode->dmPelsWidth = last ? width : usual[i].width;
             mode->dmPelsHeight = last ? height : usual[i].height;
             mode->dmDisplayFrequency = rate;
+            /* Wine leaves such sizes out of the list, unless a program asks for all */
+            if (!last && (!usual[i].listed || (few && usual[i].height > 600))) mode->dmDisplayFlags = WINE_DM_UNSUPPORTED;
             if (last && !d) *chosen = n;
             n++;
         }

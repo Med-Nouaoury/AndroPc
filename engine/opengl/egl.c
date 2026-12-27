@@ -62,8 +62,21 @@ EXPORT const char *eglQueryString(EGLDisplay display, EGLint name) {
     return extensions;
 }
 
+/* Wine waits for the graphics chip with a limit of 292 years. Added to the time of day, that is too large a number, and
+ * Mesa's zink then does not wait at all. It understands "without limit", though. */
+typedef unsigned int (*wait_sync)(void *sync, unsigned int flags, uint64_t nanoseconds);
+static wait_sync mesa_wait_sync;
+
+static unsigned int wait_long(void *sync, unsigned int flags, uint64_t nanoseconds) {
+    return mesa_wait_sync(sync, flags, nanoseconds >> 62 ? UINT64_MAX : nanoseconds);
+}
+
 EXPORT __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *name) {
     if (!ready()) return NULL;
+    if (!strcmp(name, "glClientWaitSync")) {
+        mesa_wait_sync = (wait_sync)driver.get_function(name);
+        return mesa_wait_sync ? (__eglMustCastToProperFunctionPointerType)wait_long : NULL;
+    }
     if (!strcmp(name, "eglQueryString")) return (__eglMustCastToProperFunctionPointerType)eglQueryString;
     return (__eglMustCastToProperFunctionPointerType)driver.get_function(name);
 }

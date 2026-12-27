@@ -127,6 +127,7 @@
     <string name="auto_keyboard">Keyboard buttons, because these games rarely know the controller.</string>
     <string name="auto_touch">A tap on the picture is a click.</string>
     <string name="auto_title_unknown">Set by Playcrest</string>
+    <string name="auto_sizes">A short list of picture sizes in the game\'s own settings, so that it finds the right one again.</string>
     <string name="auto_careful">The slower, safer translation, because the game crashed without it.</string>
     <string name="auto_layer">Another DirectX layer, because the usual one could not draw.</string>
     <string name="auto_directx">DirectX instead of OpenGL, because it reaches the screen faster.</string>

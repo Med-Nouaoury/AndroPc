@@ -126,6 +126,7 @@
     <string name="auto_keyboard">أزرار لوحة المفاتيح، لأن هذه الألعاب نادراً ما تعرف يد التحكم.</string>
     <string name="auto_touch">اللمس على الصورة نقرة بالفأرة.</string>
     <string name="auto_title_unknown">ضبطها Playcrest</string>
+    <string name="auto_sizes">قائمة قصيرة لمقاسات الصورة داخل إعدادات اللعبة، لتجد المقاس الصحيح في كل مرة.</string>
     <string name="auto_careful">الترجمة الآمنة الأبطأ، لأن اللعبة انهارت بدونها.</string>
     <string name="auto_layer">طبقة DirectX أخرى، لأن المعتادة لم تستطع الرسم.</string>
     <string name="auto_directx">DirectX بدل OpenGL، لأنه يصل إلى الشاشة أسرع.</string>

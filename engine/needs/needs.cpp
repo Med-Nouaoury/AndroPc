@@ -278,6 +278,18 @@ static void opengl() {
     glReadPixels(300, 220, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, high);
     check("draws with shaders", linked && low[1] > 250 && high[1] < 5 && high[2] > 250);
     check("shows the picture", SwapBuffers(dc) != 0, GetLastError());
+
+    // Wine's own DirectX waits like this, with the longest time that fits.
+    GL(void *, FenceSync, GLenum, GLbitfield);
+    GL(GLenum, ClientWaitSync, void *, GLbitfield, unsigned long long);
+    if (!check("can wait", FenceSync && ClientWaitSync)) return;
+    int waited = 0;
+    for (int i = 0; i < 20; i++) {
+        for (int n = 0; n < 200; n++) glDrawArrays(GL_TRIANGLES, 0, 3);
+        const GLenum answer = ClientWaitSync(FenceSync(0x9117, 0), 1, ~0ull >> 1);
+        waited += answer == 0x911A || answer == 0x911C;  // already done, or done now
+    }
+    check("waits for the graphics chip", waited == 20, waited);
 }
 
 // The Windows SDK no longer has d3d8.h, so the few functions needed are called by their place in the table.

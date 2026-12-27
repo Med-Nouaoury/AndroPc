@@ -107,7 +107,10 @@ def edit(source):
     source.change(folder + "sysparams.c", (
         '#include "wine/server.h"\n', '#include "wine/server.h"\n#include "screen.h"\n'), (
         "        mode = modes[2];\n", "        mode = modes[chosen];\n"), (
-        "    add_modes( &mode, ARRAY_SIZE(modes), modes, ctx );\n", "    add_modes( &mode, count, modes, ctx );\n"))
+        "    add_modes( &mode, ARRAY_SIZE(modes), modes, ctx );\n", "    add_modes( &mode, count, modes, ctx );\n"), (
+        # Sizes that are not listed can still be set.
+        "        if ((mode->dmFields & DM_DISPLAYFLAGS) && (mode->dmDisplayFlags & WINE_DM_UNSUPPORTED))\n            continue;\n", ""), (
+        "        *full_mode = *source_mode;\n", "        *full_mode = *source_mode;\n        full_mode->dmDisplayFlags &= ~WINE_DM_UNSUPPORTED;\n"))
 
 
 def main():

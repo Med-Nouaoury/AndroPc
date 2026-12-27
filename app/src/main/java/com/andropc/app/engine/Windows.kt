@@ -403,6 +403,7 @@ class Windows(
         "BOX64_DYNAREC_DIV0" to if (division.exists()) division.readText() else "0",
         // Read by engine/win32u/screen.c. All programs have to agree on it.
         "ANDROPC_SCREEN_SIZE" to options.screenMode(context).toString(),
+        "ANDROPC_SCREEN_SIZES" to if (AutoSetting.FEW_SIZES in auto) "few" else "all",
         // Read by windows_vulkan.cpp and windows_side.cpp.
         "ANDROPC_SCREEN" to screen.path,
         "ANDROPC_VULKAN" to File(wine, "lib/libvulkan_freedreno.so").path,

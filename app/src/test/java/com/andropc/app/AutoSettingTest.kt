@@ -2,6 +2,7 @@ package com.andropc.app
 
 import com.andropc.app.library.GameEngine
 import com.andropc.app.library.GameScan
+import com.andropc.app.library.GraphicsApi
 import com.andropc.app.pe.CpuArch
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Controls
@@ -14,8 +15,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class AutoSettingTest {
-    private fun of(engine: GameEngine?, arch: CpuArch = CpuArch.X86, dotNet: Boolean = false) =
-        AutoSetting.of(GameScan("g.exe", listOf("g.exe"), arch, emptySet(), false, engine, emptySet(), dotNet))
+    private fun of(engine: GameEngine?, arch: CpuArch = CpuArch.X86, dotNet: Boolean = false, apis: Set<GraphicsApi> = setOf(GraphicsApi.D3D11)) =
+        AutoSetting.of(GameScan("g.exe", listOf("g.exe"), arch, apis, false, engine, emptySet(), dotNet))
 
     /** GTA IV and RDR 1 are opened by such programs and were measured with the usual options. */
     @Test
@@ -23,6 +24,15 @@ class AutoSettingTest {
         for (arch in CpuArch.entries) for (dotNet in listOf(false, true)) assertEquals(emptySet<AutoSetting>(), of(null, arch, dotNet))
         assertEquals(PlayOptions(), PlayOptions().suitedTo(emptySet()))
         assertEquals(PlayOptions().environment(), PlayOptions().environment(emptySet()))
+    }
+
+    /** GTA IV stores the third size of the list, whatever that is. Its launcher does not tell which DirectX it uses. */
+    @Test
+    fun keepsTheListShortForDirectX9() {
+        val few = setOf(AutoSetting.FEW_SIZES)
+        for (apis in listOf(emptySet(), setOf(GraphicsApi.D3D9), setOf(GraphicsApi.D3D9, GraphicsApi.DIRECTDRAW))) assertEquals(few, of(null, apis = apis))
+        val others = listOf(GraphicsApi.DIRECTDRAW, GraphicsApi.D3D8, GraphicsApi.OPENGL, GraphicsApi.VULKAN, GraphicsApi.D3D12).map(::setOf)
+        for (apis in others + listOf(setOf(GraphicsApi.D3D9, GraphicsApi.D3D11))) assertEquals(emptySet<AutoSetting>(), of(null, apis = apis))
     }
 
     @Test
