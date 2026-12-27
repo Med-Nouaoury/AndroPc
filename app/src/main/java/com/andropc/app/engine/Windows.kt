@@ -236,6 +236,9 @@ class Windows(private val context: Context) {
         "HODLL" to "wowbox64.dll",
         // Programs expect an error when they divide by zero; ARM processors just answer 0.
         "BOX64_DYNAREC_DIV0" to if (division.exists()) division.readText() else "0",
+        // Goes straight back to the caller at the end of a function instead of looking the place up in a table.
+        // About 5 more pictures per second in the streets of GTA IV.
+        "BOX64_DYNAREC_CALLRET" to "1",
         // Read by windows_vulkan.cpp.
         "ANDROPC_SCREEN" to screen.path,
         "ANDROPC_VULKAN" to File(wine, "lib/libvulkan_freedreno.so").path,

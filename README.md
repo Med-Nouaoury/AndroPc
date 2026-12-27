@@ -8,7 +8,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. No other game or phone has been tried yet.
 
-## Status: 0.4.0
+## Status: 0.4.1
 
 | Part | State |
 |---|---|
@@ -18,7 +18,7 @@ An Android app for running Windows PC games. The app is written from scratch; th
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
 | Wine with 32-bit support | Works on a Galaxy S24 Ultra |
-| GTA IV | On a Galaxy S24 Ultra it opens, loads saved games, and can be played. At 1950x900 its menus reach 120 pictures per second, a room in the first flat about 90 on a cool phone, and the streets about 20 to 44. A hot phone slows its graphics chip to less than half, and the game with it |
+| GTA IV | On a Galaxy S24 Ultra it opens, loads saved games, and can be played. At 1950x900 its menus reach 120 pictures per second, and a room in the first flat about 90 on a cool phone. In seven minutes of real play with a limit of 60, a cooler on the phone and Medium shadows, it averaged 52: most of the time 50 to 60, at worst 37. A hot phone slows its graphics chip, and the game with it |
 | Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture fills the screen |
 | Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
 | Xbox controller on the screen | Works in GTA IV: both sticks, the cross, A, B, Y and Menu were tried. Aiming and shooting with the triggers has not been checked |
@@ -43,6 +43,10 @@ With a wide picture the graphics chip is the limit, not the processor. These wer
 | 1560x720 | High | 46 |
 
 So set **Shadow Quality** to Medium under **Graphics** in the game's menu, and leave Night Shadows off. Drawing in tiles was about 10% slower than drawing straight to memory, and weaker texture filtering made no difference, so Playcrest uses neither.
+
+Returning from functions is faster since 0.4.1: Box64 goes straight back to the caller instead of looking the place up in a table (`BOX64_DYNAREC_CALLRET=1`). The game has a speed test of its own, under **Graphics**, that always drives the same street. At 1950x900 without a limit of 60 its average was 58 and 60 before, and 63 to 65 after, in four runs. Three of those four also tried one more setting, which Playcrest does not use.
+
+What is left is the graphics chip. During play it was 97 to 99% busy, and after a few minutes the phone held it at 629 MHz because of heat. A cooler helps most next to the cameras; in the middle of the back it cools the battery instead.
 
 ### How threads wait
 
