@@ -79,7 +79,7 @@ Three things hold a heavy game back on a phone, and each has an answer for all g
 
 1. **The processor.** A 64-bit game can spend most of its time in DirectX. `engine/native.py` builds DXVK and VKD3D-Proton as ARM64X files, which a translated program can call, but which are not translated themselves. For 32-bit programs Windows has no such mix. DXVK also prepares every shader that a game has. Two threads do that instead of five, so that the phone stays cooler, and all five work only on shaders that are needed at once.
 2. **Memory.** A phone's graphics chip shares all memory with the game and Android. When too much is in use, Android moves it to compressed storage and back all the time. So games since DirectX 10 are told of as much graphics memory as the phone can spare (`PlayOptions.videoMemoryOn`), not of all of it. Prepared shaders that nothing is drawn with are freed on phones with less than about 14 GB, and come back from storage.
-3. **The graphics chip.** After three minutes of play that show a busy chip and too few pictures, the next start uses a picture with 720 rows, which `sharp_scaler.cpp` draws larger. It shows on the game's page, and choosing a resolution undoes it.
+3. **The graphics chip.** The picture has 900, 720 or 600 rows, and `sharp_scaler.cpp` draws the smaller ones larger. A modern game with more than 20 GB of files starts one size down, and so does any game on a chip slower than an Adreno 740 (`AutoSetting.of`). After 90 seconds of play, a busy chip with too few pictures moves the next start one or two sizes down, and one with time left moves it back up (`Recovery.pictureAfter`). It shows on the game's page, and choosing a resolution undoes it.
 
 Heat ties them together: Android slows the graphics chip down when the phone's skin passes about 42 degrees, whichever part made it warm. Work saved on the processor is speed for the graphics chip a few minutes later.
 
@@ -93,6 +93,7 @@ The options of the DirectX layers go through a file, `C:\windows\playcrest-dxvk.
 | **Check everything** in the app | One yes or no for each thing games need: DirectX, video, sound, .NET, secure connections and more | Built. Passes on a Galaxy S24 Ultra |
 | Wine's own tests | Thousands of checks of how Windows behaves, compared with a run on real Windows | Next |
 | Library coverage | Which functions that games ask for are missing in Wine, from the files alone | Next |
+| **Measure** in the app | How fast the engine is without a game: translated code, drawing commands, the graphics chip and memory, for 32 and 64 bits. Work on speed is judged by these numbers first | Built. Not yet run on a phone |
 | One game for each engine | That the layers work together | After those |
 | Random sample | The number for the goal | Before each larger version |
 

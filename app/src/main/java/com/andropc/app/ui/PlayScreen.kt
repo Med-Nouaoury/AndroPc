@@ -77,7 +77,7 @@ import kotlinx.coroutines.withContext
 
 /** With no [title] it is the check of what games need. */
 @Composable
-fun PlayScreen(model: PlayViewModel, title: String?, onClose: () -> Unit, gameView: (Context) -> View) = AndroPcTheme {
+fun PlayScreen(model: PlayViewModel, title: String?, measures: Boolean, onClose: () -> Unit, gameView: (Context) -> View) = AndroPcTheme {
     val state by model.state.collectAsStateWithLifecycle()
     val options by model.options.collectAsStateWithLifecycle()
     val cover by model.cover.collectAsStateWithLifecycle()
@@ -112,7 +112,7 @@ fun PlayScreen(model: PlayViewModel, title: String?, onClose: () -> Unit, gameVi
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (end != null) {
             BackHandler(onBack = onClose)
-            Ended(end, title, cover, model.speed, onClose)
+            Ended(end, title, measures, cover, model.speed, onClose)
             return@Box
         }
         BackHandler { menu = !menu }
@@ -255,9 +255,10 @@ private fun Reason(end: PlayState.Ended) {
 }
 
 @Composable
-private fun Ended(end: PlayState.Ended, title: String?, cover: Cover?, speed: SessionSpeed, onClose: () -> Unit) {
+private fun Ended(end: PlayState.Ended, title: String?, measures: Boolean, cover: Cover?, speed: SessionSpeed, onClose: () -> Unit) {
     val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
-    var showLog by rememberSaveable { mutableStateOf(false) }
+    // The measured numbers are nowhere else.
+    var showLog by rememberSaveable { mutableStateOf(measures) }
     val scheme = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxSize().background(scheme.background).padding(horizontal = 40.dp, vertical = 20.dp),
@@ -271,6 +272,7 @@ private fun Ended(end: PlayState.Ended, title: String?, cover: Cover?, speed: Se
                     stringResource(
                         when {
                             title != null -> R.string.game_ended
+                            measures -> if (end.passed) R.string.speed_done else R.string.speed_failed
                             end.passed -> R.string.needs_passed
                             else -> R.string.needs_some
                         },

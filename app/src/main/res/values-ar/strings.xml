@@ -282,6 +282,11 @@
     <string name="needs_test">افحص كل شيء</string>
     <string name="needs_passed">كل ما تحتاجه الألعاب يعمل على هذا الهاتف.</string>
     <string name="needs_some">انتهى الفحص. بعض الأشياء لا تعمل بعد، وتجدها في أصناف الألعاب.</string>
+    <string name="speed_title">سرعة المحرك</string>
+    <string name="speed_intro">يقيس المعالج ومعالج الرسوميات والذاكرة ببرامج صغيرة في أقل من دقيقة. تُظهر الأرقام هل النسخة الجديدة أسرع، دون أي لعبة.</string>
+    <string name="speed_test">قِس</string>
+    <string name="speed_done">انتهى القياس. الرقم الأكبر أفضل.</string>
+    <string name="speed_failed">لم ينجح جزء من القياس.</string>
     <string name="kind_ready">كل ما تحتاجه يعمل</string>
     <string name="kind_missing">ينقصها: %1$s</string>
     <string name="comma">"، "</string>

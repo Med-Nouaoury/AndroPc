@@ -283,6 +283,11 @@
     <string name="needs_test">Check everything</string>
     <string name="needs_passed">Everything that games need works on this phone.</string>
     <string name="needs_some">The check is done. Some things do not work yet, see Kinds of games.</string>
+    <string name="speed_title">Speed of the engine</string>
+    <string name="speed_intro">Measures the processor, the graphics chip and memory with small programs, in less than a minute. The numbers show whether a new version is faster, without any game.</string>
+    <string name="speed_test">Measure</string>
+    <string name="speed_done">Measured. Larger numbers are better.</string>
+    <string name="speed_failed">A part of the measurement did not work.</string>
     <string name="kind_ready">Everything it needs works</string>
     <string name="kind_missing">Still missing: %1$s</string>
     <string name="comma">", "</string>

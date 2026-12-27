@@ -34,7 +34,7 @@ import kotlinx.coroutines.runInterruptible
 import java.io.File
 import kotlin.concurrent.thread
 
-/** Shows a running Windows program, or the check of what games need when no program is given. */
+/** Shows a running Windows program, or one of the app's own tests when no program is given. */
 class PlayActivity : ComponentActivity() {
     private val model: PlayViewModel by viewModels()
 
@@ -54,10 +54,11 @@ class PlayActivity : ComponentActivity() {
         }
         val folder = intent.getStringExtra(FOLDER)
         val program = intent.getStringExtra(PROGRAM)
-        model.start(folder, program, intent.getStringExtra(GAME), auto)
+        val measures = intent.getBooleanExtra(SPEED, false)
+        model.start(folder, program, intent.getStringExtra(GAME), auto, measures)
         val title = intent.getStringExtra(TITLE)
         setContent {
-            PlayScreen(model, title, onClose = ::finish) { GameView(it) }
+            PlayScreen(model, title, measures, onClose = ::finish) { GameView(it) }
         }
     }
 
@@ -67,6 +68,7 @@ class PlayActivity : ComponentActivity() {
         private const val GAME = "game"
         private const val TITLE = "title"
         private const val AUTO = "auto"
+        private const val SPEED = "speed"
 
         /** [auto] is what the app knows about the game and the phone, without what it learned from play. */
         fun forGame(context: Context, folder: String, game: Game, auto: Set<AutoSetting>): Intent =
@@ -74,7 +76,8 @@ class PlayActivity : ComponentActivity() {
                 .putExtra(GAME, game.id).putExtra(TITLE, game.title)
                 .putExtra(AUTO, auto.map { it.name }.toTypedArray())
 
-        fun forTest(context: Context) = Intent(context, PlayActivity::class.java)
+        /** The check of what games need, or with [speed] how fast the engine is. */
+        fun forTest(context: Context, speed: Boolean = false): Intent = Intent(context, PlayActivity::class.java).putExtra(SPEED, speed)
     }
 }
 
@@ -103,7 +106,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private var savedSeconds = 0
     private var started = false
 
-    fun start(folder: String?, program: String?, game: String?, auto: Set<AutoSetting>) {
+    fun start(folder: String?, program: String?, game: String?, auto: Set<AutoSetting>, measures: Boolean) {
         if (started) return
         started = true
         gameId = game
@@ -114,7 +117,11 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val show = { state: PlayState -> mutableState.update { if (it is PlayState.Stopping) it else state } }
             val end = runInterruptible {
-                if (folder != null && program != null) play(File(folder), program, show) else windows.needsTest(show, NeedsStore(getApplication())::write)
+                when {
+                    folder != null && program != null -> play(File(folder), program, show)
+                    measures -> windows.speedTest(show)
+                    else -> windows.needsTest(show, NeedsStore(getApplication())::write)
+                }
             }
             Log.i("AndroPC", "ended: ${end.passed}\n${end.log}")
             saveTime()

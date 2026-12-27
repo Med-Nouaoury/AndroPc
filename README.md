@@ -21,6 +21,8 @@ The goal is an app that runs PC games in general, not a list of them. [Architect
 | Choice of graphics layer for the game and the phone | Works |
 | **Check everything**, under This phone: one answer for each thing that games need | Passes on a Galaxy S24 Ultra |
 | Settings by themselves: the app finds out what a game was made with, and sets what that engine needs | Works on sample folders. Unity, Unreal, Godot, GameMaker, RPG Maker, Ren'Py and XNA are recognised; no game of theirs has been played yet |
+| Picture size by itself: smaller from the first start for heavy games and slower graphics chips, and one or two sizes up or down after 90 seconds of play. Smaller pictures are drawn larger with clear edges | Works in tests of the code. The smaller picture was seen with one game on a Galaxy S24 Ultra |
+| **Measure**, under This phone: how fast the engine is, in numbers, without a game | Built. Tried only on a PC |
 | A start that repairs itself: installs missing libraries from the game's own folder, and tries another way after a crash | Works on the Android emulator with sample programs. No real game has needed it yet |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
 | Wine with 32-bit programs, translated by Box64 | Works on a Galaxy S24 Ultra |
@@ -148,7 +150,7 @@ Then build the app, in PowerShell:
 
 The result is `app/build/outputs/apk/debug/app-debug.apk`.
 
-The small Windows programs are already included: the tests, one that reads the texts of windows, and the controller library. To rebuild them, run `build.bat` in `engine\wintest`, `engine\needs`, `engine\gfxtest`, `engine\gfxtest64`, `engine\wintext` and `engine\gamepad`, which need Visual Studio with the C++ tools. `gfxtest64.exe 11` and `gfxtest64.exe 12` also run on a PC, where they show what the phone should do.
+The small Windows programs are already included: the tests, one that reads the texts of windows, and the controller library. To rebuild them, run `build.bat` in `engine\wintest`, `engine\needs`, `engine\gfxtest`, `engine\gfxtest64`, `engine\speedtest`, `engine\wintext` and `engine\gamepad`, which need Visual Studio with the C++ tools. `gfxtest64.exe 11` and `gfxtest64.exe 12` also run on a PC, where they show what the phone should do.
 
 To look for a fault in a game, add variables under **Advanced** in the settings. A debug build also reads `files/home/settings.txt` in the app's private folder. Each line sets a variable, such as `WINEDEBUG=err+all,+seh`, and `WHOLE_LOG=<file>` saves everything the game prints.
 

@@ -49,6 +49,7 @@ fun DeviceScreen(
     onTestWindows: () -> Unit,
     needs: NeedsReport?,
     onCheckNeeds: () -> Unit,
+    onMeasure: () -> Unit,
 ) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
     PageTitle(stringResource(R.string.tab_device))
     if (device == null) return@Column
@@ -66,6 +67,10 @@ fun DeviceScreen(
                 windowsTest, onTestWindows, R.drawable.ic_library,
                 R.string.windows_title, R.string.windows_intro, R.string.windows_test, R.string.windows_passed,
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Test(R.drawable.ic_numbers, stringResource(R.string.speed_title), stringResource(R.string.speed_intro)) {
+                SideButton(stringResource(R.string.speed_test), enabled = windowsTest?.inProgress != true, onClick = onMeasure)
+            }
         }
     }
 }

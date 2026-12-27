@@ -107,6 +107,15 @@ class Windows(
         if (report.passed) last else ProgramRun(1, last.milliseconds, "")
     }
 
+    /** Measures the engine without a game, for 32 and for 64 bits, see engine/speedtest. The numbers are in the log. */
+    fun speedTest(onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
+        val runs = listOf("speedtest.exe" to 32, "speedtest64.exe" to 64).map { (name, bits) ->
+            if (stopReport != null) return@play ProgramRun(null, 0, "")
+            run(Step("speed, $bits bits", SPEED_SECONDS, context.unpackAsset("engine/$name", File(home, name)).path, graphics = true), log)
+        }
+        runs.find { it.judge() !is EngineTest.Passed } ?: runs.last()
+    }
+
     private fun graphics(need: Need, log: StringBuilder, program: String, vararg arguments: String): ProgramRun {
         val file = context.unpackAsset("engine/$program", File(home, program))
         return run(Step("$need", 60, file.path, *arguments, graphics = true, debug = GAME_DEBUG), log)
@@ -552,6 +561,9 @@ class Windows(
 
         /** Also in assets/layers, see engine/video.py. */
         const val VIDEO_LIBRARY = "winegstreamer.dll"
+
+        /** It needs about a quarter of that. */
+        const val SPEED_SECONDS = 90L
 
         /** The DirectX files in assets/layers, see engine/wine.py. */
         val DIRECTX_LIBRARIES = listOf("d3d8", "d3d9", "d3d10core", "d3d11", "d3d12", "d3d12core", "dxgi")
