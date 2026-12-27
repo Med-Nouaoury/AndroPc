@@ -15,10 +15,17 @@ class OptionStore(context: Context) {
     /** Null while the game follows [general]. */
     fun own(gameId: String): PlayOptions? = read(gameId)
 
-    fun forGame(gameId: String?) = gameId?.let(::own) ?: general
+    /** Its own, or [general] with what the app sets by itself for the game's engine. */
+    fun forGame(gameId: String?, auto: Set<AutoSetting>) = gameId?.let(::own) ?: general.suitedTo(auto)
 
-    /** Changes the options that the game uses: its own if it has some, otherwise those for all games. */
-    fun saveFor(gameId: String?, options: PlayOptions) = save(gameId?.takeIf(store::contains), options)
+    /**
+     * Changes the options that the game uses: its own if it has some, otherwise those for all games. When the app has
+     * changed those for this game, they get to be its own, because they would not suit the others.
+     */
+    fun saveFor(gameId: String?, options: PlayOptions, auto: Set<AutoSetting>) {
+        val all = general
+        save(gameId?.takeIf { store.contains(it) || all.suitedTo(auto) != all }, options)
+    }
 
     /** With no [gameId] for all games. */
     fun save(gameId: String?, options: PlayOptions) = store.edit().putString(gameId ?: GENERAL, options.toJson()).apply()

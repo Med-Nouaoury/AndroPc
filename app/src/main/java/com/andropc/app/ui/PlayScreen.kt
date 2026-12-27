@@ -154,7 +154,7 @@ private fun TouchControls(options: PlayOptions, windows: Boolean, onMenu: () -> 
     ) {
         CompositionLocalProvider(LocalHapticFeedback provides touch, LocalMouseSpeed provides options.mouseSpeed / 100f) {
             when {
-                windows -> WindowControls(onMenu)
+                windows || options.controls == Controls.TOUCH -> WindowControls(onMenu)
                 options.controls == Controls.KEYBOARD -> KeyboardControls(size, onMenu)
                 else -> PadControls(size, onMenu)
             }

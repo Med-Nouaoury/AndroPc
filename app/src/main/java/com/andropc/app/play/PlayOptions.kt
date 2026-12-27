@@ -50,7 +50,8 @@ data class TranslationDetails(
 /** How much sound is prepared ahead, in thousandths of a second. More survives a busy processor, but comes later. */
 enum class SoundDelay(val milliseconds: Int) { SHORT(10), NORMAL(20), LONG(60) }
 
-enum class Controls { CONTROLLER, KEYBOARD }
+/** What is on the screen while playing. With [TOUCH] a tap clicks where the finger is. */
+enum class Controls { CONTROLLER, KEYBOARD, TOUCH }
 
 enum class Bar { ALL, SPEED, NONE }
 
@@ -105,12 +106,16 @@ data class PlayOptions(
     /** How often the phone's screen should change, so that every picture stays equally long. */
     val screenHertz get() = listOf(60, 90, 120).firstOrNull { it % speedLimit == 0 } ?: 120
 
-    /** What Wine, the translators, the DirectX layers and the app's own libraries read when a game starts. */
-    fun environment(): Map<String, String> = buildMap {
+    /**
+     * What Wine, the translators, the DirectX layers and the app's own libraries read when a game starts.
+     * [Translation.BALANCED] leaves the choice to the app, so [auto] can change it.
+     */
+    fun environment(auto: Set<AutoSetting> = emptySet()): Map<String, String> = buildMap {
         putAll(
             when (translation) {
                 Translation.SAFE -> TranslationDetails(2, 2, 0, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true)
-                Translation.BALANCED -> TranslationDetails()
+                Translation.BALANCED ->
+                    if (AutoSetting.MADE_CODE in auto) TranslationDetails(memoryOrder = 1, blocks = 0) else TranslationDetails()
                 Translation.FAST -> TranslationDetails(flags = 0)
                 Translation.OWN -> details
             }.environment(),
@@ -122,6 +127,7 @@ data class PlayOptions(
         // Read by windows_audio.cpp.
         put("ANDROPC_VOLUME", "$volume")
         put("ANDROPC_SOUND_DELAY", "${soundDelay.milliseconds}")
+        if (AutoSetting.DIRECTX in auto) put("RENPY_RENDERER", "angle2")
         putAll(readExtra(extra))
     }
 

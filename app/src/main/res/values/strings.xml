@@ -40,7 +40,7 @@
     <string name="warn_d3d12">The game needs DirectX 12, which requires Vulkan 1.3. This phone doesn\'t have it.</string>
     <string name="warn_ram">DirectX 12 games use a lot of memory. This one may close by itself on this phone.</string>
     <string name="warn_unknown_graphics">Playcrest couldn\'t tell which graphics this program uses. That is normal for a program that only opens the game.</string>
-    <string name="warn_dotnet">This program needs .NET, which this version doesn\'t have. If it doesn\'t open the game, use Change to choose the game\'s own program.</string>
+    <string name="warn_dotnet">This program needs .NET. Playcrest brings its own, which doesn\'t suit every program. If it doesn\'t open the game, use Change to choose the game\'s own program.</string>
     <string name="warn_guessed">The graphics type is a guess based on the game engine.</string>
     <string name="warn_cpu">The program is made for a processor Playcrest doesn\'t support.</string>
     <string name="verdict_good">Ready for PC games</string>
@@ -76,7 +76,7 @@
     <string name="windows_intro">Runs two small Windows programs: one for 32 bits, like GTA IV, and one for 64 bits, like newer games. The first time needs about 2 GB of space and can take a few minutes.</string>
     <string name="windows_test">Test Windows</string>
     <string name="windows_passed">Windows works: 32-bit and 64-bit programs ran on this phone. The last one took %1$d ms.</string>
-    <string name="cannot_start">This version starts games that use DirectX 8 to 12 or Vulkan, on phones with an Adreno graphics chip.</string>
+    <string name="cannot_start">This version starts games that use DirectX, OpenGL or Vulkan, on phones with an Adreno graphics chip.</string>
     <string name="play_no_path">This folder is not on the phone\'s storage or a memory card. Move the game there, then add it again.</string>
     <string name="play_permission">Windows programs read the game\'s files directly. Android calls this “All files access”. Turn it on for Playcrest, then press Play again.</string>
     <string name="open_settings">Open settings</string>
@@ -112,9 +112,16 @@
     <string name="game_settings">Game settings</string>
     <string name="own_short">Its own</string>
     <string name="general_short">Same as all games</string>
+    <string name="auto_title">Set for %1$s</string>
+    <string name="auto_code">Code that the game writes while it runs is translated more carefully.</string>
+    <string name="auto_flat">No filter for slanted surfaces, because its pictures are flat.</string>
+    <string name="auto_keyboard">Keyboard buttons, because these games rarely know the controller.</string>
+    <string name="auto_touch">A tap on the picture is a click.</string>
+    <string name="auto_directx">DirectX instead of OpenGL, because it reaches the screen faster.</string>
     <string name="own_title">Own settings for this game</string>
     <string name="own_on">Changes here affect only this game.</string>
     <string name="own_off">This game follows the general settings.</string>
+    <string name="own_off_auto">This game follows the general settings, except for what its engine needs.</string>
     <string name="settings_note">Changes work from the next start of the game. Controls and numbers can also be changed while playing.</string>
     <string name="set_picture">Picture</string>
     <string name="set_graphics">Graphics</string>
@@ -209,7 +216,8 @@
     <string name="delay_long">Long</string>
     <string name="controls">Buttons on the screen</string>
     <string name="controls_pad">Xbox controller</string>
-    <string name="controls_keyboard">Keyboard and mouse</string>
+    <string name="controls_keyboard">Keyboard</string>
+    <string name="controls_touch">Touch</string>
     <string name="button_size">Button size</string>
     <string name="button_opacity">Button visibility</string>
     <string name="mouse_speed">Look speed</string>

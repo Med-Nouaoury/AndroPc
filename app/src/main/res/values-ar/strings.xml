@@ -39,7 +39,7 @@
     <string name="warn_d3d12">اللعبة تحتاج DirectX 12، وهو يتطلب Vulkan 1.3 غير المتوفر في هذا الهاتف.</string>
     <string name="warn_ram">ألعاب DirectX 12 تستهلك ذاكرة كبيرة. قد تُغلق هذه اللعبة وحدها على هذا الهاتف.</string>
     <string name="warn_unknown_graphics">لم يستطع Playcrest معرفة نوع رسوميات هذا البرنامج. هذا طبيعي إذا كان يفتح اللعبة فقط.</string>
-    <string name="warn_dotnet">يحتاج هذا البرنامج إلى ‎.NET، وهو غير موجود في هذه النسخة. إذا لم يفتح اللعبة، فاختر ملف اللعبة نفسها بزر «تغيير».</string>
+    <string name="warn_dotnet">يحتاج هذا البرنامج إلى ‎.NET. يحمل Playcrest نسخة منه، لكنها لا تناسب كل البرامج. إذا لم يفتح اللعبة، فاختر ملف اللعبة نفسها بزر «تغيير».</string>
     <string name="warn_guessed">نوع الرسوميات تخمين مبني على محرك اللعبة.</string>
     <string name="warn_cpu">البرنامج مصنوع لمعالج لا يدعمه Playcrest.</string>
     <string name="verdict_good">مناسب لألعاب الحاسوب</string>
@@ -75,7 +75,7 @@
     <string name="windows_intro">يشغّل برنامجي Windows صغيرين: واحد من 32 بت مثل GTA IV، وواحد من 64 بت مثل الألعاب الحديثة. أول مرة تحتاج نحو 2 جيجابايت من المساحة وقد تستغرق بضع دقائق.</string>
     <string name="windows_test">اختبار Windows</string>
     <string name="windows_passed">برامج Windows تعمل: اشتغلت برامج 32 بت و64 بت على هذا الهاتف. استغرق آخرها %1$d مللي ثانية.</string>
-    <string name="cannot_start">هذه النسخة تشغّل الألعاب التي تستعمل DirectX من 8 إلى 12 أو Vulkan، على الهواتف التي فيها معالج رسوميات Adreno.</string>
+    <string name="cannot_start">هذه النسخة تشغّل الألعاب التي تستعمل DirectX أو OpenGL أو Vulkan، على الهواتف التي فيها معالج رسوميات Adreno.</string>
     <string name="play_no_path">هذا المجلد ليس في ذاكرة الهاتف ولا في بطاقة ذاكرة. انقل اللعبة إليها ثم أضفها من جديد.</string>
     <string name="play_permission">برامج Windows تقرأ ملفات اللعبة مباشرة، ويسمّي Android هذا الإذن «الوصول إلى جميع الملفات». فعّله لتطبيق Playcrest ثم اضغط «تشغيل» مرة أخرى.</string>
     <string name="open_settings">فتح الإعدادات</string>
@@ -111,9 +111,16 @@
     <string name="game_settings">إعدادات اللعبة</string>
     <string name="own_short">خاصة بها</string>
     <string name="general_short">مثل كل الألعاب</string>
+    <string name="auto_title">مضبوطة لمحرك %1$s</string>
+    <string name="auto_code">يترجم بحذر أكبر الكود الذي تكتبه اللعبة وهي تعمل.</string>
+    <string name="auto_flat">بلا فلتر للأسطح المائلة، لأن صورها مسطحة.</string>
+    <string name="auto_keyboard">أزرار لوحة المفاتيح، لأن هذه الألعاب نادراً ما تعرف يد التحكم.</string>
+    <string name="auto_touch">اللمس على الصورة نقرة بالفأرة.</string>
+    <string name="auto_directx">DirectX بدل OpenGL، لأنه يصل إلى الشاشة أسرع.</string>
     <string name="own_title">إعدادات خاصة بهذه اللعبة</string>
     <string name="own_on">التغييرات هنا تخص هذه اللعبة وحدها.</string>
     <string name="own_off">هذه اللعبة تتبع الإعدادات العامة.</string>
+    <string name="own_off_auto">هذه اللعبة تتبع الإعدادات العامة، إلا ما يحتاجه محركها.</string>
     <string name="settings_note">تعمل التغييرات من التشغيل القادم للعبة. ويمكن تغيير التحكم والأرقام أثناء اللعب أيضاً.</string>
     <string name="set_picture">الصورة</string>
     <string name="set_graphics">الرسوميات</string>
@@ -208,7 +215,8 @@
     <string name="delay_long">طويل</string>
     <string name="controls">الأزرار على الشاشة</string>
     <string name="controls_pad">يد Xbox</string>
-    <string name="controls_keyboard">لوحة مفاتيح وفأرة</string>
+    <string name="controls_keyboard">لوحة مفاتيح</string>
+    <string name="controls_touch">اللمس</string>
     <string name="button_size">حجم الأزرار</string>
     <string name="button_opacity">وضوح الأزرار</string>
     <string name="mouse_speed">سرعة النظر</string>

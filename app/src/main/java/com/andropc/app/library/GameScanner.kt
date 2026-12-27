@@ -21,7 +21,20 @@ interface FileNode {
 
 enum class GraphicsApi { DIRECTDRAW, D3D8, D3D9, D3D10, D3D11, D3D12, OPENGL, VULKAN }
 
-enum class GameEngine { UNITY, UNREAL }
+/** What games are made with. The graphics are what most games of an engine use, for when the files do not tell. */
+enum class GameEngine(val usually: GraphicsApi?) {
+    UNITY(GraphicsApi.D3D11),
+    UNREAL(GraphicsApi.D3D11),
+    GAME_MAKER(GraphicsApi.D3D11),
+    /** XP, VX and VX Ace. */
+    RPG_MAKER(null),
+    /** MV and MZ, whose games are pages in a small browser. */
+    RPG_MAKER_MV(GraphicsApi.D3D11),
+    RENPY(GraphicsApi.D3D11),
+    GODOT(GraphicsApi.VULKAN),
+    /** Also FNA and MonoGame, which took its place. */
+    XNA(GraphicsApi.D3D11),
+}
 
 enum class AntiCheat { EASY_ANTI_CHEAT, BATTLEYE }
 
@@ -76,13 +89,7 @@ object GameScanner {
     }
 
     private fun describe(entry: Entry, info: PeInfo, all: List<String>, folders: Set<String>): GameScan {
-        val siblingNames = entry.siblings.map { it.name.lowercase() }
-        val engine = when {
-            "unityplayer.dll" in siblingNames ||
-                entry.node.name.dropLast(4).lowercase() + "_data" in siblingNames -> GameEngine.UNITY
-            isUnrealShipping(entry.node.name) -> GameEngine.UNREAL
-            else -> null
-        }
+        val engine = engineOf(entry, info, folders)
         var apis = apisOf(info.imports)
         if (apis.isEmpty()) {
             apis = entry.siblings
@@ -90,8 +97,9 @@ object GameScanner {
                 .take(100)
                 .flatMapTo(sortedSetOf()) { dll -> analyze(dll)?.let { apisOf(it.imports) }.orEmpty() }
         }
-        val guessed = apis.isEmpty() && engine != null
-        if (guessed) apis = setOf(GraphicsApi.D3D11)
+        val usual = engine?.usually
+        val guessed = apis.isEmpty() && usual != null
+        if (guessed) apis = setOf(usual!!)
         return GameScan(
             executable = entry.path,
             executables = all,
@@ -106,6 +114,34 @@ object GameScanner {
             isDotNet = info.isDotNet,
         )
     }
+
+    /** Every engine leaves files of its own beside the program. */
+    private fun engineOf(entry: Entry, info: PeInfo, folders: Set<String>): GameEngine? {
+        val here = entry.siblings.associateBy { it.name.lowercase() }
+        val program = entry.node.name.dropLast(4).lowercase()
+        fun inside(folder: String) = here[folder]?.takeIf { it.isDirectory }?.children().orEmpty()
+        fun isRgss(name: String) = name.startsWith("rgss") && name.endsWith(".dll") || Regex("""\.rgss(ad|2a|3a)$""") in name
+        fun isXna(name: String) =
+            name == "fna.dll" || name == "monogame.framework.dll" || name.startsWith("microsoft.xna.framework") && name.endsWith(".dll")
+        val scripts by lazy { (inside("js") + inside("www").filter { it.name == "js" }.flatMap { it.children() }).map { it.name.lowercase() } }
+        return when {
+            "unityplayer.dll" in here || "${program}_data" in here -> GameEngine.UNITY
+            // The folders are those of Unreal Engine 3.
+            isUnrealShipping(entry.node.name) || "cookedpc" in folders || "cookedpcconsole" in folders -> GameEngine.UNREAL
+            "data.win" in here -> GameEngine.GAME_MAKER
+            here["renpy"]?.isDirectory == true -> GameEngine.RENPY
+            "$program.pck" in here -> GameEngine.GODOT
+            here.keys.any(::isRgss) || inside("system").any { isRgss(it.name.lowercase()) } -> GameEngine.RPG_MAKER
+            "rpg_core.js" in scripts || "rmmz_core.js" in scripts -> GameEngine.RPG_MAKER_MV
+            here.keys.any(::isXna) || info.isDotNet && hasXnaContent(inside("content")) -> GameEngine.XNA
+            else -> null
+        }
+    }
+
+    /** Pictures and sounds in XNA's own format. Its library itself belongs to Windows and is not beside the game. */
+    private fun hasXnaContent(content: List<FileNode>) =
+        (content.asSequence() + content.asSequence().filter { it.isDirectory }.take(20).flatMap { it.children() })
+            .any { it.name.endsWith(".xnb", ignoreCase = true) }
 
     private fun analyze(node: FileNode): PeInfo? =
         try {

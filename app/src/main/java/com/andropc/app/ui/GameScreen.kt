@@ -65,6 +65,7 @@ import com.andropc.app.library.folderPath
 import com.andropc.app.plan.GraphicsLayer
 import com.andropc.app.plan.LaunchPlan
 import com.andropc.app.plan.LaunchPlanner
+import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.PlayActivity
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Played
@@ -188,10 +189,15 @@ private fun Details(
         Fact(stringResource(R.string.stat_speed), played?.pictures?.let { stringResource(R.string.fps, it) } ?: "–", Modifier.weight(1f))
         Fact(stringResource(R.string.stat_last), if (played == null) "–" else lastPlayed(played), Modifier.weight(1f))
     }
+    val source = when {
+        ownOptions -> stringResource(R.string.own_short)
+        AutoSetting.of(game.scan).none { it.worksWith(options) } -> stringResource(R.string.general_short)
+        else -> stringResource(R.string.auto_title, game.scan.engine!!.label)
+    }
     Panel {
         LinkRow(
             R.drawable.ic_settings, stringResource(R.string.game_settings),
-            "${stringResource(if (ownOptions) R.string.own_short else R.string.general_short)} · ${optionsSummary(options)}", onClick = actions.onSettings,
+            "$source · ${optionsSummary(options)}", onClick = actions.onSettings,
         )
     }
     if (!plan?.warnings.isNullOrEmpty()) {

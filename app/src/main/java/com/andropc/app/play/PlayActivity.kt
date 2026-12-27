@@ -38,11 +38,12 @@ class PlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val auto = intent.getStringArrayExtra(AUTO).orEmpty().mapTo(mutableSetOf(), AutoSetting::valueOf)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            preferredRefreshRate = OptionStore(this@PlayActivity).forGame(intent.getStringExtra(GAME)).screenHertz.toFloat()
+            preferredRefreshRate = OptionStore(this@PlayActivity).forGame(intent.getStringExtra(GAME), auto).screenHertz.toFloat()
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -51,7 +52,7 @@ class PlayActivity : ComponentActivity() {
         }
         val folder = intent.getStringExtra(FOLDER)
         val program = intent.getStringExtra(PROGRAM)
-        model.start(folder, program, intent.getStringExtra(GAME))
+        model.start(folder, program, intent.getStringExtra(GAME), auto)
         val title = intent.getStringExtra(TITLE)
         setContent {
             PlayScreen(model, title, onClose = ::finish) { GameView(it) }
@@ -63,10 +64,12 @@ class PlayActivity : ComponentActivity() {
         private const val PROGRAM = "program"
         private const val GAME = "game"
         private const val TITLE = "title"
+        private const val AUTO = "auto"
 
         fun forGame(context: Context, folder: String, game: Game): Intent =
             Intent(context, PlayActivity::class.java).putExtra(FOLDER, folder).putExtra(PROGRAM, game.scan.executable)
                 .putExtra(GAME, game.id).putExtra(TITLE, game.title)
+                .putExtra(AUTO, AutoSetting.of(game.scan).map { it.name }.toTypedArray())
 
         fun forTest(context: Context) = Intent(context, PlayActivity::class.java)
     }
@@ -76,6 +79,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private val store = OptionStore(app)
     private val history = PlayHistory(app)
     private var gameId: String? = null
+    private var auto = emptySet<AutoSetting>()
     private lateinit var windows: Windows
     private val mutableState = MutableStateFlow<PlayState>(PlayState.Starting)
     val state: StateFlow<PlayState> = mutableState
@@ -91,12 +95,13 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private var savedSeconds = 0
     private var started = false
 
-    fun start(folder: String?, program: String?, game: String?) {
+    fun start(folder: String?, program: String?, game: String?, auto: Set<AutoSetting>) {
         if (started) return
         started = true
         gameId = game
-        mutableOptions.value = store.forGame(game)
-        windows = Windows(getApplication(), options.value)
+        this.auto = auto
+        mutableOptions.value = store.forGame(game, auto)
+        windows = Windows(getApplication(), options.value, auto)
         if (game != null) viewModelScope.launch(Dispatchers.IO) { mutableCover.value = Covers(getApplication()).load(game) }
         viewModelScope.launch(Dispatchers.IO) {
             val show = { state: PlayState -> mutableState.update { if (it is PlayState.Stopping) it else state } }
@@ -111,7 +116,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 
     fun change(options: PlayOptions) {
         mutableOptions.value = options
-        store.saveFor(gameId, options)
+        store.saveFor(gameId, options, auto)
     }
 
     /** Called once every second while the game shows pictures. */

@@ -87,6 +87,41 @@ class GameScannerTest {
     }
 
     @Test
+    fun knowsEnginesByTheirFiles() {
+        val none = ByteArray(1)
+        val plain = buildPe()
+        val dotNet = buildPe(machine = 0x014C, dotNet = true)
+        val games = listOf(
+            GameEngine.UNITY to listOf("Old.exe" to plain, "Old_Data/Managed/Assembly-CSharp.dll" to none),
+            GameEngine.UNREAL to listOf("Binaries/Win32/Game.exe" to plain, "GameName/CookedPC/a.upk" to none),
+            GameEngine.GAME_MAKER to listOf("Runner.exe" to plain, "data.win" to none),
+            GameEngine.RPG_MAKER to listOf("Game.exe" to plain, "System/RGSS301.dll" to none, "Game.rgss3a" to none),
+            GameEngine.RPG_MAKER to listOf("Game.exe" to plain, "RGSS102E.dll" to none),
+            GameEngine.RPG_MAKER_MV to listOf("Game.exe" to plain, "nw.dll" to none, "www/js/rpg_core.js" to none),
+            GameEngine.RPG_MAKER_MV to listOf("Game.exe" to plain, "nw.dll" to none, "js/rmmz_core.js" to none),
+            GameEngine.RENPY to listOf("Story.exe" to plain, "renpy/common/a.rpy" to none, "game/script.rpyc" to none),
+            GameEngine.GODOT to listOf("Jump.exe" to plain, "Jump.pck" to none),
+            GameEngine.XNA to listOf("Dig.exe" to dotNet, "FNA.dll" to none),
+            GameEngine.XNA to listOf("Dig.exe" to dotNet, "Content/Images/Tree.xnb" to none),
+            // Files with names like these do not make an engine by themselves.
+            null to listOf("Own.exe" to plain, "Other.pck" to none, "Content/a.xnb" to none, "js/a.js" to none, "system/a.dll" to none),
+            null to listOf("PlayIt.exe" to dotNet, "Content/readme.txt" to none),
+        )
+        games.forEachIndexed { i, (engine, files) ->
+            assertEquals("${files.first().first} $i", engine, GameScanner.scan(game("game $i", *files.toTypedArray()))!!.engine)
+        }
+    }
+
+    /** RPG Maker's older games draw with several kinds of graphics, so there is nothing to guess. */
+    @Test
+    fun guessesOnlyWhatIsUsual() {
+        fun apis(name: String, file: String) = GameScanner.scan(game(name, "G.exe" to buildPe(), file to ByteArray(1)))!!.apis
+        assertEquals(setOf(GraphicsApi.VULKAN), apis("a", "G.pck"))
+        assertEquals(setOf(GraphicsApi.D3D11), apis("b", "data.win"))
+        assertEquals(emptySet<GraphicsApi>(), apis("c", "RGSS301.dll"))
+    }
+
+    @Test
     fun usersChoiceWinsAndBrokenProgramsAreSkipped() {
         val root = game(
             "G",

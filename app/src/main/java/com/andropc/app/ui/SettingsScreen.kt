@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.andropc.app.R
 import com.andropc.app.StorageUse
 import com.andropc.app.library.Game
+import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Bar
 import com.andropc.app.play.Controls
 import com.andropc.app.play.GraphicsCard
@@ -62,6 +63,7 @@ import com.andropc.app.play.Tiles
 import com.andropc.app.play.Translation
 import com.andropc.app.play.TranslationDetails
 import com.andropc.app.play.screenMode
+import com.andropc.app.play.suitedTo
 
 /** From this width on, two things fit side by side. */
 internal val WIDE = 600.dp
@@ -114,13 +116,22 @@ fun SettingsScreen(
 /** The same settings for one game, which can follow those for all games or have its own. */
 @Composable
 fun GameSettingsScreen(game: Game, options: PlayOptions, own: Boolean, onOwn: (Boolean) -> Unit, onChange: (PlayOptions) -> Unit, onBack: () -> Unit) {
+    val auto = AutoSetting.of(game.scan)
+    val atWork = auto.filter { it.worksWith(options) }
     Pages(
         game.title, onBack, SettingsPage.entries.filter { it.forGames },
         summary = { summary(it, options) },
         note = stringResource(R.string.settings_note),
         enabled = own,
-        top = { Panel { SwitchRow(stringResource(R.string.own_title), stringResource(if (own) R.string.own_on else R.string.own_off), own, onOwn) } },
-    ) { OptionsPage(it, options, onChange) }
+        top = {
+            Panel { SwitchRow(stringResource(R.string.own_title), stringResource(if (own) R.string.own_on else if (atWork.isEmpty()) R.string.own_off else R.string.own_off_auto), own, onOwn) }
+            if (atWork.isNotEmpty()) {
+                Panel(title = stringResource(R.string.auto_title, game.scan.engine!!.label)) {
+                    atWork.forEach { Text(stringResource(it.label), Modifier.padding(horizontal = 18.dp, vertical = 7.dp), style = MaterialTheme.typography.bodyMedium) }
+                }
+            }
+        },
+    ) { OptionsPage(it, options, onChange, PlayOptions().suitedTo(auto)) }
 }
 
 /** A list of pages. On a wide screen the open page is beside the list, otherwise in its place. */
@@ -222,7 +233,11 @@ private val Translation.label
     }
 
 private val Controls.label
-    @StringRes get() = if (this == Controls.CONTROLLER) R.string.controls_pad else R.string.controls_keyboard
+    @StringRes get() = when (this) {
+        Controls.CONTROLLER -> R.string.controls_pad
+        Controls.KEYBOARD -> R.string.controls_keyboard
+        Controls.TOUCH -> R.string.controls_touch
+    }
 
 private val Bar.label
     @StringRes get() = when (this) {
@@ -232,7 +247,7 @@ private val Bar.label
     }
 
 @Composable
-private fun OptionsPage(page: SettingsPage, options: PlayOptions, onChange: (PlayOptions) -> Unit) = when (page) {
+private fun OptionsPage(page: SettingsPage, options: PlayOptions, onChange: (PlayOptions) -> Unit, usual: PlayOptions = PlayOptions()) = when (page) {
     SettingsPage.PICTURE -> PicturePage(options, onChange)
     SettingsPage.GRAPHICS -> GraphicsPage(options, onChange)
     SettingsPage.PROCESSOR -> ProcessorPage(options, onChange)
@@ -249,7 +264,7 @@ private fun OptionsPage(page: SettingsPage, options: PlayOptions, onChange: (Pla
     }
     SettingsPage.CONTROLS -> Panel { ControlRows(options, onChange) }
     SettingsPage.NUMBERS -> Panel { BarRow(options, onChange) }
-    SettingsPage.ADVANCED -> AdvancedPage(options, onChange)
+    SettingsPage.ADVANCED -> AdvancedPage(options, onChange, usual)
     else -> Unit
 }
 
@@ -388,7 +403,7 @@ internal fun BarRow(options: PlayOptions, onChange: (PlayOptions) -> Unit) = Seg
 ) { onChange(options.copy(bar = it)) }
 
 @Composable
-private fun AdvancedPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) {
+private fun AdvancedPage(options: PlayOptions, onChange: (PlayOptions) -> Unit, usual: PlayOptions) {
     var text by rememberSaveable(options.extra) { mutableStateOf(options.extra) }
     var resetting by rememberSaveable { mutableStateOf(false) }
     val wrong = PlayOptions.wrongExtra(text)
@@ -408,12 +423,12 @@ private fun AdvancedPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) 
             }
         }
     }
-    SideButton(stringResource(R.string.reset), Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.error, enabled = options != PlayOptions()) { resetting = true }
+    SideButton(stringResource(R.string.reset), Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.error, enabled = options != usual) { resetting = true }
     if (resetting) {
         AlertDialog(
             onDismissRequest = { resetting = false },
             text = { Text(stringResource(R.string.reset_about)) },
-            confirmButton = { TextButton(onClick = { resetting = false; onChange(PlayOptions()) }) { Text(stringResource(R.string.reset_confirm)) } },
+            confirmButton = { TextButton(onClick = { resetting = false; onChange(usual) }) { Text(stringResource(R.string.reset_confirm)) } },
             dismissButton = { TextButton(onClick = { resetting = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }

@@ -19,11 +19,13 @@ import com.andropc.app.library.Game
 import com.andropc.app.library.GameLibrary
 import com.andropc.app.library.GameScanner
 import com.andropc.app.plan.NeedsReport
+import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.NeedsStore
 import com.andropc.app.play.OptionStore
 import com.andropc.app.play.PlayHistory
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Played
+import com.andropc.app.play.suitedTo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,7 +54,9 @@ data class AppState(
     /** Null until this version of the app has checked them. */
     val needs: NeedsReport? = null,
     @StringRes val message: Int? = null,
-)
+) {
+    fun optionsOf(game: Game) = ownOptions[game.id] ?: options.suitedTo(AutoSetting.of(game.scan))
+}
 
 /** What the app's own files take, in bytes. */
 data class StorageUse(val engine: Long, val windows: Long, val shaders: Long)
@@ -106,9 +110,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshPlayed()
     }
 
-    /** Its own options start as a copy of those for all games. */
-    fun setOwnOptions(gameId: String, own: Boolean) {
-        if (own) optionStore.save(gameId, optionStore.general) else optionStore.forget(gameId)
+    /** Its own options start as a copy of what it used until now. */
+    fun setOwnOptions(game: Game, own: Boolean) {
+        if (own) optionStore.save(game.id, state.value.optionsOf(game)) else optionStore.forget(game.id)
         refreshPlayed()
     }
 

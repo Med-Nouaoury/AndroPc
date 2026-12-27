@@ -12,6 +12,7 @@ import com.andropc.app.pe.CpuArch
 import com.andropc.app.plan.GameKind
 import com.andropc.app.plan.Need
 import com.andropc.app.plan.PlanWarning
+import com.andropc.app.play.AutoSetting
 
 val CpuArch.label: Int
     @StringRes get() = when (this) {
@@ -38,6 +39,21 @@ val GameEngine.label: String
     get() = when (this) {
         GameEngine.UNITY -> "Unity"
         GameEngine.UNREAL -> "Unreal Engine"
+        GameEngine.GAME_MAKER -> "GameMaker"
+        GameEngine.RPG_MAKER -> "RPG Maker"
+        GameEngine.RPG_MAKER_MV -> "RPG Maker MV"
+        GameEngine.RENPY -> "Ren'Py"
+        GameEngine.GODOT -> "Godot"
+        GameEngine.XNA -> "XNA"
+    }
+
+val AutoSetting.label: Int
+    @StringRes get() = when (this) {
+        AutoSetting.MADE_CODE -> R.string.auto_code
+        AutoSetting.FLAT_PICTURES -> R.string.auto_flat
+        AutoSetting.KEYBOARD -> R.string.auto_keyboard
+        AutoSetting.TOUCH -> R.string.auto_touch
+        AutoSetting.DIRECTX -> R.string.auto_directx
     }
 
 val PlanWarning.label: Int

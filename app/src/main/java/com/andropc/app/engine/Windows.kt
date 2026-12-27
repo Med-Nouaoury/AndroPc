@@ -8,6 +8,7 @@ import android.system.OsConstants
 import com.andropc.app.plan.Need
 import com.andropc.app.plan.NeedsReport
 import com.andropc.app.play.Gamepad
+import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
 import com.andropc.app.play.screenMode
@@ -20,7 +21,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Runs Windows programs through Wine. Inside it, Box64 translates 32-bit programs and FEX translates 64-bit ones. */
-class Windows(private val context: Context, private val options: PlayOptions = PlayOptions()) {
+class Windows(
+    private val context: Context,
+    private val options: PlayOptions = PlayOptions(),
+    private val auto: Set<AutoSetting> = emptySet(),
+) {
     // Wine's files name these two folders, see PATHS in engine/wine.py.
     private val wine = File(context.filesDir, "wine")
     private val temp = context.cacheDir
@@ -141,6 +146,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
                 val mode = options.screenMode(context)
                 log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${options.speedLimit} pictures per second\n")
                 if (options != PlayOptions()) log.append("options: ${options.toJson()}\n")
+                if (auto.isNotEmpty()) log.append("set for its engine: ${auto.joinToString()}\n")
                 onProgress(PlayState.Starting)
                 val before = Screen.frames()
                 last = program(log)
@@ -364,7 +370,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +
             if (graphics) (DIRECTX_LIBRARIES + GAMEPAD_LIBRARIES).joinToString(",", ";", "=n") else "",
         // The player's options are for games. The app's own checks always run the same way.
-    ) + (if (graphics) options else PlayOptions()).environment() + extraSettings()
+    ) + (if (graphics) options.environment(auto) else PlayOptions().environment()) + extraSettings()
 
     /** For finding faults: lines like WINEDEBUG=+seh in this file are added to, or replace, the ones above. */
     private fun extraSettings(): Map<String, String> {
