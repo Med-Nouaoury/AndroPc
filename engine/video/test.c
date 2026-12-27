@@ -2,7 +2,7 @@
  * Checks video.c without Windows: plays the part of winegstreamer.dll for the small films that the app's own
  * check uses. Each is red for one second and blue for another, with a tone.
  *
- * test LIBRARY FILM...      Runs on a phone or an emulator, see video_test.py.
+ * test LIBRARY FILM...      Runs on a phone or an emulator, linked with the libraries of video.py.
  */
 
 #include <dlfcn.h>

@@ -14,7 +14,7 @@ import concurrent.futures as cf, os, pathlib, re, shutil, struct, subprocess, sy
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.append(str(HERE))
-import quickwait, wine
+import quickwait, wine, winesource
 
 WORK = HERE / "build/video"
 SOURCE = WORK / "source"
@@ -28,12 +28,44 @@ SYSTEM = {"libc.so", "libm.so", "libdl.so"}
 # Stands for every library that is left out. Not longer than any of their names.
 UNUSED = "libnone.so"
 
-NEEDED = re.compile(r"dlls/(winegstreamer|winedmo)/\w+\.[ch]$|libs/strmbase/\w+\.c$|libs/winecrt0/(unix_lib|debug)\.c$|include/wine/[^/]+\.h$")
+NEEDED = re.compile(r"dlls/(winegstreamer|winedmo|msvproc|colorcnv)/\w+\.[ch]$|libs/strmbase/\w+\.c$|libs/winecrt0/(unix_lib|debug)\.c$|include/wine/[^/]+\.h$")
 WINDOWS_SIDE = ["dlls/winegstreamer/" + name for name in
                 ("aac_decoder main media_sink media_source mfplat quartz_parser quartz_transform video_decoder "
                  "video_encoder wg_sample wm_reader wma_decoder").split()]
 WINDOWS_SIDE += ["libs/strmbase/" + name for name in "dispatch filter mediatype pin pospass renderer seeking".split()]
-WINDOWS_SIDE += ["libs/winecrt0/unix_lib", "libs/winecrt0/debug"]
+WINDOWS_SIDE += ["libs/winecrt0/unix_lib", "libs/winecrt0/debug", "dlls/msvproc/video_processor", "dlls/colorcnv/color_converter"]
+# The unpacked files belong to this script. Another number here makes it unpack them again.
+UNPACKED = "2"
+# How the converters of msvproc and colorcnv reach FFmpeg, see video/pictures/pictures.h.
+CONVERT = """
+struct wg_picture
+{
+    UINT64 planes[4];
+    INT32 strides[4];
+    UINT32 format, width, height;
+};
+
+struct wg_convert_params
+{
+    UINT64 scaler;
+    UINT32 rows;
+    struct wg_picture side[2]; /* what comes in and what goes out */
+};
+
+enum unix_funcs
+"""
+CONVERTERS = """
+    extern IClassFactory video_processor_factory, color_converter_factory;
+
+    if (IsEqualGUID(clsid, &CLSID_VideoProcessorMFT))
+        return IClassFactory_QueryInterface(&video_processor_factory, iid, out);
+    if (IsEqualGUID(clsid, &CLSID_CColorConvertDMO))
+        return IClassFactory_QueryInterface(&color_converter_factory, iid, out);
+
+    if (!init_gstreamer())
+        return CLASS_E_CLASSNOTAVAILABLE;
+
+    if (SUCCEEDED(hr = mfplat_get_class_object("""
 LIBRARIES = ("ole32 oleaut32 msdmo user32 advapi32 mfplat mf strmiids mfuuid wmcodecdspuuid dmoguids uuid ntdll kernel32 "
              "libcmt libucrt libvcruntime delayimp legacy_stdio_definitions").split()
 EXPORTS = """LIBRARY winegstreamer.dll
@@ -58,13 +90,20 @@ def run(*command):
     return done.stdout
 
 
+def change(name, *changes):
+    file = SOURCE / name
+    text = file.read_text(encoding="utf-8")
+    for old, new in changes:
+        assert text.count(old) == 1, (name, old, text.count(old))
+        text = text.replace(old, new)
+    file.write_text(text, encoding="utf-8", newline="\n")
+
+
 def unpack():
-    if not (SOURCE / "done").exists():
-        archive = quickwait.WORK / "wine.tar.gz"
-        if not archive.exists():
-            quickwait.unpack()
+    done = SOURCE / "done"
+    if not done.exists() or done.read_text() != UNPACKED:
         shutil.rmtree(SOURCE, ignore_errors=True)
-        with tarfile.open(archive) as tar:
+        with tarfile.open(winesource.archive()) as tar:
             for m in tar:
                 name = m.name.partition("/")[2]
                 if m.isfile() and NEEDED.match(name):
@@ -74,11 +113,16 @@ def unpack():
         for header in wine.HEADERS.glob("*.h"):  # among them those that Wine generates
             shutil.copyfile(header, SOURCE / "include/wine" / header.name)
         # FFmpeg also writes from threads of its own, where Wine's log would crash.
-        file = SOURCE / "dlls/winedmo/unixlib.c"
-        text = file.read_text(encoding="utf-8")
-        assert text.count("av_log_set_callback( vlog );") == 1
-        file.write_text(text.replace("av_log_set_callback( vlog );", "av_log_set_level( AV_LOG_FATAL );"), encoding="utf-8")
-        (SOURCE / "done").write_text("")
+        change("dlls/winedmo/unixlib.c", ("av_log_set_callback( vlog );", "av_log_set_level( AV_LOG_FATAL );"))
+        change("dlls/winegstreamer/unixlib.h", ("\nenum unix_funcs\n", CONVERT), (
+            "    unix_wg_muxer_finalize,\n", "    unix_wg_muxer_finalize,\n\n    unix_wg_convert,\n"))
+        change("dlls/winegstreamer/main.c", (
+            "\n    if (!init_gstreamer())\n        return CLASS_E_CLASSNOTAVAILABLE;\n\n    if (SUCCEEDED(hr = mfplat_get_class_object(", CONVERTERS))
+        # Wine leaves out that this kind has its two color planes the other way around.
+        for name, kind in (("msvproc/video_processor", "MFVideoFormat"), ("colorcnv/color_converter", "MEDIASUBTYPE")):
+            old = f"/* {kind}_YV12 */   case MAKEFOURCC('Y','V','1','2'): return AV_PIX_FMT_YUV420P;"
+            change(f"dlls/{name}.c", (old, old.replace("YUV420P", "YVU420P")))
+        done.write_text(UNPACKED)
     if not (FFMPEG / "done").exists():
         shutil.rmtree(FFMPEG, ignore_errors=True)
         for tar, m in wine.members(wine.fetch(FFMPEG_DEB)):
@@ -182,7 +226,8 @@ def windows_side(bits):
              f"-I{SOURCE / 'include'}", "-isystem", wine.HEADERS / "msvcrt", "-isystem", wine.HEADERS / "windows"]
     if bits == 32:
         flags.append("-msse2")
-    files = [SOURCE / f"{name}.c" for name in WINDOWS_SIDE] + [HERE / "video/register.c"]
+    flags += [f"-I{HERE / 'video/pictures'}", f"-I{SOURCE / 'dlls/winegstreamer'}"]
+    files = [SOURCE / f"{name}.c" for name in WINDOWS_SIDE] + [HERE / "video/register.c", HERE / "video/pictures.c"]
 
     def compiled(file):
         run(tool("clang"), *flags, "-c", file, "-o", objects / f"{file.stem}.obj")
@@ -205,7 +250,7 @@ def windows_side(bits):
 
     run(tool("clang"), *flags, "-c", HERE / "video/addlibrary.c", "-o", objects / "addlibrary.obj")
     name = "addlibrary64.exe" if bits == 64 else "addlibrary.exe"
-    run(*link, "/subsystem:console", "/entry:start", "/nodefaultlib", f"/out:{APP / 'engine' / name}", objects / "addlibrary.obj", "kernel32.lib")
+    run(*link, "/subsystem:console", "/entry:start", "/nodefaultlib", f"/out:{APP / 'engine' / name}", objects / "addlibrary.obj", "kernel32.lib", "ole32.lib")
 
 
 def main():

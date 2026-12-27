@@ -24,6 +24,35 @@ PRESENT = {*video.SYSTEM, "libz.so.1", "libzstd.so.1", "libandroid-support.so"}
 # For keys on smart cards, which games do not have.
 CARDS = "libp11-kit.so"
 UNUSED = "libnocard.so"
+# Gives each thread its own copy of a variable. The compiler calls this, and the package expects it from elsewhere.
+PER_THREAD = """
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+struct variable { size_t size, align; void *key; const void *start; };
+void *__emutls_get_address(struct variable *v) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    /* The key is stored plus one, because no key yet is null. */
+    size_t key = (size_t)__atomic_load_n(&v->key, __ATOMIC_ACQUIRE);
+    if (!key) {
+        pthread_mutex_lock(&lock);
+        if (!(key = (size_t)v->key)) {
+            pthread_key_t made;
+            if (pthread_key_create(&made, free)) abort();
+            __atomic_store_n(&v->key, (void *)(key = (size_t)(unsigned)made + 1), __ATOMIC_RELEASE);
+        }
+        pthread_mutex_unlock(&lock);
+    }
+    void *copy = pthread_getspecific((pthread_key_t)(key - 1));
+    if (!copy) {
+        if (posix_memalign(&copy, v->align < sizeof(void *) ? sizeof(void *) : v->align, v->size)) abort();
+        if (v->start) memcpy(copy, v->start, v->size);
+        else memset(copy, 0, v->size);
+        pthread_setspecific((pthread_key_t)(key - 1), copy);
+    }
+    return copy;
+}
+"""
 
 
 def main():
@@ -55,7 +84,7 @@ def main():
         video.run(video.tool("llvm-strip"), "--strip-debug", file, "-o", folder / name)
         print(f"{(folder / name).stat().st_size >> 10:7} KB {name}")
     cards = sorted(f for f in video.functions(WORK / "libgnutls.so", "--undefined-only") if f.startswith("p11_"))
-    (WORK / "none.c").write_text("".join(f"long {name}(void) {{ return 0; }}\n" for name in cards))
+    (WORK / "none.c").write_text("".join(f"long {name}(void) {{ return 0; }}\n" for name in cards) + PER_THREAD)
     wine.build([WORK / "none.c", "-shared", "-fPIC", f"-Wl,-soname,{UNUSED}"], folder / UNUSED)
 
 

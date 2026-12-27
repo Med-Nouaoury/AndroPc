@@ -185,6 +185,54 @@ static bool draw( struct SwsContext **scaler, const AVFrame *frame, const struct
     return sws_scale( *scaler, (const uint8_t *const *)frame->data, frame->linesize, 0, frame->height, planes, strides ) > 0;
 }
 
+/* For Windows' own converters, see pictures/pictures.h. The numbers of [formats] are those of its AVPixelFormat. */
+static NTSTATUS wg_convert( void *args )
+{
+    static const enum AVPixelFormat formats[] =
+    {
+        AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV12, AV_PIX_FMT_YUV411P, AV_PIX_FMT_VUYA, AV_PIX_FMT_UYVY422,
+        AV_PIX_FMT_YUYV422, AV_PIX_FMT_YVYU422, AV_PIX_FMT_Y216LE, AV_PIX_FMT_RGBA, AV_PIX_FMT_BGRA, AV_PIX_FMT_BGR0, AV_PIX_FMT_BGR24,
+        AV_PIX_FMT_RGB555LE, AV_PIX_FMT_RGB565LE, AV_PIX_FMT_RGB8,
+    };
+    static const int first_color = 9;
+    struct wg_convert_params *params = args;
+    struct SwsContext *scaler = (struct SwsContext *)(ULONG_PTR)params->scaler;
+    const struct wg_picture *from = &params->side[0], *to = &params->side[1];
+    uint8_t *planes[2][4];
+    int strides[2][4], side, i;
+
+    if (!params->rows)
+    {
+        sws_freeContext( scaler );
+        return STATUS_SUCCESS;
+    }
+    if (from->format >= ARRAYSIZE(formats) || to->format >= ARRAYSIZE(formats)) return STATUS_NOT_SUPPORTED;
+    for (side = 0; side < 2; side++)
+    {
+        const struct wg_picture *picture = &params->side[side];
+
+        for (i = 0; i < 4; i++)
+        {
+            int k = picture->format == 1 && i && i < 3 ? 3 - i : i;
+
+            planes[side][i] = (uint8_t *)(ULONG_PTR)picture->planes[k];
+            strides[side][i] = picture->strides[k];
+        }
+    }
+    scaler = sws_getCachedContext( scaler, from->width, from->height, formats[from->format], to->width, to->height,
+                                   formats[to->format], SWS_BILINEAR, NULL, NULL, NULL );
+    params->scaler = (ULONG_PTR)scaler;
+    if (!scaler) return STATUS_NOT_SUPPORTED;
+    if ((from->format < first_color) != (to->format < first_color))
+    {
+        const struct wg_picture *film = from->format < first_color ? from : to;
+        const int *table = sws_getCoefficients( film->height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601 );
+        sws_setColorspaceDetails( scaler, table, from->format >= first_color, table, to->format >= first_color, 0, 1 << 16, 1 << 16 );
+    }
+    return sws_scale( scaler, (const uint8_t *const *)planes[0], strides[0], 0, from->height, planes[1], strides[1] ) > 0
+           ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
+
 /* ---- Sound ---- */
 
 struct sound
@@ -1747,7 +1795,8 @@ static NTSTATUS not_here( void *args )
     [unix_wg_muxer_start] = not_here, \
     [unix_wg_muxer_push_sample] = not_here, \
     [unix_wg_muxer_read_data] = not_here, \
-    [unix_wg_muxer_finalize] = not_here
+    [unix_wg_muxer_finalize] = not_here, \
+    [unix_wg_convert] = same(wg_convert)
 
 #define DIRECT(name) name
 

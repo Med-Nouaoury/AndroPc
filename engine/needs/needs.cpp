@@ -140,6 +140,7 @@ static void media_foundation(const char *name, const std::wstring &path) {
     attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
     HRESULT result = MFCreateSourceReaderFromURL(path.c_str(), attributes, &reader);
     int pictures = 0, red = 0, blue = 0, loud = 0;
+    DWORD last = 0;
     for (int audio = 0; audio < 2 && SUCCEEDED(result); audio++) {
         const DWORD stream = audio ? MF_SOURCE_READER_FIRST_AUDIO_STREAM : MF_SOURCE_READER_FIRST_VIDEO_STREAM;
         IMFMediaType *type = nullptr;
@@ -171,6 +172,7 @@ static void media_foundation(const char *name, const std::wstring &path) {
                 } else if (size > 4) {
                     const BYTE *pixel = data + (size / 2 & ~3u) + 160 * 2;
                     pictures++;
+                    last = *reinterpret_cast<const DWORD *>(pixel);
                     red += pixel[2] > 200 && pixel[0] < 60;
                     blue += pixel[0] > 200 && pixel[2] < 60;
                 }
@@ -180,7 +182,7 @@ static void media_foundation(const char *name, const std::wstring &path) {
             part->Release();
         }
     }
-    printf("  %s: %d pictures, %d red, %d blue, %d loud samples\n", name, pictures, red, blue, loud);
+    printf("  %s: %d pictures, %d red, %d blue, the last is %06lx, %d loud samples\n", name, pictures, red, blue, last & 0xffffff, loud);
     check(name, pictures >= 45 && red >= 20 && blue >= 20 && loud > 10000, result);
 }
 

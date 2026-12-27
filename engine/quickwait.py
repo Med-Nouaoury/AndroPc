@@ -7,72 +7,20 @@ Creates app/src/main/jniLibs/arm64-v8a/{libwineserver,libwinentdll}.so. The app 
 in the place of the packaged ntdll.so. wine.py runs this too.
 Run: python -I engine/quickwait.py
 """
-import concurrent.futures as cf
-import glob
 import hashlib
-import os
 import pathlib
-import re
 import shutil
-import subprocess
 import sys
-import tarfile
-import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.append(str(HERE))
+from winesource import VERSION, WineSource  # noqa: E402
+
 WORK = HERE / "build/quickwait"
 PROGRAMS = HERE.parent / "app/src/main/jniLibs/arm64-v8a"
-SOURCE = WORK / "source"
-VERSION = "11.16"
-URL = f"https://github.com/AndreRH/wine/archive/refs/tags/hangover-{VERSION}.tar.gz"
-DIGEST = "21e4dd77a9d1d4897194d5751e03a5fc6cdec4390889ad6a652b87d05aa0bb4d"
-NEEDED = re.compile(r"server/|include/|dlls/ntdll/unix/|dlls/ntdll/\w+\.h$")
+NEEDED = r"server/|include/|dlls/ntdll/unix/|dlls/ntdll/\w+\.h$"
 WINE = "/data/data/com.andropc.app/files/wine"
 SOCKETS = "/data/data/com.andropc.app/cache/.wine-%u"
-
-
-def tool(name):
-    sdk = os.environ.get("ANDROID_HOME") or os.path.join(os.environ["LOCALAPPDATA"], "Android", "Sdk")
-    return sorted(glob.glob(sdk + "/ndk/*/toolchains/llvm/prebuilt/*/bin/" + name))[-1]
-
-
-CLANG = tool("clang.exe") if os.name == "nt" else tool("clang")
-TARGET = "--target=aarch64-linux-android30"
-
-
-def unpack():
-    archive = WORK / "wine.tar.gz"
-    if not archive.exists():
-        archive.write_bytes(urllib.request.urlopen(URL, timeout=100).read())
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != DIGEST:
-        archive.unlink()
-        sys.exit("wrong checksum: Wine's source")
-    shutil.rmtree(SOURCE, ignore_errors=True)
-    with tarfile.open(archive) as tar:
-        for m in tar:
-            name = m.name.partition("/")[2]
-            if m.isfile() and NEEDED.match(name):
-                target = SOURCE / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(tar.extractfile(m).read())
-
-
-def change(name, *pairs):
-    path = SOURCE / name
-    text = path.read_text(encoding="utf-8")
-    for old, new in pairs:
-        assert text.count(old) == 1, (name, old, text.count(old))
-        text = text.replace(old, new)
-    path.write_text(text, encoding="utf-8", newline="\n")
-
-
-def between(name, start, end, new):
-    path = SOURCE / name
-    text = path.read_text(encoding="utf-8")
-    assert text.count(start) == 1 and text.count(end) == 1, name
-    path.write_text(text[:text.index(start) + len(start)] + "\n" + new + "\n" + text[text.index(end):],
-                    encoding="utf-8", newline="\n")
-
 
 SERVER = r"""
 /* AndroPC: the objects live in memory shared with every program, see quickwait.h */
@@ -420,15 +368,15 @@ static NTSTATUS linux_wait_objs( int device, DWORD count, const int *objs, WAIT_
 """
 
 
-def edit():
-    shutil.copyfile(HERE / "quickwait.h", SOURCE / "include/quickwait.h")
+def edit(wine):
+    shutil.copyfile(HERE / "quickwait.h", wine.path / "include/quickwait.h")
     header = "#else /* NTSYNC_IOC_EVENT_READ */"
     footer = "#endif /* NTSYNC_IOC_EVENT_READ */"
-    between("server/inproc_sync.c", header, footer, SERVER)
-    path = SOURCE / "server/inproc_sync.c"
+    wine.between("server/inproc_sync.c", header, footer, SERVER)
+    path = wine.path / "server/inproc_sync.c"
     text = path.read_text(encoding="utf-8")
     path.write_text(text[:text.index(footer) + len(footer)] + "\n", encoding="utf-8", newline="\n")
-    change("server/thread.c", (
+    wine.change("server/thread.c", (
         "        reply->handle = get_thread_id( current ) | 1; /* arbitrary token */\n"
         "        send_client_fd( current->process, fd, reply->handle );\n",
         "        reply->handle = fd;\n"), (
@@ -436,8 +384,8 @@ def edit():
         # core 0 is one of the slowest, so Android chooses the core.
         "        ret = sched_setaffinity( thread->unix_tid, sizeof(set), &set );\n",
         "        ret = 0;\n"))
-    between("dlls/ntdll/unix/sync.c", header, footer, PROGRAM)
-    change("dlls/ntdll/unix/sync.c", (
+    wine.between("dlls/ntdll/unix/sync.c", header, footer, PROGRAM)
+    wine.change("dlls/ntdll/unix/sync.c", (
         "    if (!ref) close( fd );\n", "    if (!ref) drop_inproc_object( fd );\n"), (
         "            obj_handle_t fd_handle;\n", ""), (
         "            sync->fd = wine_server_receive_fd( &fd_handle );\n"
@@ -448,101 +396,29 @@ def edit():
         "            {\n                data->alert_fd = fd = wine_server_receive_fd( &token );\n"
         "                assert( token == reply->handle );\n            }\n",
         "                data->alert_fd = fd = reply->handle;\n"))
-    change("dlls/ntdll/unix/unix_private.h", (
+    wine.change("dlls/ntdll/unix/unix_private.h", (
         "extern int inproc_device_fd;\n",
         "extern int inproc_device_fd;\nextern void map_inproc_objects(void);\nextern void drop_inproc_object( int obj );\n"))
-    change("dlls/ntdll/unix/thread.c", ("    close( data->alert_fd );\n", "    drop_inproc_object( data->alert_fd );\n"))
+    wine.change("dlls/ntdll/unix/thread.c", ("    close( data->alert_fd );\n", "    drop_inproc_object( data->alert_fd );\n"))
     tmp = "#ifdef __ANDROID__  /* there's no /tmp dir on Android */"
-    change("dlls/ntdll/unix/server.c", (
+    wine.change("dlls/ntdll/unix/server.c", (
         "                assert( handle == reply->inproc_device );\n",
         "                assert( handle == reply->inproc_device );\n                map_inproc_objects();\n"),
         (tmp, "#if 0"), ('"/tmp/.wine-%u/server-', f'"{SOCKETS}/server-'))
-    change("server/request.c", (tmp, "#if 0"), ('"/tmp/.wine-%u"', f'"{SOCKETS}"'))
+    wine.change("server/request.c", (tmp, "#if 0"), ('"/tmp/.wine-%u"', f'"{SOCKETS}"'))
     for name in ("dlls/ntdll/unix/socket.c", "server/sock.c"):
-        path = SOURCE / name
+        path = wine.path / name
         path.write_text(path.read_text(encoding="utf-8").replace("# ifdef SOL_IPX", "# if 0"), encoding="utf-8", newline="\n")
-    (SOURCE / "dlls/ntdll/unix/version.c").write_text(f'const char wine_build[] = "wine-{VERSION} (Hangover)";\n')
-
-
-def compiles(text):
-    return not subprocess.run([CLANG, TARGET, "-D_GNU_SOURCE", "-Werror", "-fsyntax-only", "-xc", "-"], input=text,
-                              text=True, capture_output=True).returncode
-
-
-MEMBERS = {  # setting: (header, struct, member)
-    "HAVE_SIGINFO_T_SI_FD": ("signal.h", "siginfo_t", "si_fd"),
-    "HAVE_SG_IO_HDR_T_INTERFACE_ID": ("scsi/sg.h", "sg_io_hdr_t", "interface_id"),
-    "HAVE_STRUCT_MTGET_MT_BLKSIZ": ("sys/mtio.h", "struct mtget", "mt_blksiz"),
-    "HAVE_STRUCT_MTGET_MT_GSTAT": ("sys/mtio.h", "struct mtget", "mt_gstat"),
-    "HAVE_STRUCT_MTGET_MT_BLKNO": ("sys/mtio.h", "struct mtget", "mt_blkno"),
-    "HAVE_STRUCT_IN6_PKTINFO_IPI6_ADDR": ("netinet/in.h", "struct in6_pktinfo", "ipi6_addr"),
-    "HAVE_STRUCT_SOCKADDR_IN6_SIN6_SCOPE_ID": ("netinet/in.h", "struct sockaddr_in6", "sin6_scope_id"),
-    "HAVE_STRUCT_SOCKADDR_UN_SUN_LEN": ("sys/un.h", "struct sockaddr_un", "sun_len"),
-    "HAVE_STRUCT_SYSINFO_MEM_UNIT": ("sys/sysinfo.h", "struct sysinfo", "mem_unit"),
-    "HAVE_STRUCT_SYSINFO_TOTALRAM": ("sys/sysinfo.h", "struct sysinfo", "totalram"),
-    **{f"HAVE_STRUCT_STAT_{m.upper()}": ("sys/stat.h", "struct stat", m) for m in (
-        "st_atim", "st_mtim", "st_ctim", "st_birthtim", "st_birthtime", "st_atimespec", "st_mtimespec",
-        "st_ctimespec", "st_birthtimespec", "__st_birthtim", "__st_birthtime")},
-}
-# Compiler builtins; and headers that Wine's configure would find but the packaged build leaves out.
-YES = {"HAVE___CLEAR_CACHE", "HAVE_CLOCK_GETTIME", "HAVE_SCHED_SETAFFINITY"}
-NO = {"HAVE_LINUX_NTSYNC_H", "HAVE_LINUX_USERFAULTFD_H", "HAVE_SYS_INOTIFY_H", "HAVE_WINE_PRELOADER"}
-
-
-def configure():
-    """Finds out what Android offers, as Wine's own configure script does on Linux."""
-    text = (SOURCE / "include/config.h.in").read_text(encoding="utf-8")
-    names = re.findall(r"^#undef (\w+)$", text, re.M)
-    headers = dict((m[1], m[0]) for m in re.findall(r"Define to 1 if you have the <([^>]+)> header file[^*]*\*/\n#undef (\w+)", text))
-    functions = dict((m[1], m[0]) for m in re.findall(r"Define to 1 if you have the `?'?(\w+)' function[^*]*\*/\n#undef (\w+)", text))
-    root = pathlib.Path(CLANG).parents[1] / "sysroot/usr/lib/aarch64-linux-android/30"
-    known = set()
-    for library in ("libc.so", "libm.so", "libdl.so"):
-        out = subprocess.run([tool("llvm-nm*"), "-D", "--defined-only", str(root / library)], capture_output=True, text=True, check=True).stdout
-        known |= {line.split()[-1].split("@")[0] for line in out.splitlines()}
-    probe = "".join(f"#if __has_include(<{h}>)\nfound {n}\n#endif\n" for n, h in headers.items())
-    out = subprocess.run([CLANG, TARGET, "-E", "-P", "-xc", "-"], input=probe, text=True, capture_output=True, check=True).stdout
-    have = set(re.findall(r"^found (\w+)$", out, re.M)) | YES | {n for n, f in functions.items() if f in known}
-    with cf.ThreadPoolExecutor(6) as pool:
-        tests = {n: pool.submit(compiles, f"#include <stddef.h>\n#include <sys/types.h>\n#include <{h}>\nstatic {s} x; void *f(void) {{ return (void *)&x.{m}; }}\n")
-                 for n, (h, s, m) in MEMBERS.items()}
-        have |= {n for n, t in tests.items() if t.result()}
-    have -= NO
-    lines = [f"#define {n} 1" for n in names if n in have]
-    lines += ['#define EXEEXT ""', '#define PACKAGE_NAME "Wine"', f'#define PACKAGE_VERSION "{VERSION}"',
-              f'#define PACKAGE_STRING "Wine {VERSION}"', "#define _GNU_SOURCE 1", "#define MAJOR_IN_SYSMACROS 1"]
-    (SOURCE / "include/config.h").write_text("#define __WINE_CONFIG_H\n" + "\n".join(lines) + "\n")
-    print(len(lines), "settings")
-
-
-def compile_all(folder, flags, link, target):
-    objects = WORK / "objects" / target
-    shutil.rmtree(objects, ignore_errors=True)
-    objects.mkdir(parents=True)
-    common = [CLANG, TARGET, "-O2", "-g0", "-pipe", "-fvisibility=hidden", "-fno-stack-protector", "-fno-strict-aliasing",
-              "-include", "stdarg.h", "-w", "-Werror=implicit-function-declaration", "-Werror=int-conversion", "-Werror=incompatible-pointer-types",
-              f"-I{SOURCE / folder}", f"-I{SOURCE / 'dlls/ntdll'}", f"-I{SOURCE / 'include'}", "-D__WINESRC__", *flags]
-
-    def one(source):
-        result = subprocess.run([*common, "-c", str(source), "-o", str(objects / (source.stem + ".o"))], capture_output=True, text=True)
-        return result.stderr if result.returncode else ""
-
-    with cf.ThreadPoolExecutor(6) as pool:
-        errors = [e for e in pool.map(one, sorted((SOURCE / folder).glob("*.c"))) if e]
-    if errors:
-        sys.exit("\n".join(e[:1500] for e in errors[:8]) + f"\n{len(errors)} files failed")
-    subprocess.run([CLANG, TARGET, *link, "-s", "-Wl,-z,defs", "-Wl,-z,max-page-size=16384", "-Wl,--rosegment",
-                    *map(str, sorted(objects.glob("*.o"))), "-ldl", "-lm", "-o", str(WORK / target)], check=True)
+    (wine.path / "dlls/ntdll/unix/version.c").write_text(f'const char wine_build[] = "wine-{VERSION} (Hangover)";\n')
 
 
 def main():
-    WORK.mkdir(parents=True, exist_ok=True)
-    unpack()
-    edit()
-    configure()
+    wine = WineSource(WORK, NEEDED)
+    edit(wine)
+    wine.configure()
     folders = [f'-DBINDIR="{WINE}/bin"', f'-DLIBDIR="{WINE}/lib"', f'-DDATADIR="{WINE}/share"', '-DSYSTEMDLLPATH=""']
-    compile_all("server", ["-fPIE", *folders], ["-pie", "-fPIE"], "wineserver")
-    compile_all("dlls/ntdll/unix", ["-fPIC", "-DWINE_UNIX_LIB", "-D_NTSYSTEM_", "-D_ACRTIMP=", "-DWINBASEAPI=", *folders],
+    wine.compile("server", ["-fPIE", *folders], ["-pie", "-fPIE"], "wineserver")
+    wine.compile("dlls/ntdll/unix", ["-fPIC", "-DWINE_UNIX_LIB", "-D_NTSYSTEM_", "-D_ACRTIMP=", "-DWINBASEAPI=", *folders],
                 ["-shared", "-Wl,-Bsymbolic", "-Wl,-soname,ntdll.so"], "ntdll.so")
     PROGRAMS.mkdir(parents=True, exist_ok=True)
     for name, packed in (("wineserver", "libwineserver.so"), ("ntdll.so", "libwinentdll.so")):

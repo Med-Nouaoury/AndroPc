@@ -5,6 +5,7 @@
 #include "windef.h"
 #include "winbase.h"
 #include "winnls.h"
+#include "objbase.h"
 
 static void say( const WCHAR *text )
 {
@@ -26,6 +27,8 @@ void start(void)
     /* Neither the program's name nor the library's contains a space, see Windows.kt. */
     for (end = name; *end; end++) if (*end == ' ') name = end + 1;
     say( name );
+    /* Libraries that Wine's own tool adds may expect this. */
+    CoInitialize( NULL );
     if (!(library = LoadLibraryW( name ))) say( L": not found\n" );
     else if (!(add = (void *)GetProcAddress( library, "DllRegisterServer" )) || add() < 0) say( L": failed\n" );
     else

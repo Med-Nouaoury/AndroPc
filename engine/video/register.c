@@ -23,6 +23,9 @@ static const struct { const WCHAR *id, *name; } classes[] =
     {L"{6c34de69-4670-46cd-8cb4-1f2fa1dffb65}", L"wg_h264_encoder"},
     {L"{1f302877-aaab-40a3-b9e0-9f48daf35bc8}", L"wg_mp3_sink_factory"},
     {L"{5d5407d9-c6ca-4770-a7cc-27c0cb8a7627}", L"wg_mpeg4_sink_factory"},
+    /* These take the place of Wine's msvproc and colorcnv, see pictures/pictures.h. */
+    {L"{88753b26-5b24-49bd-b2e7-0c445c78c982}", L"Video Processor"},
+    {L"{98230571-0087-4204-b020-3282538e57d3}", L"Color Converter"},
 };
 
 /* DirectShow opens files of an unknown kind with the filter of this type, which stands for "whatever FFmpeg can read". */
