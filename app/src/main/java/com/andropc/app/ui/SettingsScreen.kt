@@ -192,6 +192,7 @@ private fun Pages(
 
 @Composable
 private fun sizeName(options: PlayOptions): String {
+    if (options.rows == 0) return stringResource(R.string.automatic)
     val context = LocalContext.current
     val mode = remember(options.rows, options.shape) { options.screenMode(context) }
     return stringResource(R.string.picture_size, mode.width, mode.height)
@@ -203,7 +204,7 @@ private fun summary(page: SettingsPage, options: PlayOptions): String = when (pa
     SettingsPage.PICTURE -> facts(sizeName(options), stringResource(R.string.fps, options.speedLimit))
     SettingsPage.GRAPHICS -> facts(
         filterName(options.textureFilter),
-        if (options.card == GraphicsCard.AUTOMATIC) stringResource(R.string.gigabytes, options.videoMemory / 1024) else options.card.label,
+        if (options.card == GraphicsCard.AUTOMATIC) memoryName(options.videoMemory) else options.card.label,
     )
     SettingsPage.PROCESSOR -> stringResource(options.translation.label)
     SettingsPage.SOUND -> "${options.volume}%"
@@ -219,6 +220,10 @@ private fun summary(page: SettingsPage, options: PlayOptions): String = when (pa
 @Composable
 internal fun optionsSummary(options: PlayOptions): String =
     facts(sizeName(options), stringResource(R.string.fps, options.speedLimit), stringResource(options.translation.label))
+
+@Composable
+private fun memoryName(megabytes: Int) =
+    if (megabytes == 0) stringResource(R.string.automatic) else stringResource(R.string.gigabytes, megabytes / 1024)
 
 @Composable
 private fun filterName(value: Int) = if (value == 0) stringResource(R.string.filter_game) else stringResource(R.string.filter_times, value)
@@ -271,11 +276,12 @@ private fun OptionsPage(page: SettingsPage, options: PlayOptions, onChange: (Pla
 private fun PicturePage(options: PlayOptions, onChange: (PlayOptions) -> Unit) = Panel {
     ChoiceRow(
         stringResource(R.string.resolution), stringResource(R.string.resolution_about),
-        PlayOptions.ROWS.map { rows ->
+        (listOf(0) + PlayOptions.ROWS).map { rows ->
             Option(
                 rows, sizeName(options.copy(rows = rows)),
                 stringResource(
                     when (rows) {
+                        0 -> R.string.rows_auto
                         600 -> R.string.rows_600
                         720 -> R.string.rows_720
                         800 -> R.string.rows_800
@@ -287,6 +293,7 @@ private fun PicturePage(options: PlayOptions, onChange: (PlayOptions) -> Unit) =
         },
         options.rows,
     ) { onChange(options.copy(rows = it)) }
+    SwitchRow(stringResource(R.string.sharp), stringResource(R.string.sharp_about), options.sharp) { onChange(options.copy(sharp = it)) }
     SegmentRow(
         stringResource(R.string.shape), stringResource(R.string.shape_about),
         listOf(PictureShape.FULL to stringResource(R.string.shape_full), PictureShape.WIDE to "16:9", PictureShape.CLASSIC to "4:3"),
@@ -328,9 +335,10 @@ private fun GraphicsPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) 
             stringResource(R.string.card), stringResource(R.string.card_about),
             GraphicsCard.entries.map { Option(it, it.label.ifEmpty { stringResource(R.string.automatic) }) }, options.card,
         ) { onChange(options.copy(card = it)) }
-        SegmentRow(
+        ChoiceRow(
             stringResource(R.string.video_memory), stringResource(R.string.video_memory_about),
-            PlayOptions.VIDEO_MEMORY.map { it to stringResource(R.string.gigabytes, it / 1024) }, options.videoMemory,
+            (listOf(0) + PlayOptions.VIDEO_MEMORY).map { Option(it, memoryName(it), if (it == 0) stringResource(R.string.video_memory_auto) else null) },
+            options.videoMemory,
         ) { onChange(options.copy(videoMemory = it)) }
     }
 }
@@ -497,6 +505,7 @@ private fun AboutPage() {
         FactRow("DXVK", "zlib")
         FactRow("VKD3D-Proton", "LGPL 2.1")
         FactRow("Mesa Turnip, Zink", "MIT")
+        FactRow("Snapdragon Game Super Resolution", "BSD 3-Clause")
         FactRow("Wine Mono", "MIT, LGPL 2.1")
         FactRow("FFmpeg", "GPL 3")
         FactRow("GnuTLS", "LGPL 2.1")

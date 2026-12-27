@@ -58,6 +58,7 @@ val AutoSetting.label: Int
         AutoSetting.TOUCH -> R.string.auto_touch
         AutoSetting.DIRECTX -> R.string.auto_directx
         AutoSetting.FEW_SIZES -> R.string.auto_sizes
+        AutoSetting.FEWER_PIXELS -> R.string.auto_pixels
         AutoSetting.CAREFUL -> R.string.auto_careful
         AutoSetting.OTHER_LAYER -> R.string.auto_layer
     }

@@ -136,6 +136,7 @@ python -I engine/wine.py
 | `opengl.py`, `video.py`, `secure.py` | OpenGL, video playback and secure connections |
 | `dotnet.py` | .NET |
 | `wowbox64.py` | The translator for 32-bit programs |
+| `native.py` | DXVK and VKD3D-Proton for 64-bit games, built for ARM processors. Downloads a compiler, about 190 MB |
 
 After `win32u.py`, `opengl.py`, `video.py` or `secure.py`, run `python -I engine/added.py`, which packs their results for the app.
 
@@ -156,7 +157,7 @@ To look for a fault in a game, add variables under **Advanced** in the settings.
 | Folder | Purpose |
 |---|---|
 | `engine` | Scripts that prepare Box64 and Wine, the program that starts Wine on Android (`winestart.c`), quick waiting (`quickwait.h`), the controller library (`gamepad`), and the test programs |
-| `app/src/main/cpp` | Vulkan check, the Vulkan and sound libraries that Wine uses (`windows_vulkan.cpp`, `windows_audio.cpp`), and the screen that shows its pictures (`screen.cpp`) |
+| `app/src/main/cpp` | Vulkan check, the Vulkan and sound libraries that Wine uses (`windows_vulkan.cpp`, `windows_audio.cpp`), the screen that shows its pictures (`screen.cpp`), and what draws them larger (`sharp_scaler.cpp`) |
 | `app/src/main/java/com/andropc/app/device` | Phone report and verdict |
 | `app/src/main/java/com/andropc/app/engine` | Runs PC programs through Box64 and Windows programs through Wine |
 | `app/src/main/java/com/andropc/app/library` | Game folder scan and saved library |
@@ -173,7 +174,8 @@ To look for a fault in a game, add variables under **Advanced** in the settings.
 - [Wine Mono](https://gitlab.winehq.org/mono/wine-mono) 11.3.0 (MIT, LGPL 2.1 and others) runs .NET Framework programs.
 - [FFmpeg](https://ffmpeg.org) (GPL 3 or later in this build) plays videos, and [GnuTLS](https://www.gnutls.org) 3.8.14 (LGPL 2.1 or later) opens secure connections. Both are packaged by Termux, with the libraries they need.
 - [FEX](https://github.com/FEX-Emu/FEX) (MIT) translates 64-bit programs inside Wine. The file is `libarm64ecfex.dll` from Hangover 11.16, packaged by Termux.
-- [DXVK](https://github.com/doitsujin/dxvk) 3.2.1 (zlib license) turns DirectX 8 to 11 into Vulkan.
+- [DXVK](https://github.com/doitsujin/dxvk) 3.2.1 (zlib license) turns DirectX 8 to 11 into Vulkan. For 64-bit games `engine/native.py` builds it, and VKD3D-Proton, for ARM processors with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw).
+- [Snapdragon Game Super Resolution 1](https://github.com/SnapdragonStudios/snapdragon-gsr) (BSD 3-Clause) draws small pictures larger with clear edges.
 - [VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton/tree/v3.2) 3.2 (LGPL 2.1 or later) turns DirectX 12 into Vulkan.
 - Wine 11.16 from [Hangover](https://github.com/AndreRH/hangover) (LGPL 2.1 or later). `engine/quickwait.py`, `engine/win32u.py`, `engine/win32u` and `engine/video` hold Playcrest's changes and additions to its source, under the same licence, and `engine/wine.py` changes paths in the packaged files. It comes from [Termux packages](https://github.com/termux/termux-packages), together with Fontconfig, Expat, FreeType, libpng, zlib, bzip2 and Brotli.
 

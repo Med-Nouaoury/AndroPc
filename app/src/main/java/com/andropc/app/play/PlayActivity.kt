@@ -129,10 +129,14 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         while (true) {
             mutableBefore.value = Screen.frames()
             val secondsBefore = speed.seconds
+            Screen.scaleSharply(options.value.sharpWith(auto + attempt.auto))
             val end = windows.play(folder, program, attempt.libraries, show)
             val result = end.copy(log = "$earlier${end.log}", retried = earlier.isNotEmpty())
             val works = speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS
-            if (works) gameId?.let { learned.save(it, attempt.auto) }
+            if (works) {
+                val slow = Recovery.needsFewerPixels(speed, options.value)
+                gameId?.let { learned.save(it, if (slow) attempt.auto + AutoSetting.FEWER_PIXELS else attempt.auto) }
+            }
             if (works || state.value is PlayState.Stopping) return result
             val next = Recovery.next(end.findings?.problem, attempt, options.value) { names ->
                 val arch = LibraryCheck.read(File(folder, program))?.arch
@@ -159,7 +163,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Called once every second while the game shows pictures. */
     fun count(numbers: Numbers) {
-        speed.add(numbers.pictures)
+        speed.add(numbers.pictures, numbers.gpu)
         // Now and then, because Android may end the app without asking.
         if (speed.seconds - savedSeconds >= 60) saveTime()
     }

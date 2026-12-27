@@ -5,8 +5,10 @@ import com.andropc.app.play.Attempt
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Recovery
+import com.andropc.app.play.SessionSpeed
 import com.andropc.app.play.Translation
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,6 +41,16 @@ class RecoveryTest {
             assertTrue(seen.size <= 3)
         }
         assertNull(next(Problem.Crash(null), Attempt(setOf(AutoSetting.CAREFUL))))
+    }
+
+    @Test
+    fun drawsFewerPixelsAfterALongSlowSession() {
+        fun slow(seconds: Int, pictures: Int, chip: Int?, options: PlayOptions = PlayOptions()) =
+            Recovery.needsFewerPixels(SessionSpeed().apply { repeat(seconds) { add(pictures, chip) } }, options)
+        assertTrue(slow(300, 37, 97))
+        assertTrue(slow(300, 25, 97, PlayOptions(speedLimit = 40)))
+        // Too short, fast enough, held back by the processor, unknown, chosen by the player.
+        for (not in listOf(slow(60, 37, 97), slow(300, 52, 97), slow(300, 24, 70), slow(300, 37, null), slow(300, 37, 97, PlayOptions(rows = 900)))) assertFalse(not)
     }
 
     @Test

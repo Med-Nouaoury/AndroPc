@@ -53,8 +53,8 @@ Below **Run** are the parts from other projects, each of which can be replaced w
 |---|---|---|
 | Processor | Box64 inside Wine | FEX inside Wine |
 | Windows | Wine | Wine |
-| DirectX 8 to 11 | DXVK, or else Wine's own on top of OpenGL | the same |
-| DirectX 12 | not possible, as on a PC | VKD3D-Proton |
+| DirectX 8 to 11 | DXVK, or else Wine's own on top of OpenGL | the same, but running directly on the ARM processor |
+| DirectX 12 | not possible, as on a PC | VKD3D-Proton, directly on the ARM processor |
 | DirectDraw, DirectX 1 to 7 | Wine's own on top of OpenGL | the same |
 | OpenGL | Mesa's Zink | the same |
 | Vulkan | Mesa's Turnip | the same |
@@ -72,6 +72,14 @@ On a PC, the store installs what a game needs, and the player searches the web w
 5. **If nothing helped**, the end page gives the reason in plain words, with the last message of the game itself.
 
 A game that the player stops, or that ran for 20 seconds, is never started again by itself.
+
+### Speed for heavy games
+
+Three things hold a heavy game back on a phone, and each has an answer for all games:
+
+1. **The processor.** A 64-bit game spends much of its time in DirectX. `engine/native.py` builds DXVK and VKD3D-Proton as ARM64X files, which a translated program can call, but which are not translated themselves. For 32-bit programs Windows has no such mix.
+2. **Memory.** A phone's graphics chip shares all memory with the game and Android. When too much is in use, Android moves it to compressed storage and back all the time. So games since DirectX 10 are told of as much graphics memory as the phone can spare (`PlayOptions.videoMemoryOn`), not of all of it.
+3. **The graphics chip.** After three minutes of play that show a busy chip and too few pictures, the next start uses a picture with 720 rows, which `sharp_scaler.cpp` draws larger. It shows on the game's page, and choosing a resolution undoes it.
 
 ## Measuring without playing every game
 

@@ -1,6 +1,7 @@
 package com.andropc.app
 
 import com.andropc.app.engine.ScreenMode
+import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Bar
 import com.andropc.app.play.Controls
 import com.andropc.app.play.GraphicsCard
@@ -17,7 +18,7 @@ import org.junit.Test
 
 class PlayOptionsTest {
     private val changed = PlayOptions(
-        rows = 720, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
+        rows = 720, sharp = true, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
         tiles = Tiles.NEVER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, translation = Translation.OWN,
         details = TranslationDetails(3, 0, 1, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true),
         volume = 35, soundDelay = SoundDelay.LONG, controls = Controls.KEYBOARD, buttonSize = 85, buttonOpacity = 50, mouseSpeed = 150,
@@ -46,9 +47,34 @@ class PlayOptionsTest {
                 "d3d9.maxAvailableMemory = 4096; dxgi.maxDeviceMemory = 4096",
             environment["DXVK_CONFIG"],
         )
+        assertEquals(900, PlayOptions().rowsWith(emptySet()))
         assertEquals("60", environment["VKD3D_FRAME_RATE"])
         val box64 = mapOf("CALLRET" to "1", "STRONGMEM" to "0", "SAFEFLAGS" to "1", "BIGBLOCK" to "2", "FASTNAN" to "1", "FASTROUND" to "1", "X87DOUBLE" to "0")
         assertEquals(box64, environment.filterKeys { it.startsWith("BOX64_") }.mapKeys { it.key.removePrefix("BOX64_DYNAREC_") })
+    }
+
+    /** Until 0.7.0 the usual values were written down like chosen ones. */
+    @Test
+    fun readsOlderSettings() {
+        assertEquals(PlayOptions(volume = 50), PlayOptions.fromJson("""{"rows":900,"videoMemory":4096,"volume":50}"""))
+        assertEquals(PlayOptions(rows = 720, videoMemory = 2048), PlayOptions.fromJson("""{"rows":720,"videoMemory":2048}"""))
+        for (options in listOf(PlayOptions(rows = 900), PlayOptions(videoMemory = 4096))) assertEquals(options, PlayOptions.fromJson(options.toJson()))
+    }
+
+    @Test
+    fun tellsNewerGamesWhatThePhoneCanSpare() {
+        fun told(memory: Long, options: PlayOptions = PlayOptions()) = Regex("dxgi.maxDeviceMemory = (\\d+)").find(options.environment(phoneMemory = memory)["DXVK_CONFIG"]!!)!!.groupValues[1].toInt()
+        // What phones with 6, 8, 12 and 16 GB report.
+        assertEquals(listOf(1024, 2048, 3072, 4096), listOf(5_700_000_000, 7_600_000_000, 11_900_000_000, 15_900_000_000).map { told(it) })
+        assertEquals(1024, told(15_900_000_000, PlayOptions(videoMemory = 1024)))
+    }
+
+    @Test
+    fun drawsFewerPixelsOnlyWhileThePlayerHasNotChosen() {
+        val slow = setOf(AutoSetting.FEWER_PIXELS)
+        assertEquals(ScreenMode(1560, 720, 120), PlayOptions().screenMode(3120, 1440, 120, slow))
+        assertEquals(ScreenMode(1950, 900, 120), PlayOptions(rows = 900).screenMode(3120, 1440, 120, slow))
+        assertEquals(listOf(true, false, false, true), listOf(PlayOptions().sharpWith(slow), PlayOptions().sharpWith(emptySet()), PlayOptions(rows = 900).sharpWith(slow), PlayOptions(rows = 900, sharp = true).sharpWith(slow)))
     }
 
     @Test

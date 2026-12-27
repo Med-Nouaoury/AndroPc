@@ -1,0 +1,164 @@
+"""Builds the 64-bit graphics layers, DXVK and VKD3D-Proton, for ARM processors:
+
+  app/src/main/assets/layers/x64
+
+The released files are for PC processors, so every call a game makes into them, and all their own
+threads that prepare shaders, went through the translator. These are ARM64X files: a translated
+program calls them as if they were made for a PC, but they run directly on the phone.
+The 32-bit files stay as released, because Windows has no such mix for 32-bit programs.
+
+python -I engine/native.py [dxvk] [vkd3d]     (after wine.py, which unpacks the released files)
+Needs git, the Android NDK and its CMake package for ninja.
+"""
+import hashlib, os, pathlib, re, shutil, subprocess, sys, urllib.request, zipfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+BUILD = HERE / "build/native"
+LAYER = HERE.parent / "app/src/main/assets/layers/x64"
+SDK = pathlib.Path(os.environ.get("ANDROID_HOME") or pathlib.Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk")
+
+COMPILER = "llvm-mingw-20261215-ucrt-x86_64"
+COMPILER_URL = f"https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/{COMPILER}.zip"
+COMPILER_SHA256 = "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797"
+MESON = "meson-1.13.1-py3-none-any.whl"
+MESON_SHA256 = "a00d772ab99f1388b360f9641563927261b27856f61d0f34e3efee791967acf7"
+
+# name: address, tag, commit, submodules that the build needs inside other submodules, and the finished files
+SOURCES = {
+    "dxvk": ("https://github.com/doitsujin/dxvk.git", "v3.2.1", "83247ae03db742faee609d31619a86dcdbfe0a3e",
+             {"subprojects/dxbc-spirv": ("submodules/spirv_headers",)},
+             ("src/d3d8/d3d8.dll", "src/d3d9/d3d9.dll", "src/d3d10/d3d10core.dll", "src/d3d11/d3d11.dll", "src/dxgi/dxgi.dll")),
+    "vkd3d": ("https://github.com/HansKristian-Work/vkd3d-proton.git", "v3.2", "16ff748bd71a8662ac993fdf66f79370357608c4",
+              {"subprojects/dxil-spirv": ("subprojects/dxbc-spirv", "third_party/spirv-headers"),
+               "subprojects/dxil-spirv/subprojects/dxbc-spirv": ("submodules/spirv_headers",)},
+              ("libs/d3d12/d3d12.dll", "libs/d3d12core/d3d12core.dll")),
+}
+
+# Both projects call glslang for their own small shaders. The NDK has the same compiler under another name.
+GLSLANG = '''import pathlib, struct, subprocess, sys
+arguments = sys.argv[1:]
+if "--version" in arguments:
+    print("Glslang Version: 11:15.0.0")
+    sys.exit()
+def after(name):
+    return arguments[arguments.index(name) + 1]
+values = {after(name) for name in ("--target-env", "--vn", "--depfile", "-o") if name in arguments}
+source = next(a for a in arguments if not a.startswith("-") and a not in values)
+out = pathlib.Path(after("-o"))
+binary = out.with_suffix(".spv")
+command = [GLSLC, "--target-env=" + after("--target-env"), "-o", str(binary), source]
+if "--depfile" in arguments:
+    command[1:1] = ["-MD", "-MF", after("--depfile"), "-MT", str(out)]
+done = subprocess.run(command)
+if done.returncode:
+    sys.exit(done.returncode)
+data = binary.read_bytes()
+words = struct.unpack(f"<{len(data) // 4}I", data)
+lines = [",".join(f"0x{w:08x}" for w in words[i:i + 8]) for i in range(0, len(words), 8)]
+out.write_text(f"#pragma once\\nconst uint32_t {after('--vn')}[] = {{\\n" + ",\\n".join(lines) + "};\\n")
+binary.unlink()
+'''
+
+
+def run(*command, **more):
+    subprocess.run([str(part) for part in command], check=True, **more)
+
+
+def download(address, name, sha256):
+    path = BUILD / name
+    if not path.exists():
+        with urllib.request.urlopen(address, timeout=60) as answer, open(path, "wb") as out:
+            shutil.copyfileobj(answer, out)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != sha256:
+        sys.exit(f"{path} is not the expected file")
+    return path
+
+
+def tools():
+    if not (BUILD / COMPILER / "bin").exists():
+        archive = zipfile.ZipFile(download(COMPILER_URL, "llvm-mingw.zip", COMPILER_SHA256))
+        archive.extractall(BUILD, [n for n in archive.namelist() if "/python/" not in n and "/armv7-w64-mingw32/" not in n])
+    if not (BUILD / "meson/mesonbuild").exists():
+        with urllib.request.urlopen("https://pypi.org/pypi/meson/1.13.1/json", timeout=30) as answer:
+            address = re.search(rb'https://[^"]+' + re.escape(MESON).encode(), answer.read())[0].decode()
+        zipfile.ZipFile(download(address, MESON, MESON_SHA256)).extractall(BUILD / "meson")
+    (BUILD / "meson/meson.py").write_text("import sys, pathlib\nsys.path.insert(0, str(pathlib.Path(__file__).parent))\n"
+                                          "from mesonbuild.mesonmain import main\nsys.exit(main())\n")
+    glslc = next((SDK / "ndk/27.1.12297006/shader-tools").glob("*/glslc*"))
+    (BUILD / "glslang.py").write_text(f"GLSLC = {str(glslc)!r}\n" + GLSLANG)
+
+
+def source(name):
+    address, tag, commit, nested, _ = SOURCES[name]
+    folder = BUILD / name
+    if not folder.exists():
+        run("git", "clone", "-q", "--depth", "1", "--branch", tag, address, folder)
+        run("git", "submodule", "update", "-q", "--init", "--depth", "1", cwd=folder)
+        for inside, wanted in nested.items():
+            run("git", "submodule", "update", "-q", "--init", "--depth", "1", *wanted, cwd=folder / inside)
+    found = subprocess.run(["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True, check=True).stdout.strip()
+    if found != commit:
+        sys.exit(f"{name} is at {found}, not at {commit}")
+    return folder
+
+
+def cross_file():
+    """The projects' own build-arm64x.txt, with full paths."""
+    bin_folder = (BUILD / COMPILER / "bin").as_posix()
+    program = lambda name: f"'{bin_folder}/arm64ec-w64-mingw32-{name}{'.exe' if os.name == 'nt' else ''}'"
+    flags = "['-march=armv8.2-a', '-mtune=cortex-x3', '-marm64x']"
+    path = BUILD / "arm64x.txt"
+    path.write_text(f"""[binaries]
+c = {program('gcc')}
+cpp = {program('g++')}
+ar = {program('ar')}
+strip = {program('strip')}
+windres = {program('windres')}
+widl = {program('widl')}
+glslang = ['{pathlib.Path(sys.executable).as_posix()}', '-I', '{(BUILD / 'glslang.py').as_posix()}']
+python3 = '{pathlib.Path(sys.executable).as_posix()}'
+
+[properties]
+needs_exe_wrapper = true
+
+[built-in options]
+c_args = {flags}
+cpp_args = {flags}
+c_link_args = ['-marm64x']
+cpp_link_args = ['-marm64x']
+
+[host_machine]
+system = 'windows'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+""")
+    return path
+
+
+def build(name):
+    folder, objects = source(name), BUILD / f"{name}-objects"
+    ninja = next((SDK / "cmake").glob("*/bin/ninja*"))
+    environment = {**os.environ, "NINJA": str(ninja), "PATH": f"{BUILD / COMPILER / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+    with open(BUILD / f"{name}.log", "w") as log:
+        if not (objects / "build.ninja").exists():
+            shutil.rmtree(objects, ignore_errors=True)
+            extra = ["-Denable_tests=false", "-Denable_extras=false"] if name == "vkd3d" else []
+            run(sys.executable, "-I", BUILD / "meson/meson.py", "setup", "--cross-file", cross_file(), "--buildtype", "release",
+                "-Db_ndebug=if-release", "--wrap-mode", "nodownload", *extra, objects, folder, env=environment, stdout=log, stderr=log)
+        run(ninja, "-C", objects, "-j", max(2, (os.cpu_count() or 4) - 2), env=environment, stdout=log, stderr=log)
+    for file in SOURCES[name][4]:
+        target = LAYER / pathlib.Path(file).name
+        run(BUILD / COMPILER / "bin/llvm-strip", objects / file, "-o", target)
+        print(f"{target.name}: {target.stat().st_size / 2**20:.1f} MB")
+
+
+def main():
+    BUILD.mkdir(parents=True, exist_ok=True)
+    tools()
+    for name in sys.argv[1:] or SOURCES:
+        build(name)
+
+
+if __name__ == "__main__":
+    main()

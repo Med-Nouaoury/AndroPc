@@ -129,6 +129,7 @@
     <string name="auto_sizes">قائمة قصيرة لمقاسات الصورة داخل إعدادات اللعبة، لتجد المقاس الصحيح في كل مرة.</string>
     <string name="auto_careful">الترجمة الآمنة الأبطأ، لأن اللعبة انهارت بدونها.</string>
     <string name="auto_layer">طبقة DirectX أخرى، لأن المعتادة لم تستطع الرسم.</string>
+    <string name="auto_pixels">صورة أصغر تُكبَّر بحواف واضحة، لأن معالج الرسوميات لم يلحق باللعبة. اختر دقة أخرى إذا أردت تغيير ذلك.</string>
     <string name="auto_directx">DirectX بدل OpenGL، لأنه يصل إلى الشاشة أسرع.</string>
     <string name="own_title">إعدادات خاصة بهذه اللعبة</string>
     <string name="own_on">التغييرات هنا تخص هذه اللعبة وحدها.</string>
@@ -152,10 +153,13 @@
     <string name="gigabytes">%1$d جيجابايت</string>
     <string name="resolution">دقة الصورة</string>
     <string name="resolution_about">الدقة الأعلى أوضح، لكنها أبطأ وتسخّن الهاتف أكثر.</string>
+    <string name="rows_auto">متوازنة، وأصغر للألعاب التي كانت بطيئة</string>
+    <string name="sharp">حواف واضحة</string>
+    <string name="sharp_about">يكبّر الصورة الصغيرة بحواف أوضح. الأفضل مع 720 أو 800 صفاً من النقاط.</string>
     <string name="rows_600">الأسرع، والصورة أقل وضوحاً بكثير</string>
     <string name="rows_720">سريعة</string>
     <string name="rows_800">بين السرعة والوضوح</string>
-    <string name="rows_900">متوازنة، وهي الاختيار المعتاد</string>
+    <string name="rows_900">متوازنة</string>
     <string name="rows_1080">الأوضح، للألعاب الخفيفة</string>
     <string name="shape">شكل الشاشة</string>
     <string name="shape_about">قد تظهر الألعاب القديمة ممدودة على الشاشة العريضة، ويناسبها 4:3.</string>
@@ -184,6 +188,7 @@
     <string name="card_about">بعض الألعاب لا تعرض كل إعداداتها إلا لبطاقة تعرفها.</string>
     <string name="video_memory">ذاكرة الرسوميات</string>
     <string name="video_memory_about">تقليلها يفيد الألعاب القديمة جداً التي تتعطل مع الذاكرة الكبيرة.</string>
+    <string name="video_memory_auto">مناسبة لذاكرة هذا الهاتف</string>
     <string name="translation">وضع الترجمة</string>
     <string name="translation_about">طريقة تحويل كود الحاسوب إلى كود هذا الهاتف.</string>
     <string name="translation_safe">آمن</string>

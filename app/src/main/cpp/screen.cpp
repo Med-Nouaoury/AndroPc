@@ -1,5 +1,6 @@
 // The app's side of the Windows screen: takes finished pictures and hands them to Android's
-// compositor without copying them, draws the mouse pointer above them, and sends touches back.
+// compositor without copying them, or draws them larger first (see sharp_scaler.h). It also draws
+// the mouse pointer above them, and sends touches back.
 #include <android/hardware_buffer.h>
 #include <android/log.h>
 #include <android/native_window_jni.h>
@@ -15,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -22,6 +24,7 @@
 #include <vector>
 
 #include "screen_protocol.h"
+#include "sharp_scaler.h"
 
 using screen::InputKind;
 using screen::Kind;
@@ -39,6 +42,8 @@ constexpr uint32_t kLargestPointer = 256;
 constexpr auto kGamePause = std::chrono::milliseconds(500);
 // The pointer hides when it has not moved for this long.
 constexpr auto kPointerTime = std::chrono::seconds(3);
+// Drawing a picture larger is only worth it from here on.
+constexpr float kScaledFrom = 1.1f;
 
 struct Picture {
     AHardwareBuffer* buffer = nullptr;
@@ -53,8 +58,10 @@ struct Client {
     uint32_t width = 0, height = 0;
     bool windows = false;  // sends ordinary windows, not a game's pictures
     std::vector<Picture> pictures;
-    int shown = -1;  // guarded by Display::lock, as is the time of the last picture
-    Clock::time_point last{};
+    Clock::time_point last{};  // when it showed a picture; guarded by Display::lock
+    // Only used by the thread that serves this client.
+    std::unique_ptr<SharpScaler> scaler;
+    bool scales = true;  // until it turns out that this phone cannot
 
     explicit Client(int s) : socket(s) {}
     Client(const Client&) = delete;
@@ -90,30 +97,33 @@ struct Display {
     std::mutex lock;
     ASurfaceControl* control = nullptr;
     int width = 0, height = 0;
+    std::function<void()> freeShown;  // what to do when the picture on the screen has been replaced
     std::shared_ptr<Client> client;  // the one that showed a picture last
     std::vector<std::weak_ptr<Client>> windows;  // those with ordinary windows
     ARect place{};  // of the picture on the phone's screen
     Pointer pointer;
     int listener = -1;
     std::atomic<uint32_t> frames{0};
+    std::atomic<bool> sharp{false};  // draw small pictures larger with clear edges
 } display;
 
 // What to do when a picture has replaced the one before it.
 struct Replaced {
-    std::shared_ptr<Client> client;
+    std::function<void()> free;
     ASurfaceControl* control;
-    int picture;
 };
+
+void waitFor(int fence) {
+    if (fence < 0) return;
+    pollfd wait{fence, POLLIN, 0};
+    poll(&wait, 1, 1000);
+    close(fence);
+}
 
 void onReplaced(void* context, ASurfaceTransactionStats* stats) {
     std::unique_ptr<Replaced> done(static_cast<Replaced*>(context));
-    int fence = ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats, done->control);
-    if (fence >= 0) {
-        pollfd wait{fence, POLLIN, 0};
-        poll(&wait, 1, 1000);
-        close(fence);
-    }
-    done->client->release(done->picture);
+    waitFor(ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats, done->control));
+    if (done->free) done->free();
 }
 
 // The graphics memory behind a buffer. Android only offers to send it to another process, so
@@ -322,34 +332,75 @@ void show(const std::shared_ptr<Client>& client, int index, bool toFront) {
     Picture& picture = client->pictures[index];
     if (picture.pixels) copyPixels(*client, picture);
     display.frames++;
+    int width, height;
+    {
+        std::lock_guard<std::mutex> guard(display.lock);
+        width = display.control ? display.width : 0;
+        height = display.height;
+    }
+    int w = static_cast<int>(client->width), h = static_cast<int>(client->height);
+    float scale = std::min(static_cast<float>(width) / w, static_cast<float>(height) / h);
+
+    AHardwareBuffer* buffer = picture.buffer;
+    std::function<void()> free = [client, index] { client->release(index); };
+    int fence = -1;
+    bool scaled = false;
+    if (client->scales && display.sharp && !client->windows && scale >= kScaledFrom) {
+        if (!client->scaler) client->scaler = SharpScaler::create();
+        SharpScaler::Target* target = nullptr;
+        if (client->scaler) {
+            target = client->scaler->draw(buffer, w, h, static_cast<int>(w * scale), static_cast<int>(h * scale), &fence);
+        }
+        if (target) {
+            scaled = true;
+            buffer = target->buffer;
+            w = static_cast<int>(w * scale);
+            h = static_cast<int>(h * scale);
+            scale = 1;
+            free = [targets = client->scaler->targets(), target] { targets->give(target); };
+        } else {
+            LOG("screen: pictures are not drawn larger");
+            client->scaler.reset();
+            client->scales = false;
+        }
+    }
+    int drawn = scaled && fence >= 0 ? dup(fence) : -1;
+    bool shown = false;
     {
         std::lock_guard<std::mutex> guard(display.lock);
         display.client = client;
         client->last = Clock::now();
         if (display.control) {
-            float scale = std::min(static_cast<float>(display.width) / client->width,
-                                   static_cast<float>(display.height) / client->height);
-            int w = static_cast<int>(client->width * scale), h = static_cast<int>(client->height * scale);
+            ARect from{0, 0, w, h};
+            w = static_cast<int>(w * scale), h = static_cast<int>(h * scale);
             int x = (display.width - w) / 2, y = (display.height - h) / 2;
-            ARect from{0, 0, static_cast<int>(client->width), static_cast<int>(client->height)};
             ARect to{x, y, x + w, y + h};
             bool moved = display.place.left != to.left || display.place.top != to.top || display.place.right != to.right;
             display.place = to;
             ASurfaceTransaction* change = ASurfaceTransaction_create();
-            ASurfaceTransaction_setBuffer(change, display.control, picture.buffer, -1);
+            ASurfaceTransaction_setBuffer(change, display.control, buffer, fence);  // takes the fence
+            fence = -1;
             ASurfaceTransaction_setBufferTransparency(change, display.control, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
             ASurfaceTransaction_setGeometry(change, display.control, from, to, 0);
-            ASurfaceTransaction_setOnComplete(change, new Replaced{client, display.control, client->shown}, onReplaced);
-            client->shown = index;
+            ASurfaceTransaction_setOnComplete(change, new Replaced{std::move(display.freeShown), display.control}, onReplaced);
+            display.freeShown = std::move(free);
             ASurfaceTransaction_apply(change);
             ASurfaceTransaction_delete(change);
             if (moved) placePointer();
-            return;
+            shown = true;
         }
     }
-    // The app is not visible: keep the game going, but not faster than a screen would.
-    usleep(16'000);
-    client->release(index);
+    if (fence >= 0) close(fence);
+    if (scaled) {
+        // The game may draw into its own picture again as soon as the larger one is done.
+        waitFor(drawn);
+        client->release(index);
+        if (!shown) free();
+    } else if (!shown) {
+        // The app is not visible: keep the game going, but not faster than a screen would.
+        usleep(16'000);
+        client->release(index);
+    }
 }
 
 void serve(std::shared_ptr<Client> client) {
@@ -386,6 +437,7 @@ void serve(std::shared_ptr<Client> client) {
         fd = -1;
     }
     if (fd >= 0) close(fd);
+    client->scaler.reset();
     shutdown(client->socket, SHUT_RDWR);
     std::lock_guard<std::mutex> guard(display.lock);
     auto& all = display.windows;
@@ -448,8 +500,7 @@ Java_com_andropc_app_play_Screen_listen(JNIEnv* env, jobject, jstring path) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_andropc_app_play_Screen_setSurface(JNIEnv* env, jobject, jobject surface, jint width, jint height) {
-    std::shared_ptr<Client> client;
-    int shown = -1;
+    std::function<void()> free;
     {
         std::lock_guard<std::mutex> guard(display.lock);
         if (display.control) {
@@ -464,8 +515,7 @@ Java_com_andropc_app_play_Screen_setSurface(JNIEnv* env, jobject, jobject surfac
                 *control = nullptr;
             }
             display.pointer.visible = false;
-            client = display.client;
-            if (client) std::swap(shown, client->shown);
+            std::swap(free, display.freeShown);
         }
         if (surface) {
             ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
@@ -484,8 +534,11 @@ Java_com_andropc_app_play_Screen_setSurface(JNIEnv* env, jobject, jobject surfac
             if (display.client && display.client->windows) display.client->send({Kind::Again});
         }
     }
-    if (client) client->release(shown);
+    if (free) free();
 }
+
+// Whether games that draw fewer pixels than the phone has are drawn larger with clear edges.
+extern "C" JNIEXPORT void JNICALL Java_com_andropc_app_play_Screen_scaleSharply(JNIEnv*, jobject, jboolean on) { display.sharp = on; }
 
 extern "C" JNIEXPORT jint JNICALL Java_com_andropc_app_play_Screen_frames(JNIEnv*, jobject) {
     return static_cast<jint>(display.frames.load());

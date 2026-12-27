@@ -25,6 +25,9 @@ enum class AutoSetting {
     /** Many of the DirectX 9 age remember the size of their picture by its place in Windows' list. In a short list ours has a fixed one. */
     FEW_SIZES,
 
+    /** Only when the graphics chip could not keep up: a smaller picture, drawn larger with clear edges. See [Recovery]. */
+    FEWER_PIXELS,
+
     /** Only after a crash: like [Translation.SAFE]. See [Recovery]. */
     CAREFUL,
 
@@ -38,6 +41,7 @@ enum class AutoSetting {
         KEYBOARD -> options.controls == Controls.KEYBOARD
         TOUCH -> options.controls == Controls.TOUCH
         DIRECTX -> options.environment(setOf(this)).let { it == options.environment() + ("RENPY_RENDERER" to "angle2") }
+        FEWER_PIXELS -> options.rows == 0
         FEW_SIZES, OTHER_LAYER -> true
     }
 

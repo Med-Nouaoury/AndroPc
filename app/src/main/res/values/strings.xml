@@ -130,6 +130,7 @@
     <string name="auto_sizes">A short list of picture sizes in the game\'s own settings, so that it finds the right one again.</string>
     <string name="auto_careful">The slower, safer translation, because the game crashed without it.</string>
     <string name="auto_layer">Another DirectX layer, because the usual one could not draw.</string>
+    <string name="auto_pixels">Fewer pixels, drawn larger with clear edges, because the graphics chip could not keep up. Choose a resolution to change this.</string>
     <string name="auto_directx">DirectX instead of OpenGL, because it reaches the screen faster.</string>
     <string name="own_title">Own settings for this game</string>
     <string name="own_on">Changes here affect only this game.</string>
@@ -153,10 +154,13 @@
     <string name="gigabytes">%1$d GB</string>
     <string name="resolution">Resolution</string>
     <string name="resolution_about">More pixels are sharper, but slower and warmer.</string>
+    <string name="rows_auto">Balanced, and fewer pixels for games that ran slowly</string>
+    <string name="sharp">Clear edges</string>
+    <string name="sharp_about">Draws a smaller picture larger with sharper edges. Best with 720 or 800 rows of pixels.</string>
     <string name="rows_600">Fastest, clearly softer</string>
     <string name="rows_720">Fast</string>
     <string name="rows_800">Between fast and sharp</string>
-    <string name="rows_900">Balanced, the usual choice</string>
+    <string name="rows_900">Balanced</string>
     <string name="rows_1080">Sharpest, for light games</string>
     <string name="shape">Screen shape</string>
     <string name="shape_about">Older games can look stretched on a wide screen. 4:3 suits those.</string>
@@ -185,6 +189,7 @@
     <string name="card_about">Some games only offer all settings to a card they know.</string>
     <string name="video_memory">Video memory</string>
     <string name="video_memory_about">Less can help very old games that fail with a lot.</string>
+    <string name="video_memory_auto">Suited to the memory of this phone</string>
     <string name="translation">Translation mode</string>
     <string name="translation_about">How PC code is turned into code for this phone.</string>
     <string name="translation_safe">Safe</string>

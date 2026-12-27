@@ -1,5 +1,6 @@
 package com.andropc.app.engine
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.system.ErrnoException
@@ -190,7 +191,7 @@ class Windows(
                 addLibraries(log, onProgress)
                 // Named in engine/gamepad/gamepad.c.
                 Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
-                val mode = options.screenMode(context)
+                val mode = options.screenMode(context, auto)
                 log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${options.speedLimit} pictures per second\n")
                 if (options != PlayOptions()) log.append("options: ${options.toJson()}\n")
                 if (auto.isNotEmpty()) log.append("set by the app: ${auto.joinToString()}\n")
@@ -389,6 +390,11 @@ class Windows(
         if (File(wine, "bin/wineserver").exists()) ProgramRun.start(listOf(File(wine, "bin/wineserver").path, "-k"), home, environment(), 10)
     }
 
+    /** In bytes. */
+    private val phoneMemory by lazy {
+        ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem
+    }
+
     private fun environment(graphics: Boolean = false, debug: String = "", dotnet: Boolean = true) = mapOf(
         "HOME" to home.path,
         "TMPDIR" to temp.path,
@@ -402,7 +408,7 @@ class Windows(
         // Programs expect an error when they divide by zero; ARM processors just answer 0.
         "BOX64_DYNAREC_DIV0" to if (division.exists()) division.readText() else "0",
         // Read by engine/win32u/screen.c. All programs have to agree on it.
-        "ANDROPC_SCREEN_SIZE" to options.screenMode(context).toString(),
+        "ANDROPC_SCREEN_SIZE" to options.screenMode(context, auto).toString(),
         "ANDROPC_SCREEN_SIZES" to if (AutoSetting.FEW_SIZES in auto) "few" else "all",
         // Read by windows_vulkan.cpp and windows_side.cpp.
         "ANDROPC_SCREEN" to screen.path,
@@ -420,7 +426,7 @@ class Windows(
         "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +
             if (graphics) layers() else "",
         // The player's options are for games. The app's own checks always run the same way.
-    ) + (if (graphics) options.environment(auto) else PlayOptions().environment()) + extraSettings()
+    ) + (if (graphics) options.environment(auto, phoneMemory) else PlayOptions().environment()) + extraSettings()
 
     /** Which libraries for graphics and controllers are the app's own ones, and which are Wine's. */
     private fun layers(): String {

@@ -256,7 +256,7 @@ def keep_needed_libraries():
 
 
 def unpack_layers(dxvk, vkd3d):
-    """The app puts x64 into Windows' system32 and x86 into syswow64."""
+    """The app puts x64 into Windows' system32 and x86 into syswow64. native.py then replaces those in x64."""
     folder = ASSETS.parent / "layers"
     shutil.rmtree(folder, ignore_errors=True)
     for bits in ("x86", "x64"):
@@ -339,7 +339,7 @@ def main():
     check_setup()
     pack()
     shutil.rmtree(OUT)
-    for script in ("video.py", "secure.py", "opengl.py", "win32u.py", "added.py", "dotnet.py"):
+    for script in ("native.py", "video.py", "secure.py", "opengl.py", "win32u.py", "added.py", "dotnet.py"):
         subprocess.run([sys.executable, "-I", str(HERE / script)], check=True)
     print("packed:", sum(f.stat().st_size for f in ASSETS.iterdir()) >> 20, "MB", (ASSETS / "version").read_text())
 

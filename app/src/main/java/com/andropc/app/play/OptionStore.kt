@@ -42,10 +42,10 @@ class OptionStore(context: Context) {
 }
 
 /** The Windows screen that these options give on this phone. */
-fun PlayOptions.screenMode(context: Context): ScreenMode {
+fun PlayOptions.screenMode(context: Context, auto: Set<AutoSetting> = emptySet()): ScreenMode {
     val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
     // Not the size in use: some phones draw fewer pixels to save power, which does not change the shape.
     val mode = display.supportedModes.maxBy { it.physicalWidth * it.physicalHeight }
     val hertz = display.supportedModes.maxOf { it.refreshRate }.roundToInt()
-    return screenMode(maxOf(mode.physicalWidth, mode.physicalHeight), minOf(mode.physicalWidth, mode.physicalHeight), hertz)
+    return screenMode(maxOf(mode.physicalWidth, mode.physicalHeight), minOf(mode.physicalWidth, mode.physicalHeight), hertz, auto)
 }

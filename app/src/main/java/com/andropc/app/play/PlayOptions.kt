@@ -57,8 +57,10 @@ enum class Bar { ALL, SPEED, NONE }
 
 /** Everything a player can set for games. The defaults are what worked best on a Galaxy S24 Ultra. */
 data class PlayOptions(
-    /** How many rows of pixels games draw. Android stretches the picture to the screen. */
-    val rows: Int = 900,
+    /** How many rows of pixels games draw. The picture is stretched to the screen. 0 leaves it to the app: see [rowsWith]. */
+    val rows: Int = 0,
+    /** Stretch the picture with clear edges, which costs the graphics chip a little. */
+    val sharp: Boolean = false,
     val shape: PictureShape = PictureShape.FULL,
     /** The most pictures per second. A light scene that ran faster would only heat the phone for the next heavy one. */
     val speedLimit: Int = 60,
@@ -71,8 +73,8 @@ data class PlayOptions(
     val tiles: Tiles = Tiles.AUTOMATIC,
     val quickReaction: Boolean = false,
     val card: GraphicsCard = GraphicsCard.AUTOMATIC,
-    /** What games are told, in megabytes. */
-    val videoMemory: Int = 4096,
+    /** What games are told, in megabytes. 0 leaves it to the app: see [videoMemoryOn]. */
+    val videoMemory: Int = 0,
 
     val translation: Translation = Translation.BALANCED,
     val details: TranslationDetails = TranslationDetails(),
@@ -93,9 +95,18 @@ data class PlayOptions(
     /** Lines like NAME=value, for Wine, Box64, FEX, DXVK and VKD3D-Proton. */
     val extra: String = "",
 ) {
+    /** [auto] only matters while the player has not chosen a size. */
+    fun rowsWith(auto: Set<AutoSetting>) = when {
+        rows > 0 -> rows
+        AutoSetting.FEWER_PIXELS in auto -> FEW_ROWS
+        else -> USUAL_ROWS
+    }
+
+    fun sharpWith(auto: Set<AutoSetting>) = sharp || (rows == 0 && AutoSetting.FEWER_PIXELS in auto)
+
     /** The Windows screen for a phone whose screen has these sides in pixels. */
-    fun screenMode(longSide: Int, shortSide: Int, hertz: Int): ScreenMode {
-        val height = minOf(rows, shortSide)
+    fun screenMode(longSide: Int, shortSide: Int, hertz: Int, auto: Set<AutoSetting> = emptySet()): ScreenMode {
+        val height = minOf(rowsWith(auto), shortSide)
         return when (shape) {
             PictureShape.FULL -> ScreenMode.shapedLike(longSide, shortSide, height, hertz)
             PictureShape.WIDE -> ScreenMode.shapedLike(16 * height, 9 * height, height, hertz)
@@ -108,9 +119,9 @@ data class PlayOptions(
 
     /**
      * What Wine, the translators, the DirectX layers and the app's own libraries read when a game starts.
-     * [Translation.BALANCED] leaves the choice to the app, so [auto] can change it.
+     * [Translation.BALANCED] leaves the choice to the app, so [auto] can change it. [phoneMemory] is in bytes.
      */
-    fun environment(auto: Set<AutoSetting> = emptySet()): Map<String, String> = buildMap {
+    fun environment(auto: Set<AutoSetting> = emptySet(), phoneMemory: Long = Long.MAX_VALUE): Map<String, String> = buildMap {
         putAll(
             when (translation) {
                 Translation.SAFE -> safeDetails
@@ -123,7 +134,7 @@ data class PlayOptions(
                 Translation.OWN -> details
             }.environment(),
         )
-        put("DXVK_CONFIG", graphicsConfig())
+        put("DXVK_CONFIG", graphicsConfig(phoneMemory))
         put("VKD3D_FRAME_RATE", "$speedLimit")
         // For OpenGL. Read by windows_opengl.cpp.
         put("ANDROPC_SPEED_LIMIT", "$speedLimit")
@@ -135,7 +146,7 @@ data class PlayOptions(
     }
 
     /** DXVK reads "d3d9" for DirectX 8 and 9, "d3d11" for 10 and 11, and "dxgi" for everything from 10 on. */
-    private fun graphicsConfig() = buildList {
+    private fun graphicsConfig(phoneMemory: Long) = buildList {
         fun both(name: String, value: Any, newer: String = "dxgi", newerName: String = name) {
             add("d3d9.$name = $value")
             add("$newer.$newerName = $value")
@@ -148,7 +159,9 @@ data class PlayOptions(
         if (quickReaction) both("maxFrameLatency", 1)
         // Always, because a phone's graphics chip shares all of its memory. Games since DirectX 10 would be told of three
         // quarters of it, take as much, and the phone would spend its time moving memory to storage.
-        both("maxAvailableMemory", videoMemory, newerName = "maxDeviceMemory")
+        // Older games cannot reach more than 4 GB in all, so they keep what they were measured with.
+        add("d3d9.maxAvailableMemory = ${if (videoMemory > 0) videoMemory else MOST_VIDEO_MEMORY}")
+        add("dxgi.maxDeviceMemory = ${if (videoMemory > 0) videoMemory else videoMemoryOn(phoneMemory)}")
         if (card != GraphicsCard.AUTOMATIC) {
             both("customVendorId", card.vendor)
             both("customDeviceId", card.device)
@@ -157,9 +170,9 @@ data class PlayOptions(
     }.joinToString("; ")
 
     fun toJson(): String = JSONObject()
-        .put("rows", rows).put("shape", shape.name).put("speedLimit", speedLimit)
+        .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit)
         .put("textureFilter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
-        .put("tiles", tiles.name).put("quickReaction", quickReaction).put("card", card.name).put("videoMemory", videoMemory)
+        .put("tiles", tiles.name).put("quickReaction", quickReaction).put("card", card.name).put("toldMemory", videoMemory)
         .put("translation", translation.name)
         .put("memoryOrder", details.memoryOrder).put("flags", details.flags).put("blocks", details.blocks)
         .put("quickReturns", details.quickReturns).put("exactRounding", details.exactRounding)
@@ -174,7 +187,22 @@ data class PlayOptions(
         val ROWS = listOf(600, 720, 800, 900, 1080)
         val SPEED_LIMITS = listOf(30, 40, 60, 90, 120)
         val TEXTURE_FILTERS = listOf(0, 2, 4, 8, 16)
-        val VIDEO_MEMORY = listOf(1024, 2048, 4096)
+        val VIDEO_MEMORY = listOf(1024, 2048, 3072, 4096)
+        const val USUAL_ROWS = 900
+        const val FEW_ROWS = 720
+        private const val MOST_VIDEO_MEMORY = 4096
+
+        /**
+         * What games are told on a phone with this much memory. The graphics chip, the game, Windows and Android share it all,
+         * and a game takes about as much again for itself. Phones report a little less than they are sold with.
+         */
+        fun videoMemoryOn(phoneMemory: Long): Int = when (phoneMemory / 1e9) {
+            in 0.0..<7.0 -> 1024
+            in 7.0..<10.0 -> 2048
+            in 10.0..<14.0 -> 3072
+            else -> MOST_VIDEO_MEMORY
+        }
+
         val BUTTON_SIZE = 70..115
         val BUTTON_OPACITY = 20..100
         val MOUSE_SPEED = 25..300
@@ -189,7 +217,9 @@ data class PlayOptions(
             val usual = PlayOptions()
             fun number(key: String, usual: Int, allowed: (Int) -> Boolean) = o.optInt(key, usual).takeIf(allowed) ?: usual
             return PlayOptions(
-                rows = number("rows", usual.rows) { it in ROWS },
+                // Up to 0.7.0 the usual values were saved as if they had been chosen. Those under the old names mean nothing.
+                rows = number("pictureRows", o.optInt("rows").takeIf { it in ROWS && it != USUAL_ROWS } ?: usual.rows) { it in ROWS || it == 0 },
+                sharp = o.optBoolean("sharp", usual.sharp),
                 shape = o.choice("shape", usual.shape),
                 speedLimit = number("speedLimit", usual.speedLimit) { it in SPEED_LIMITS },
                 textureFilter = number("textureFilter", usual.textureFilter) { it in TEXTURE_FILTERS },
@@ -198,7 +228,9 @@ data class PlayOptions(
                 tiles = o.choice("tiles", usual.tiles),
                 quickReaction = o.optBoolean("quickReaction", usual.quickReaction),
                 card = o.choice("card", usual.card),
-                videoMemory = number("videoMemory", usual.videoMemory) { it in VIDEO_MEMORY },
+                videoMemory = number("toldMemory", o.optInt("videoMemory").takeIf { it in VIDEO_MEMORY && it != MOST_VIDEO_MEMORY } ?: usual.videoMemory) {
+                    it in VIDEO_MEMORY || it == 0
+                },
                 translation = o.choice("translation", usual.translation),
                 details = TranslationDetails(
                     memoryOrder = number("memoryOrder", usual.details.memoryOrder) { it in 0..3 },

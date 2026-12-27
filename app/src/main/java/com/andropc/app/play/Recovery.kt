@@ -26,6 +26,18 @@ object Recovery {
         is Problem.MissingFunction, null -> null
     }
 
+    /**
+     * Whether a session shows that the graphics chip cannot draw so many pixels. The first minutes of a game are not enough:
+     * then it prepares shaders and loads, and a menu says nothing about the game itself.
+     */
+    fun needsFewerPixels(speed: SessionSpeed, options: PlayOptions): Boolean {
+        val pictures = speed.average ?: return false
+        val busy = speed.chipBusy ?: return false
+        return AutoSetting.FEWER_PIXELS.worksWith(options) && speed.seconds >= MEASURED_SECONDS && busy >= 88 && pictures < options.speedLimit * 0.75
+    }
+
+    private const val MEASURED_SECONDS = 180
+
     private fun Attempt.with(setting: AutoSetting, options: PlayOptions) =
         if (setting in auto || !setting.worksWith(options)) null else copy(auto = auto + setting)
 }
