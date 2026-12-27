@@ -215,7 +215,7 @@
     <string name="delay_normal">Normal</string>
     <string name="delay_long">Long</string>
     <string name="controls">Buttons on the screen</string>
-    <string name="controls_pad">Xbox controller</string>
+    <string name="controls_pad">Controller</string>
     <string name="controls_keyboard">Keyboard</string>
     <string name="controls_touch">Touch</string>
     <string name="button_size">Button size</string>
