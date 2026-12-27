@@ -152,6 +152,19 @@ internal fun KeyboardControls(size: Float, onMenu: () -> Unit) = CompositionLoca
     }
 }
 
+/**
+ * For ordinary windows, which are touched like a page: a tap clicks, holding is the right button, dragging drags,
+ * and two fingers scroll.
+ */
+@Composable
+internal fun WindowControls(onMenu: () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { touchWindows() })
+        val spots = remember(maxWidth, maxHeight) { PadLayout(maxWidth.value, maxHeight.value) }
+        MenuButton(spots.settings, onMenu)
+    }
+}
+
 @Composable
 private fun Buttons(
     rows: List<List<Control>>, size: Float, rowGap: Float, modifier: Modifier, more: Boolean, onMore: () -> Unit,
@@ -264,6 +277,66 @@ internal suspend fun PointerInputScope.mouse(clicks: Boolean, speed: Float) = aw
         change.consume()
     }
 }
+
+/** See [WindowControls]. */
+private suspend fun PointerInputScope.touchWindows() {
+    val slop = viewConfiguration.touchSlop
+    val double = viewConfiguration.doubleTapTimeoutMillis
+    var last = Offset.Zero
+    var lastTime = 0L
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        // Fingers are less exact than a mouse, and Windows wants both clicks of two at nearly the same place.
+        val again = down.uptimeMillis - lastTime < double && (down.position - last).getDistance() < 4 * slop
+        val start = if (again) last else down.position
+        Screen.moveTo(start.x, start.y)
+        var button: Screen.Button? = null
+        var scrolled: Float? = null
+        val time = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (event.changes.count { it.pressed } > 1) {
+                    scrolled = 0f
+                    break
+                }
+                if (!change.pressed || (change.position - down.position).getDistance() > slop) break
+            }
+        }
+        val up = currentEvent.changes.none { it.id == down.id && it.pressed }
+        if (time == null || up) {
+            button = if (time == null) Screen.Button.RIGHT else Screen.Button.LEFT
+            Screen.press(button, true)
+            Screen.press(button, false)
+            last = start
+            lastTime = currentEvent.changes.firstOrNull()?.uptimeMillis ?: 0
+        } else if (scrolled == null) {
+            button = Screen.Button.LEFT
+            Screen.press(button, true)
+        }
+        try {
+            while (currentEvent.changes.any { it.pressed }) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.pressed } ?: break
+                val travelled = scrolled
+                if (travelled != null) {
+                    val now = travelled + change.positionChange().y
+                    val steps = (now / SCROLL_STEP.dp.toPx()).toInt()
+                    if (steps != 0) Screen.turnWheel(steps)
+                    scrolled = now - steps * SCROLL_STEP.dp.toPx()
+                } else if (!up && time != null) {
+                    Screen.moveTo(change.position.x, change.position.y)
+                }
+                event.changes.forEach { it.consume() }
+            }
+        } finally {
+            if (button == Screen.Button.LEFT && !up) Screen.press(button, false)
+        }
+    }
+}
+
+/** How far two fingers go for one step of the mouse wheel, in dp. */
+private const val SCROLL_STEP = 28f
 
 @Composable
 private fun Stick(modifier: Modifier) {

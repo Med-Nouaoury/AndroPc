@@ -1,18 +1,14 @@
 // The Vulkan library that Wine loads. It passes everything on to the real graphics driver, except
 // showing pictures: those go to the app through a socket (see screen_protocol.h), because a
-// Windows program has no Android window of its own. It also gives touches to Windows.
+// Windows program has no Android window of its own.
 //
 // ANDROPC_VULKAN  the driver to use
 // ANDROPC_SCREEN  the app's socket
 #define VK_NO_PROTOTYPES
 #include <dlfcn.h>
-#include <errno.h>
-#include <stdarg.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
-#include <sys/un.h>
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
@@ -27,25 +23,15 @@
 #include <unordered_map>
 #include <vector>
 
-#include "busy_threads.h"
-#include "screen_protocol.h"
+#include "windows_side.h"
 
-using screen::InputKind;
 using screen::Kind;
 using screen::Message;
+using side::say;
 
 #define EXPORT extern "C" __attribute__((visibility("default")))
 
 namespace {
-
-__attribute__((format(printf, 1, 2))) void say(const char* format, ...) {
-    char text[512];
-    va_list values;
-    va_start(values, format);
-    vsnprintf(text, sizeof(text), format, values);
-    va_end(values);
-    fprintf(stderr, "screen: %s\n", text);
-}
 
 // ---- The real driver
 
@@ -310,77 +296,6 @@ VkResult VKAPI_CALL deviceWaitIdle(VkDevice device) {
     return driver.vkDeviceWaitIdle(device);
 }
 
-// ---- Touches
-
-// Windows' own INPUT structure, 64-bit.
-struct WindowsInput {
-    uint32_t type;  // 0 mouse, 1 keyboard
-    uint32_t padding;
-    union {
-        struct {
-            int32_t x, y;
-            uint32_t data, flags, time;
-            uint64_t extra;
-        } mouse;
-        struct {
-            uint16_t key, scan;
-            uint32_t flags, time;
-            uint64_t extra;
-        } keyboard;
-    };
-};
-static_assert(sizeof(WindowsInput) == 40, "must match Windows");
-
-std::mutex inputLock;
-std::vector<Message> inputs;
-
-// Only Windows' own threads may do this, so it happens while one of them shows a picture.
-void passInputs() {
-    std::vector<Message> waiting;
-    {
-        std::lock_guard<std::mutex> guard(inputLock);
-        waiting.swap(inputs);
-    }
-    if (waiting.empty()) return;
-    using SendInput = uint32_t (*)(uint32_t, WindowsInput*, int);
-    static const auto sendInput = [] {
-        void* library = dlopen("win32u.so", RTLD_NOW | RTLD_NOLOAD);
-        void* found = library ? dlsym(library, "NtUserSendInput") : nullptr;
-        if (!found) say("touches cannot reach Windows: %s", dlerror());
-        return reinterpret_cast<SendInput>(found);
-    }();
-    if (!sendInput) return;
-    for (const Message& message : waiting) {
-        WindowsInput input{};
-        switch (static_cast<InputKind>(message.a)) {
-            case InputKind::MoveBy:
-            case InputKind::MoveTo:
-                input.mouse.x = static_cast<int32_t>(message.b);
-                input.mouse.y = static_cast<int32_t>(message.c);
-                input.mouse.flags = static_cast<InputKind>(message.a) == InputKind::MoveTo ? 0x8001 : 0x0001;
-                break;
-            case InputKind::Button: {
-                static const uint32_t down[] = {0x0002, 0x0008, 0x0020};
-                input.mouse.flags = down[std::min(message.b, 2u)] << (message.c ? 0 : 1);
-                break;
-            }
-            case InputKind::Wheel:
-                input.mouse.data = message.b;
-                input.mouse.flags = 0x0800;
-                break;
-            case InputKind::Key:
-                input.type = 1;
-                input.keyboard.key = static_cast<uint16_t>(message.b);
-                input.keyboard.scan = static_cast<uint16_t>(message.c & 0xff);
-                input.keyboard.flags = (message.c & 0x100 ? 1 : 0) | (message.d ? 0 : 2);
-                break;
-            default:
-                continue;
-        }
-        sendInput(1, &input, sizeof(input));
-    }
-}
-
 // ---- Surfaces: every one is the app's screen
 
 // The value only has to be different from "none".
@@ -504,21 +419,6 @@ struct Swapchain {
     void stop();
     ~Swapchain();
 };
-
-int connectScreen() {
-    const char* path = getenv("ANDROPC_SCREEN");
-    sockaddr_un address{};
-    address.sun_family = AF_UNIX;
-    if (!path || strlen(path) >= sizeof(address.sun_path)) return -1;
-    strcpy(address.sun_path, path);
-    int fd = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
-    if (fd >= 0 && connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address))) {
-        say("cannot reach the app's screen, error %d", errno);
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
 
 // The first memory type that is allowed and has all the wanted properties, or 32.
 uint32_t memoryType(const Device& device, uint32_t allowed, VkMemoryPropertyFlags wanted) {
@@ -656,9 +556,9 @@ void destroyPictures(Swapchain& chain) {
 }
 
 VkResult createPictures(Swapchain& chain, const ImagePlan& plan, uint32_t count) {
-    chain.socket = connectScreen();
+    chain.socket = side::connectScreen();
     if (chain.socket < 0) return VK_ERROR_SURFACE_LOST_KHR;
-    if (!screen::send(chain.socket, {Kind::Create, chain.extent.width, chain.extent.height, count, chain.shares ? 0u : 1u})) {
+    if (!screen::send(chain.socket, {Kind::Create, chain.extent.width, chain.extent.height, count, chain.shares ? 0u : screen::kPixels})) {
         return VK_ERROR_SURFACE_LOST_KHR;
     }
     chain.pictures.resize(count);
@@ -722,8 +622,7 @@ void listenToApp(Swapchain* chain) {
             chain->pictures[message.a].free = true;
             chain->changed.notify_all();
         } else if (message.kind == Kind::Input) {
-            std::lock_guard<std::mutex> guard(inputLock);
-            if (inputs.size() < 1000) inputs.push_back({Kind::Input, message.a, message.b, message.c, message.d});
+            side::takeInput(message);
         }
     }
     std::lock_guard<std::mutex> guard(chain->lock);
@@ -844,9 +743,7 @@ VkResult VKAPI_CALL acquireNextImage2(VkDevice device, const VkAcquireNextImageI
 }
 
 VkResult VKAPI_CALL queuePresent(VkQueue, const VkPresentInfoKHR* info) {
-    static BusyThreads& busyThreads = *new BusyThreads;
-    busyThreads.picture();
-    passInputs();
+    side::busyThreads().picture();
     const uint64_t* ids = nullptr;
     for (auto next = static_cast<const VkBaseInStructure*>(info->pNext); next; next = next->pNext) {
         if (next->sType == VK_STRUCTURE_TYPE_PRESENT_ID_KHR) ids = reinterpret_cast<const VkPresentIdKHR*>(next)->pPresentIds;

@@ -34,6 +34,12 @@ object Screen {
     /** How many pictures Windows programs have shown since the app started. */
     external fun frames(): Int
 
+    /** Whether the player sees ordinary windows now, not a game. They are for touching, like a page. */
+    external fun showsWindows(): Boolean
+
+    /** Moves the mouse to a place in the layer from [setSurface]. */
+    external fun moveTo(x: Float, y: Float)
+
     fun moveBy(x: Int, y: Int) = input(0, x, y, 0)
 
     fun press(button: Button, down: Boolean) = input(2, button.ordinal, if (down) 1 else 0, 0)

@@ -117,6 +117,8 @@ data class PlayOptions(
         )
         put("DXVK_CONFIG", graphicsConfig())
         put("VKD3D_FRAME_RATE", "$speedLimit")
+        // For OpenGL. Read by windows_opengl.cpp.
+        put("ANDROPC_SPEED_LIMIT", "$speedLimit")
         // Read by windows_audio.cpp.
         put("ANDROPC_VOLUME", "$volume")
         put("ANDROPC_SOUND_DELAY", "${soundDelay.milliseconds}")

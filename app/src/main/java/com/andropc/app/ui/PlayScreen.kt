@@ -84,6 +84,7 @@ fun PlayScreen(model: PlayViewModel, title: String?, onClose: () -> Unit, gameVi
     val before = rememberSaveable { Screen.frames() }
     var frames by remember { mutableIntStateOf(Screen.frames()) }
     var numbers by remember { mutableStateOf<Numbers?>(null) }
+    var windows by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val end = state as? PlayState.Ended
     LaunchedEffect(end != null) {
@@ -99,6 +100,13 @@ fun PlayScreen(model: PlayViewModel, title: String?, onClose: () -> Unit, gameVi
         }
     }
 
+    LaunchedEffect(Unit) {
+        while (true) {
+            windows = Screen.showsWindows()
+            delay(200)
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (end != null) {
             BackHandler(onBack = onClose)
@@ -110,8 +118,9 @@ fun PlayScreen(model: PlayViewModel, title: String?, onClose: () -> Unit, gameVi
         if (frames == before || state is PlayState.Stopping) {
             Loading(state, title, cover)
         } else {
-            if (title != null) TouchControls(options) { menu = true }
-            if (options.bar != Bar.NONE) {
+            if (title != null) TouchControls(options, windows) { menu = true }
+            // Ordinary windows only change when something happens in them, so their speed says nothing.
+            if (options.bar != Bar.NONE && !windows) {
                 numbers?.let {
                     NumberBar(it, options.bar == Bar.SPEED, Modifier.align(Alignment.TopCenter)) {
                         model.change(options.copy(bar = if (options.bar == Bar.ALL) Bar.SPEED else Bar.ALL))
@@ -133,7 +142,7 @@ private object NoTouch : HapticFeedback {
 }
 
 @Composable
-private fun TouchControls(options: PlayOptions, onMenu: () -> Unit) {
+private fun TouchControls(options: PlayOptions, windows: Boolean, onMenu: () -> Unit) {
     val touch = if (options.vibration) LocalHapticFeedback.current else NoTouch
     val size = options.buttonSize / 100f
     // Fading each part by itself is much cheaper than drawing all of them to a picture first.
@@ -144,7 +153,11 @@ private fun TouchControls(options: PlayOptions, onMenu: () -> Unit) {
         },
     ) {
         CompositionLocalProvider(LocalHapticFeedback provides touch, LocalMouseSpeed provides options.mouseSpeed / 100f) {
-            if (options.controls == Controls.KEYBOARD) KeyboardControls(size, onMenu) else PadControls(size, onMenu)
+            when {
+                windows -> WindowControls(onMenu)
+                options.controls == Controls.KEYBOARD -> KeyboardControls(size, onMenu)
+                else -> PadControls(size, onMenu)
+            }
         }
     }
 }

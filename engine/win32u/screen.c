@@ -19,6 +19,7 @@
 #include "ntgdi_private.h"
 #include "ntuser_private.h"
 #include "win32u_private.h"
+#include "wine/opengl_driver.h"
 #include "wine/server.h"
 #include "screen.h"
 #include "windows_screen.h"
@@ -68,7 +69,7 @@ static void show_pointer_place(void)
 {
     POINT pt;
 
-    if (get_cursor_pos( &pt )) app.p_screenPointerAt( pt.x, pt.y );
+    if (NtUserGetCursorPos( &pt )) app.p_screenPointerAt( pt.x, pt.y );
 }
 
 static void fill_input( const struct screen_input *in, INPUT *out )
@@ -190,12 +191,14 @@ void screen_create_window(void)
 
 void screen_place_window( HWND hwnd, const struct window_rects *rects )
 {
-    struct screen_rect place = to_screen( &rects->visible );
+    struct screen_rect place = to_screen( &rects->visible ), screen = {0};
     HWND *order;
 
     if (!has_app() || !is_toplevel( hwnd )) return;
     if (!(order = list_window_children( 0 ))) return;
-    app.p_screenPlaceWindow( hwnd, !!(NtUserGetWindowLongW( hwnd, GWL_STYLE ) & WS_VISIBLE), &place, (const void **)order );
+    screen.right = NtUserGetSystemMetrics( SM_CXSCREEN );
+    screen.bottom = NtUserGetSystemMetrics( SM_CYSCREEN );
+    app.p_screenPlaceWindow( hwnd, !!(NtUserGetWindowLongW( hwnd, GWL_STYLE ) & WS_VISIBLE), &place, &screen, (const void **)order );
     free( order );
 }
 
@@ -225,7 +228,7 @@ void screen_game_picture( const struct client_surface *client )
     if (has_app()) app.p_screenGamePicture( client->toplevel, &part );
 }
 
-void screen_show_opengl( struct opengl_drawable *drawable, GLenum buffer )
+void screen_show_opengl( struct opengl_drawable *drawable, unsigned int buffer )
 {
     if (!has_app() || !drawable->client || !drawable->read_fbo) return;
     client_surface_present( drawable->client );

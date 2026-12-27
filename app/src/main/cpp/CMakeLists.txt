@@ -9,7 +9,7 @@ add_library(andropc SHARED vulkan_probe.cpp screen.cpp)
 target_link_libraries(andropc PRIVATE vulkan android nativewindow log)
 
 # Loaded by Wine, not by the app. It runs with every picture of a game, so it is always optimized.
-add_library(windowsvulkan SHARED windows_vulkan.cpp)
+add_library(windowsvulkan SHARED windows_vulkan.cpp windows_side.cpp windows_screen.cpp windows_opengl.cpp)
 target_compile_options(windowsvulkan PRIVATE -O2 -fvisibility=hidden)
 target_link_libraries(windowsvulkan PRIVATE dl -Wl,--exclude-libs,ALL)
 

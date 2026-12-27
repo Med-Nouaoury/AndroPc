@@ -1,5 +1,5 @@
 // The app's side of the Windows screen: takes finished pictures and hands them to Android's
-// compositor without copying them, and sends touches back.
+// compositor without copying them, draws the mouse pointer above them, and sends touches back.
 #include <android/hardware_buffer.h>
 #include <android/log.h>
 #include <android/native_window_jni.h>
@@ -12,6 +12,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -28,7 +31,14 @@ using screen::Message;
 
 namespace {
 
+using Clock = std::chrono::steady_clock;
+
 constexpr uint32_t kMostPictures = 16;
+constexpr uint32_t kLargestPointer = 256;
+// Ordinary windows stay behind a game for this long after each of its pictures.
+constexpr auto kGamePause = std::chrono::milliseconds(500);
+// The pointer hides when it has not moved for this long.
+constexpr auto kPointerTime = std::chrono::seconds(3);
 
 struct Picture {
     AHardwareBuffer* buffer = nullptr;
@@ -41,8 +51,10 @@ struct Client {
     const int socket;
     std::mutex sending;
     uint32_t width = 0, height = 0;
+    bool windows = false;  // sends ordinary windows, not a game's pictures
     std::vector<Picture> pictures;
-    int shown = -1;  // guarded by Display::lock
+    int shown = -1;  // guarded by Display::lock, as is the time of the last picture
+    Clock::time_point last{};
 
     explicit Client(int s) : socket(s) {}
     Client(const Client&) = delete;
@@ -57,9 +69,21 @@ struct Client {
         std::lock_guard<std::mutex> guard(sending);
         return screen::send(socket, message, fd);
     }
-    void release(int picture) {
-        if (picture >= 0) send({Kind::Release, static_cast<uint32_t>(picture)});
+    void release(int picture, bool wasShown = true) {
+        if (picture >= 0) send({Kind::Release, static_cast<uint32_t>(picture), wasShown ? 0u : 1u});
     }
+};
+
+struct Pointer {
+    ASurfaceControl* control = nullptr;
+    AHardwareBuffer* buffer = nullptr;  // null when the program hides it
+    int width = 0, height = 0, hotX = 0, hotY = 0;
+    float x = 0.5f, y = 0.5f;           // in the picture, from 0 to 1
+    const Client* owner = nullptr;      // the program whose pointer this is
+    Clock::time_point moved{};
+    bool visible = false;
+    std::condition_variable wake;
+    bool watched = false;
 };
 
 struct Display {
@@ -67,6 +91,9 @@ struct Display {
     ASurfaceControl* control = nullptr;
     int width = 0, height = 0;
     std::shared_ptr<Client> client;  // the one that showed a picture last
+    std::vector<std::weak_ptr<Client>> windows;  // those with ordinary windows
+    ARect place{};  // of the picture on the phone's screen
+    Pointer pointer;
     int listener = -1;
     std::atomic<uint32_t> frames{0};
 } display;
@@ -131,7 +158,8 @@ int memoryOf(AHardwareBuffer* buffer, size_t* size) {
 
 bool create(Client& client, const Message& request) {
     if (!client.pictures.empty() || !request.a || !request.b || !request.c || request.c > kMostPictures) return false;
-    bool sendsPixels = request.d;
+    bool sendsPixels = request.d & screen::kPixels;
+    client.windows = request.d & screen::kWindows;
     client.width = request.a;
     client.height = request.b;
     client.pictures.resize(request.c);
@@ -163,7 +191,7 @@ bool create(Client& client, const Message& request) {
         if (fd >= 0) close(fd);
         if (!sent) return false;
     }
-    LOG("screen: %u pictures of %ux%u, %s", request.c, request.a, request.b, sendsPixels ? "copied" : "shared");
+    LOG("screen: %u pictures of %ux%u, %s", request.c, request.a, request.b, client.windows ? "ordinary windows" : sendsPixels ? "copied" : "shared");
     return true;
 }
 
@@ -178,13 +206,126 @@ bool copyPixels(const Client& client, const Picture& picture) {
     return AHardwareBuffer_unlock(picture.buffer, nullptr) == 0;
 }
 
-void show(const std::shared_ptr<Client>& client, int index) {
+// Puts the pointer where it belongs. Display::lock must be held.
+void placePointer() {
+    Pointer& p = display.pointer;
+    if (!p.control) return;
+    bool visible = p.buffer && display.client && Clock::now() - p.moved < kPointerTime;
+    if (!visible && !p.visible) return;
+    ASurfaceTransaction* change = ASurfaceTransaction_create();
+    if (visible) {
+        // As large as Windows would show it, but never smaller than its own pixels.
+        float scale = std::max(1.0f, static_cast<float>(display.place.right - display.place.left) / static_cast<float>(display.client->width));
+        int x = static_cast<int>(std::lround(display.place.left + p.x * (display.place.right - display.place.left) - p.hotX * scale));
+        int y = static_cast<int>(std::lround(display.place.top + p.y * (display.place.bottom - display.place.top) - p.hotY * scale));
+        ARect from{0, 0, p.width, p.height};
+        ARect to{x, y, x + static_cast<int>(p.width * scale), y + static_cast<int>(p.height * scale)};
+        ASurfaceTransaction_setBuffer(change, p.control, p.buffer, -1);
+        ASurfaceTransaction_setZOrder(change, p.control, 1);  // the picture is at 0
+        ASurfaceTransaction_setGeometry(change, p.control, from, to, 0);
+    }
+    ASurfaceTransaction_setVisibility(change, p.control, visible ? ASURFACE_TRANSACTION_VISIBILITY_SHOW : ASURFACE_TRANSACTION_VISIBILITY_HIDE);
+    ASurfaceTransaction_apply(change);
+    ASurfaceTransaction_delete(change);
+    p.visible = visible;
+    if (visible) p.wake.notify_all();
+}
+
+// Hides the pointer when it rests.
+void watchPointer() {
+    std::unique_lock<std::mutex> guard(display.lock);
+    Pointer& p = display.pointer;
+    while (true) {
+        p.wake.wait(guard, [&] { return p.visible; });
+        p.wake.wait_until(guard, p.moved + kPointerTime);
+        if (Clock::now() - p.moved >= kPointerTime) placePointer();
+    }
+}
+
+void setPointer(const Client& client, const Message& message, int fd) {
+    AHardwareBuffer* buffer = nullptr;
+    if (fd >= 0 && message.a && message.b && message.a <= kLargestPointer && message.b <= kLargestPointer) {
+        AHardwareBuffer_Desc wanted{};
+        wanted.width = message.a;
+        wanted.height = message.b;
+        wanted.layers = 1;
+        wanted.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+        wanted.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_CPU_WRITE_RARELY | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
+        void* target = nullptr;
+        if (AHardwareBuffer_allocate(&wanted, &buffer) == 0 &&
+            AHardwareBuffer_lock(buffer, AHARDWAREBUFFER_USAGE_CPU_WRITE_RARELY, -1, nullptr, &target) == 0) {
+            AHardwareBuffer_Desc got{};
+            AHardwareBuffer_describe(buffer, &got);
+            std::vector<uint8_t> row(size_t{message.a} * 4);
+            for (uint32_t y = 0; y < message.b; y++) {
+                if (pread(fd, row.data(), row.size(), static_cast<off_t>(row.size() * y)) != static_cast<ssize_t>(row.size())) break;
+                uint8_t* out = static_cast<uint8_t*>(target) + size_t{y} * got.stride * 4;
+                for (size_t i = 0; i < row.size(); i += 4) {
+                    // Android expects the colors multiplied with how much is seen of them.
+                    for (int c = 0; c < 3; c++) out[i + c] = static_cast<uint8_t>(row[i + c] * row[i + 3] / 255);
+                    out[i + 3] = row[i + 3];
+                }
+            }
+            AHardwareBuffer_unlock(buffer, nullptr);
+        } else if (buffer) {
+            AHardwareBuffer_release(buffer);
+            buffer = nullptr;
+        }
+    }
+    std::lock_guard<std::mutex> guard(display.lock);
+    Pointer& p = display.pointer;
+    if (p.buffer) AHardwareBuffer_release(p.buffer);
+    p.buffer = buffer;
+    p.owner = &client;
+    p.width = static_cast<int>(message.a);
+    p.height = static_cast<int>(message.b);
+    p.hotX = static_cast<int>(message.c);
+    p.hotY = static_cast<int>(message.d);
+    placePointer();
+}
+
+void movePointer(const Client& client, const Message& message) {
+    std::lock_guard<std::mutex> guard(display.lock);
+    Pointer& p = display.pointer;
+    if (p.owner && p.owner != &client) return;
+    p.x = static_cast<float>(message.a) / 65535;
+    p.y = static_cast<float>(message.b) / 65535;
+    p.moved = Clock::now();
+    placePointer();
+}
+
+// Whether ordinary windows of [client] have to wait. Display::lock must be held.
+bool isBehind(const Client& client, bool toFront) {
+    const Client* front = display.client.get();
+    if (!front || front == &client) return false;
+    return front->windows ? !toFront : Clock::now() - front->last < kGamePause;
+}
+
+// Asks the program whose ordinary windows were seen last to show them. Display::lock must be held.
+void askWindows() {
+    std::shared_ptr<Client> latest;
+    for (auto& known : display.windows) {
+        auto client = known.lock();
+        if (client && (!latest || client->last > latest->last)) latest = client;
+    }
+    if (latest) latest->send({Kind::Again});
+}
+
+void show(const std::shared_ptr<Client>& client, int index, bool toFront) {
+    if (client->windows) {
+        std::lock_guard<std::mutex> guard(display.lock);
+        if (isBehind(*client, toFront)) {
+            client->release(index, false);
+            return;
+        }
+    }
     Picture& picture = client->pictures[index];
     if (picture.pixels) copyPixels(*client, picture);
     display.frames++;
     {
         std::lock_guard<std::mutex> guard(display.lock);
         display.client = client;
+        client->last = Clock::now();
         if (display.control) {
             float scale = std::min(static_cast<float>(display.width) / client->width,
                                    static_cast<float>(display.height) / client->height);
@@ -192,6 +333,8 @@ void show(const std::shared_ptr<Client>& client, int index) {
             int x = (display.width - w) / 2, y = (display.height - h) / 2;
             ARect from{0, 0, static_cast<int>(client->width), static_cast<int>(client->height)};
             ARect to{x, y, x + w, y + h};
+            bool moved = display.place.left != to.left || display.place.top != to.top || display.place.right != to.right;
+            display.place = to;
             ASurfaceTransaction* change = ASurfaceTransaction_create();
             ASurfaceTransaction_setBuffer(change, display.control, picture.buffer, -1);
             ASurfaceTransaction_setBufferTransparency(change, display.control, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
@@ -200,6 +343,7 @@ void show(const std::shared_ptr<Client>& client, int index) {
             client->shown = index;
             ASurfaceTransaction_apply(change);
             ASurfaceTransaction_delete(change);
+            if (moved) placePointer();
             return;
         }
     }
@@ -215,6 +359,12 @@ void serve(std::shared_ptr<Client> client) {
         bool known = message.a < client->pictures.size();
         if (message.kind == Kind::Create) {
             if (!create(*client, message)) break;
+            if (client->windows) {
+                std::lock_guard<std::mutex> guard(display.lock);
+                auto& all = display.windows;
+                all.erase(std::remove_if(all.begin(), all.end(), [](auto& known) { return known.expired(); }), all.end());
+                all.push_back(client);
+            }
         } else if (message.kind == Kind::Pixels && known && fd >= 0 && !client->pictures[message.a].pixels &&
                    message.b >= client->width * 4 && message.c >= size_t{message.b} * client->height) {
             void* pixels = mmap(nullptr, message.c, PROT_READ, MAP_SHARED, fd, 0);
@@ -224,7 +374,11 @@ void serve(std::shared_ptr<Client> client) {
             picture.size = message.c;
             picture.row = message.b;
         } else if (message.kind == Kind::Present && known) {
-            show(client, static_cast<int>(message.a));
+            show(client, static_cast<int>(message.a), message.b);
+        } else if (message.kind == Kind::Pointer) {
+            setPointer(*client, message, fd);
+        } else if (message.kind == Kind::PointerAt) {
+            movePointer(*client, message);
         } else {
             break;
         }
@@ -234,7 +388,18 @@ void serve(std::shared_ptr<Client> client) {
     if (fd >= 0) close(fd);
     shutdown(client->socket, SHUT_RDWR);
     std::lock_guard<std::mutex> guard(display.lock);
-    if (display.client == client) display.client = nullptr;
+    auto& all = display.windows;
+    all.erase(std::remove_if(all.begin(), all.end(), [&](auto& known) { return known.lock() == client; }), all.end());
+    if (display.pointer.owner == client.get()) {
+        if (display.pointer.buffer) AHardwareBuffer_release(display.pointer.buffer);
+        display.pointer.buffer = nullptr;
+        display.pointer.owner = nullptr;
+        placePointer();
+    }
+    if (display.client == client) {
+        display.client = nullptr;
+        askWindows();
+    }
 }
 
 void sendInput(InputKind kind, uint32_t b, uint32_t c, uint32_t d) {
@@ -289,11 +454,16 @@ Java_com_andropc_app_play_Screen_setSurface(JNIEnv* env, jobject, jobject surfac
         std::lock_guard<std::mutex> guard(display.lock);
         if (display.control) {
             ASurfaceTransaction* change = ASurfaceTransaction_create();
-            ASurfaceTransaction_reparent(change, display.control, nullptr);
+            for (ASurfaceControl** control : {&display.control, &display.pointer.control}) {
+                if (*control) ASurfaceTransaction_reparent(change, *control, nullptr);
+            }
             ASurfaceTransaction_apply(change);
             ASurfaceTransaction_delete(change);
-            ASurfaceControl_release(display.control);
-            display.control = nullptr;
+            for (ASurfaceControl** control : {&display.control, &display.pointer.control}) {
+                if (*control) ASurfaceControl_release(*control);
+                *control = nullptr;
+            }
+            display.pointer.visible = false;
             client = display.client;
             if (client) std::swap(shown, client->shown);
         }
@@ -301,11 +471,17 @@ Java_com_andropc_app_play_Screen_setSurface(JNIEnv* env, jobject, jobject surfac
             ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
             if (window) {
                 display.control = ASurfaceControl_createFromWindow(window, "AndroPC screen");
+                if (display.control) display.pointer.control = ASurfaceControl_createFromWindow(window, "AndroPC pointer");
                 ANativeWindow_release(window);
             }
             display.width = width;
             display.height = height;
+            display.place = {};
             if (!display.control) LOG("screen: Android gave no layer to draw on");
+            if (!display.pointer.watched) std::thread(watchPointer).detach();
+            display.pointer.watched = true;
+            // Ordinary windows are only drawn when something changes in them.
+            if (display.client && display.client->windows) display.client->send({Kind::Again});
         }
     }
     if (client) client->release(shown);
@@ -318,4 +494,22 @@ extern "C" JNIEXPORT jint JNICALL Java_com_andropc_app_play_Screen_frames(JNIEnv
 extern "C" JNIEXPORT void JNICALL
 Java_com_andropc_app_play_Screen_input(JNIEnv*, jobject, jint kind, jint b, jint c, jint d) {
     sendInput(static_cast<InputKind>(kind), static_cast<uint32_t>(b), static_cast<uint32_t>(c), static_cast<uint32_t>(d));
+}
+
+// Whether the player sees ordinary windows now, which want to be touched like a page and not played.
+extern "C" JNIEXPORT jboolean JNICALL Java_com_andropc_app_play_Screen_showsWindows(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> guard(display.lock);
+    return display.client && display.client->windows;
+}
+
+// Moves the mouse to a place on the phone's screen, in pixels of the layer from setSurface.
+extern "C" JNIEXPORT void JNICALL Java_com_andropc_app_play_Screen_moveTo(JNIEnv*, jobject, jfloat x, jfloat y) {
+    ARect place;
+    {
+        std::lock_guard<std::mutex> guard(display.lock);
+        place = display.place;
+    }
+    if (place.right <= place.left || place.bottom <= place.top) return;
+    auto part = [](float at, int from, int to) { return static_cast<uint32_t>(std::clamp((at - from) / (to - from), 0.0f, 1.0f) * 65535); };
+    sendInput(InputKind::MoveTo, part(x, place.left, place.right), part(y, place.top, place.bottom), 0);
 }

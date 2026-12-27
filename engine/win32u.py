@@ -91,7 +91,9 @@ def edit(source):
         # Programs that draw straight to the screen say that a picture is complete this way.
         "            resize_framebuffer( drawable, &draw_desc, drawable->draw_fbo, size );\n        }\n    }\n\n    make_client_context_current();\n",
         "            resize_framebuffer( drawable, &draw_desc, drawable->draw_fbo, size );\n        }\n    }\n\n    make_client_context_current();\n"
-        "    if (flags & GL_FLUSH_PRESENT) screen_show_opengl( drawable, GL_COLOR_ATTACHMENT0 );\n"))
+        "    if (flags & GL_FLUSH_PRESENT) screen_show_opengl( drawable, GL_COLOR_ATTACHMENT0 );\n"), (
+        # Mesa takes a driver that it did not find through the kernel for one without a graphics processor.
+        '    egl->accelerated = !has_extension( extensions, "EGL_MESA_device_software" );\n', "    egl->accelerated = TRUE;\n"))
     source.change(folder + "vulkan.c", (
         '#include "ntuser_private.h"\n', '#include "ntuser_private.h"\n#include "screen.h"\n'), (
         "    res = device->p_vkQueuePresentKHR( queue->host.queue, present_info );\n",

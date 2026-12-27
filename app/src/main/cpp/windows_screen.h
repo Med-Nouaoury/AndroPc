@@ -20,8 +20,9 @@ struct screen_paint {
     unsigned hidden_color;   // pixels of this color are not shown; 0xffffffff for none
 };
 
-// Its place on the Windows screen. [order] is every window from the top down and ends with a null.
-void screenPlaceWindow(const void* window, int visible, const struct screen_rect* place, const void* const* order);
+// Its place on the Windows screen, and how large that is. [order] is every window from the top down and ends with a null.
+void screenPlaceWindow(const void* window, int visible, const struct screen_rect* place, const struct screen_rect* screen,
+                       const void* const* order);
 void screenPaintWindow(const void* window, const struct screen_paint* paint);
 void screenRemoveWindow(const void* window);
 

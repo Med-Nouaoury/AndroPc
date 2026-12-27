@@ -339,7 +339,7 @@ def main():
     check_setup()
     pack()
     shutil.rmtree(OUT)
-    for script in ("video.py", "secure.py", "added.py", "dotnet.py"):
+    for script in ("video.py", "secure.py", "opengl.py", "win32u.py", "added.py", "dotnet.py"):
         subprocess.run([sys.executable, "-I", str(HERE / script)], check=True)
     print("packed:", sum(f.stat().st_size for f in ASSETS.iterdir()) >> 20, "MB", (ASSETS / "version").read_text())
 

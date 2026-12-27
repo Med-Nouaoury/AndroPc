@@ -139,7 +139,6 @@ class Windows(private val context: Context, private val options: PlayOptions = P
                 // Named in engine/gamepad/gamepad.c.
                 Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
                 val mode = options.screenMode(context)
-                ScreenModes.put(File(unix, "win32u.so"), mode)
                 log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${options.speedLimit} pictures per second\n")
                 if (options != PlayOptions()) log.append("options: ${options.toJson()}\n")
                 onProgress(PlayState.Starting)
@@ -305,7 +304,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         if (playLibraries.keys.all(File::exists)) append(readWindows())
     }
 
-    /** The texts in all open windows. They are never drawn, see [SETTINGS], but a game may wait for an answer. */
+    /** The texts in all open windows, because a game may wait for an answer that the player did not see. */
     private fun readWindows(): String {
         val program = context.unpackAsset("engine/wintext.exe", File(home, "wintext.exe"))
         val run = ProgramRun.start(listOf(File(unix, "wine").path, program.path), home, environment(), WINDOWS_SECONDS)
@@ -347,10 +346,16 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         "HODLL64" to "libarm64ecfex.dll",
         // Programs expect an error when they divide by zero; ARM processors just answer 0.
         "BOX64_DYNAREC_DIV0" to if (division.exists()) division.readText() else "0",
-        // Read by windows_vulkan.cpp.
+        // Read by engine/win32u/screen.c. All programs have to agree on it.
+        "ANDROPC_SCREEN_SIZE" to options.screenMode(context).toString(),
+        // Read by windows_vulkan.cpp and windows_side.cpp.
         "ANDROPC_SCREEN" to screen.path,
         "ANDROPC_VULKAN" to File(wine, "lib/libvulkan_freedreno.so").path,
         "MESA_SHADER_CACHE_DIR" to File(temp, "shaders").path,
+        // Mesa turns OpenGL into Vulkan. Its own compiler for the processor is left out, see engine/opengl.py.
+        "MESA_LOADER_DRIVER_OVERRIDE" to "zink",
+        "GALLIUM_DRIVER" to "zink",
+        "DRAW_USE_LLVM" to "false",
         "DXVK_LOG_LEVEL" to "info",
         "DXVK_LOG_PATH" to "none",
         "VKD3D_SHADER_CACHE_PATH" to "C:\\${SHADER_FOLDER.replace('/', '\\')}",
@@ -479,9 +484,9 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         /** The names under which games know the library for Xbox controllers. */
         val GAMEPAD_LIBRARIES = listOf("xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0")
 
-        // Wine does not draw windows itself, only what games draw with Vulkan reaches the screen.
-        // ScreenModes sets the screen's size. Do not set a virtual desktop to change that: Wine 11.16
-        // then finds no screen at all.
+        // Wine has no driver for our screen. Without one it leaves windows, OpenGL and the mouse to win32u.so,
+        // where engine/win32u.py connects them with the app. Do not set a virtual desktop: Wine 11.16 then
+        // finds no screen at all.
         val SETTINGS = """
             WINE REGISTRY Version 2
 
