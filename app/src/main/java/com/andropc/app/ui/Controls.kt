@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -33,10 +34,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -102,10 +105,12 @@ internal data class SideStrips(val button: Float, val stick: Float) {
         const val END = 10f
         private const val SMALLEST_BUTTON = 38f
 
-        fun of(width: Float, height: Float): SideStrips {
+        /** With a [size] below 1 the keys are smaller. There is no room for larger ones. */
+        fun of(width: Float, height: Float, size: Float = 1f): SideStrips {
             val strip = (width - height * 4 / 3) / 2
             val room = height - 2 * END
-            val button = minOf((strip - 2 * EDGE - 2 * GAP) / 3, (room - 6 * GAP) / 7, 60f).coerceAtLeast(SMALLEST_BUTTON)
+            val largest = minOf((strip - 2 * EDGE - 2 * GAP) / 3, (room - 6 * GAP) / 7, 60f).coerceAtLeast(SMALLEST_BUTTON)
+            val button = largest * minOf(size, 1f)
             // The stick shares its side with three rows of buttons.
             val stick = minOf(3 * button + 2 * GAP, room - 3 * (button + GAP) - 2 * GAP, 170f)
             return SideStrips(button, stick)
@@ -122,14 +127,15 @@ internal data class SideStrips(val button: Float, val stick: Float) {
  * sides of the screen. Dragging elsewhere moves the mouse.
  */
 @Composable
-internal fun KeyboardControls(onPad: () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+internal fun KeyboardControls(size: Float, onMenu: () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     var more by rememberSaveable { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = maxHeight.value
-        val sizes = SideStrips.of(maxWidth.value, height)
-        Box(Modifier.fillMaxSize().pointerInput(Unit) { mouse(clicks = true) })
+        val sizes = SideStrips.of(maxWidth.value, height, size)
+        val speed = LocalMouseSpeed.current
+        Box(Modifier.fillMaxSize().pointerInput(speed) { mouse(clicks = true, speed) })
         val spots = remember(maxWidth, maxHeight) { PadLayout(maxWidth.value, maxHeight.value) }
-        PadButton(spots.keyboard, CircleShape, name = stringResource(R.string.show_pad), onHold = { if (!it) onPad() }) { Picture { padIcon() } }
+        MenuButton(spots.settings, onMenu)
         val top = Modifier.align(Alignment.TopStart).padding(start = SideStrips.EDGE.dp, top = SideStrips.END.dp)
         Buttons(menuKeys, sizes.button, SideStrips.GAP, top, more) { more = !more }
         Stick(
@@ -189,17 +195,20 @@ private fun HoldButton(
 ) {
     var held by remember { mutableStateOf(false) }
     val hold by rememberUpdatedState(onHold)
+    val touch by rememberUpdatedState(LocalHapticFeedback.current)
+    val speed = LocalMouseSpeed.current
     DisposableEffect(Unit) { onDispose { if (held) hold(false) } }
     Box(
         Modifier.size(size.dp).systemGestureExclusion().clip(CircleShape)
-            .background(if (held || lit) Color(0x99F2B544) else Color(0x52101418))
+            .background(if (held || lit) Color(0x9935DFA8) else Color(0x52101418))
             .border(1.dp, Color(0x59FFFFFF), CircleShape)
-            .pointerInput(movesMouse) {
+            .pointerInput(movesMouse, speed) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    val mouse = MouseMoves()
+                    val mouse = MouseMoves(speed)
                     held = true
                     hold(true)
+                    touch.performHapticFeedback(HapticFeedbackType.VirtualKey)
                     do {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
                         if (movesMouse && change != null) mouse.add(change.positionChange())
@@ -218,12 +227,15 @@ private fun HoldButton(
     }
 }
 
+/** How far the mouse goes for a finger, where 1 is just as far. */
+internal val LocalMouseSpeed = compositionLocalOf { 1f }
+
 /** Passes movements to Windows in whole pixels and keeps the rest for the next one. */
-internal class MouseMoves {
+internal class MouseMoves(private val speed: Float) {
     private var rest = Offset.Zero
 
     fun add(move: Offset) {
-        rest += move
+        rest += move * speed
         val x = rest.x.toInt()
         val y = rest.y.toInt()
         if (x != 0 || y != 0) Screen.moveBy(x, y)
@@ -232,9 +244,9 @@ internal class MouseMoves {
 }
 
 /** Dragging moves the mouse. With [clicks] a short tap clicks. */
-internal suspend fun PointerInputScope.mouse(clicks: Boolean) = awaitEachGesture {
+internal suspend fun PointerInputScope.mouse(clicks: Boolean, speed: Float) = awaitEachGesture {
     val down = awaitFirstDown()
-    val mouse = MouseMoves()
+    val mouse = MouseMoves(speed)
     var distance = 0f
     while (true) {
         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break

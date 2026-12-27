@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -41,6 +42,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -69,11 +71,13 @@ private val letterColors = mapOf(
 
 /** An Xbox controller on the screen. Dragging between its parts moves the mouse, to look around. */
 @Composable
-internal fun PadControls(onKeyboard: () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+internal fun PadControls(size: Float, onMenu: () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     val pad = Gamepad.current ?: return@CompositionLocalProvider
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val spots = remember(maxWidth, maxHeight) { PadLayout(maxWidth.value, maxHeight.value) }
-        Box(Modifier.fillMaxSize().pointerInput(Unit) { mouse(clicks = false) })
+        val spots = remember(maxWidth, maxHeight, size) { PadLayout(maxWidth.value, maxHeight.value, size) }
+        val words = spots.unit * minOf(size, 1.1f)
+        val speed = LocalMouseSpeed.current
+        Box(Modifier.fillMaxSize().pointerInput(speed) { mouse(clicks = false, speed) })
 
         PadStick(spots.leftStick) { x, y -> pad.move(Side.LEFT, x, y) }
         PadStick(spots.rightStick) { x, y -> pad.move(Side.RIGHT, x, y) }
@@ -81,38 +85,43 @@ internal fun PadControls(onKeyboard: () -> Unit) = CompositionLocalProvider(Loca
 
         val top = 14.dp * spots.unit
         val trigger = RoundedCornerShape(topStart = top * 1.5f, topEnd = top * 1.5f, bottomStart = top, bottomEnd = top)
-        PadButton(spots.leftTrigger, trigger, movesMouse = true, onHold = { pad.pull(Side.LEFT, it) }) { Word("LT", 16f * spots.unit) }
-        PadButton(spots.rightTrigger, trigger, movesMouse = true, onHold = { pad.pull(Side.RIGHT, it) }) { Word("RT", 16f * spots.unit) }
-        PadButton(spots.leftBumper, RoundedCornerShape(50), onHold = { pad.press(Button.LB, it) }) { Word("LB", 14f * spots.unit) }
-        PadButton(spots.rightBumper, RoundedCornerShape(50), onHold = { pad.press(Button.RB, it) }) { Word("RB", 14f * spots.unit) }
+        PadButton(spots.leftTrigger, trigger, movesMouse = true, onHold = { pad.pull(Side.LEFT, it) }) { Word("LT", 16f * words) }
+        PadButton(spots.rightTrigger, trigger, movesMouse = true, onHold = { pad.pull(Side.RIGHT, it) }) { Word("RT", 16f * words) }
+        PadButton(spots.leftBumper, RoundedCornerShape(50), onHold = { pad.press(Button.LB, it) }) { Word("LB", 14f * words) }
+        PadButton(spots.rightBumper, RoundedCornerShape(50), onHold = { pad.press(Button.RB, it) }) { Word("RB", 14f * words) }
 
         spots.letters.forEach { (button, spot) ->
             val color = letterColors.getValue(button)
             PadButton(spot, CircleShape, color, onHold = { pad.press(button, it) }) { held ->
-                Word(button.name, 25f * spots.unit, if (held) Color.White else color)
+                Word(button.name, 25f * words, if (held) Color.White else color)
             }
         }
         spots.sticksDown.forEach { (button, spot) ->
             PadButton(spot, CircleShape, onHold = { pad.press(button, it) }) {
-                Word(if (button == Button.LEFT_STICK) "LS" else "RS", 12f * spots.unit)
+                Word(if (button == Button.LEFT_STICK) "LS" else "RS", 12f * words)
             }
         }
         val view = stringResource(R.string.pad_view)
         val menu = stringResource(R.string.pad_menu)
         PadButton(spots.view, CircleShape, name = view, onHold = { pad.press(Button.VIEW, it) }) { Picture { viewIcon() } }
         PadButton(spots.menu, CircleShape, name = menu, onHold = { pad.press(Button.MENU, it) }) { Picture { menuIcon() } }
-        PadButton(spots.keyboard, CircleShape, name = stringResource(R.string.show_keyboard), onHold = { if (!it) onKeyboard() }) {
-            Picture { keyboardIcon() }
-        }
+        MenuButton(spots.settings, onMenu)
     }
 }
+
+/** Opens the app's own menu over the game. */
+@Composable
+internal fun MenuButton(spot: Spot, onMenu: () -> Unit) =
+    PadButton(spot, CircleShape, name = stringResource(R.string.open_menu), onHold = { if (!it) onMenu() }) {
+        Icon(painterResource(R.drawable.ic_settings), null, Modifier.size(20.dp), tint = ink)
+    }
 
 @Composable
 private fun Word(text: String, size: Float, color: Color = ink) =
     Text(text, color = color, fontSize = size.sp, fontWeight = FontWeight.Bold, softWrap = false)
 
 @Composable
-internal fun Picture(draw: DrawScope.() -> Unit) = Canvas(Modifier.size(18.dp), draw)
+private fun Picture(draw: DrawScope.() -> Unit) = Canvas(Modifier.size(18.dp), draw)
 
 private fun Modifier.at(spot: Spot) =
     offset((spot.x - spot.width / 2).dp, (spot.y - spot.height / 2).dp).size(spot.width.dp, spot.height.dp)
@@ -130,15 +139,16 @@ internal fun PadButton(
 ) {
     var held by remember { mutableStateOf(false) }
     val hold by rememberUpdatedState(onHold)
-    val touch = LocalHapticFeedback.current
+    val touch by rememberUpdatedState(LocalHapticFeedback.current)
+    val speed = LocalMouseSpeed.current
     DisposableEffect(Unit) { onDispose { if (held) hold(false) } }
     Box(
         Modifier.at(spot).systemGestureExclusion()
             .then(if (name == null) Modifier else Modifier.semantics { contentDescription = name })
-            .pointerInput(movesMouse) {
+            .pointerInput(movesMouse, speed) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    val mouse = MouseMoves()
+                    val mouse = MouseMoves(speed)
                     held = true
                     hold(true)
                     touch.performHapticFeedback(HapticFeedbackType.VirtualKey)
@@ -268,20 +278,4 @@ private fun DrawScope.menuIcon() {
     for (y in listOf(0.22f, 0.5f, 0.78f)) {
         drawLine(ink, Offset(size.width * 0.1f, size.height * y), Offset(size.width * 0.9f, size.height * y), 2.dp.toPx(), StrokeCap.Round)
     }
-}
-
-internal fun DrawScope.keyboardIcon() {
-    drawRoundRect(ink, Offset(0f, size.height * 0.2f), Size(size.width, size.height * 0.62f), CornerRadius(2.5.dp.toPx()), Stroke(1.5.dp.toPx()))
-    for (y in listOf(0.38f, 0.52f)) for (x in 1..4) drawCircle(ink, 0.9.dp.toPx(), Offset(size.width * x / 5, size.height * y))
-    drawLine(ink, Offset(size.width * 0.3f, size.height * 0.67f), Offset(size.width * 0.7f, size.height * 0.67f), 1.5.dp.toPx(), StrokeCap.Round)
-}
-
-internal fun DrawScope.padIcon() {
-    drawRoundRect(ink, Offset(0f, size.height * 0.24f), Size(size.width, size.height * 0.54f), CornerRadius(size.height * 0.27f), Stroke(1.5.dp.toPx()))
-    val middle = Offset(size.width * 0.3f, size.height * 0.51f)
-    val arm = size.width * 0.11f
-    drawLine(ink, middle - Offset(arm, 0f), middle + Offset(arm, 0f), 1.5.dp.toPx(), StrokeCap.Round)
-    drawLine(ink, middle - Offset(0f, arm), middle + Offset(0f, arm), 1.5.dp.toPx(), StrokeCap.Round)
-    drawCircle(ink, 1.3.dp.toPx(), Offset(size.width * 0.66f, size.height * 0.58f))
-    drawCircle(ink, 1.3.dp.toPx(), Offset(size.width * 0.78f, size.height * 0.44f))
 }

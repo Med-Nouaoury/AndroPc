@@ -1,0 +1,99 @@
+package com.andropc.app
+
+import com.andropc.app.engine.ScreenMode
+import com.andropc.app.play.Bar
+import com.andropc.app.play.Controls
+import com.andropc.app.play.GraphicsCard
+import com.andropc.app.play.PictureShape
+import com.andropc.app.play.PlayOptions
+import com.andropc.app.play.SessionSpeed
+import com.andropc.app.play.SoundDelay
+import com.andropc.app.play.Tiles
+import com.andropc.app.play.Translation
+import com.andropc.app.play.TranslationDetails
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class PlayOptionsTest {
+    private val changed = PlayOptions(
+        rows = 720, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
+        tiles = Tiles.NEVER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, translation = Translation.OWN,
+        details = TranslationDetails(3, 0, 1, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true),
+        volume = 35, soundDelay = SoundDelay.LONG, controls = Controls.KEYBOARD, buttonSize = 85, buttonOpacity = 50, mouseSpeed = 150,
+        vibration = false, bar = Bar.NONE, extra = "BOX64_LOG=1\nA=b = c",
+    )
+
+    @Test
+    fun comesBackAsSaved() {
+        for (options in listOf(PlayOptions(), changed)) assertEquals(options, PlayOptions.fromJson(options.toJson()))
+    }
+
+    @Test
+    fun replacesWhatItDoesNotKnow() {
+        assertEquals(PlayOptions(), PlayOptions.fromJson("{"))
+        assertEquals(PlayOptions(), PlayOptions.fromJson("{}"))
+        val text = """{"rows":901,"shape":"ROUND","speedLimit":0,"volume":900,"buttonSize":5,"flags":9,"textureBias":-99,"bar":"SPEED"}"""
+        assertEquals(PlayOptions(bar = Bar.SPEED), PlayOptions.fromJson(text))
+    }
+
+    /** What GTA IV was measured with in 0.4.1. */
+    @Test
+    fun usuallyRunsAsMeasured() {
+        val environment = PlayOptions().environment()
+        assertEquals("d3d9.maxFrameRate = 60; d3d9.samplerAnisotropy = 16", environment["DXVK_CONFIG"])
+        val box64 = mapOf("CALLRET" to "1", "STRONGMEM" to "0", "SAFEFLAGS" to "1", "BIGBLOCK" to "2", "FASTNAN" to "1", "FASTROUND" to "1", "X87DOUBLE" to "0")
+        assertEquals(box64, environment.filterKeys { it.startsWith("BOX64_") }.mapKeys { it.key.removePrefix("BOX64_DYNAREC_") })
+    }
+
+    @Test
+    fun passesEveryChangeOn() {
+        val environment = changed.environment()
+        assertEquals(
+            "d3d9.maxFrameRate = 40; d3d9.samplerLodBias = -0.5; d3d9.useFP16 = True; dxvk.tilerMode = False; d3d9.maxFrameLatency = 1; " +
+                "d3d9.maxAvailableMemory = 1024; d3d9.customVendorId = 10de; d3d9.customDeviceId = 1c03; " +
+                "d3d9.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"",
+            environment["DXVK_CONFIG"],
+        )
+        assertEquals("3", environment["BOX64_DYNAREC_STRONGMEM"])
+        assertEquals("0", environment["BOX64_DYNAREC_CALLRET"])
+        assertEquals("0", environment["BOX64_DYNAREC_FASTNAN"])
+        assertEquals("35", environment["ANDROPC_VOLUME"])
+        assertEquals("60", environment["ANDROPC_SOUND_DELAY"])
+        assertEquals("1", environment["BOX64_LOG"])
+        assertEquals("b = c", environment["A"])
+    }
+
+    @Test
+    fun saysWhichExtraLinesAreWrong() {
+        assertEquals(listOf("two words=1", "=x", "alone"), PlayOptions.wrongExtra("A=1\n\ntwo words=1\n# note\n=x\nalone\nB_2 = "))
+        assertEquals("0", PlayOptions(extra = "BOX64_DYNAREC_CALLRET=0").environment()["BOX64_DYNAREC_CALLRET"])
+    }
+
+    @Test
+    fun givesEveryShape() {
+        fun mode(options: PlayOptions, long: Int = 3120, short: Int = 1440) = options.screenMode(long, short, 120)
+        assertEquals(ScreenMode(1950, 900, 120), mode(PlayOptions()))
+        assertEquals(ScreenMode(1600, 900, 120), mode(PlayOptions(shape = PictureShape.WIDE)))
+        assertEquals(ScreenMode(1200, 900, 120), mode(PlayOptions(shape = PictureShape.CLASSIC)))
+        // Never more rows than the phone has.
+        assertEquals(ScreenMode(960, 720, 120), mode(PlayOptions(shape = PictureShape.CLASSIC), 1600, 720))
+        for (rows in PlayOptions.ROWS) for (shape in PictureShape.entries) {
+            val size = mode(PlayOptions(rows = rows, shape = shape))
+            assertEquals("$size", rows, size.height)
+            assertEquals("$size", 0, size.width % 2)
+        }
+    }
+
+    @Test
+    fun showsEveryPictureEquallyLong() =
+        assertEquals(listOf(60, 120, 60, 90, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it).screenHertz })
+
+    @Test
+    fun countsOnlySecondsWithPictures() {
+        val speed = SessionSpeed()
+        assertNull(speed.average)
+        listOf(0, 60, 50, 0, 41).forEach(speed::add)
+        assertEquals(listOf(3, 50, 41), listOf(speed.seconds, speed.average, speed.lowest))
+    }
+}

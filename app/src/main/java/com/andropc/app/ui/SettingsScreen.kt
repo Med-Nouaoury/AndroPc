@@ -1,0 +1,488 @@
+package com.andropc.app.ui
+
+import android.app.LocaleManager
+import android.os.Build
+import android.os.LocaleList
+import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.dp
+import com.andropc.app.R
+import com.andropc.app.StorageUse
+import com.andropc.app.library.Game
+import com.andropc.app.play.Bar
+import com.andropc.app.play.Controls
+import com.andropc.app.play.GraphicsCard
+import com.andropc.app.play.PictureShape
+import com.andropc.app.play.PlayOptions
+import com.andropc.app.play.SoundDelay
+import com.andropc.app.play.Tiles
+import com.andropc.app.play.Translation
+import com.andropc.app.play.TranslationDetails
+import com.andropc.app.play.screenMode
+
+/** From this width on, two things fit side by side. */
+internal val WIDE = 600.dp
+
+private enum class SettingsPage(@StringRes val title: Int, @DrawableRes val icon: Int) {
+    PICTURE(R.string.set_picture, R.drawable.ic_picture),
+    GRAPHICS(R.string.set_graphics, R.drawable.ic_graphics),
+    PROCESSOR(R.string.set_processor, R.drawable.ic_processor),
+    SOUND(R.string.set_sound, R.drawable.ic_sound),
+    CONTROLS(R.string.set_controls, R.drawable.ic_controller),
+    NUMBERS(R.string.set_numbers, R.drawable.ic_numbers),
+    ADVANCED(R.string.set_advanced, R.drawable.ic_advanced),
+    STORAGE(R.string.set_storage, R.drawable.ic_storage),
+    LANGUAGE(R.string.set_language, R.drawable.ic_language),
+    ABOUT(R.string.set_about, R.drawable.ic_about);
+
+    /** Whether a single game can have its own. */
+    val forGames get() = this <= ADVANCED
+}
+
+/** The settings of the app, and those for all games. */
+@Composable
+fun SettingsScreen(
+    options: PlayOptions, onChange: (PlayOptions) -> Unit,
+    storage: StorageUse?, onCountStorage: () -> Unit, onClearShaders: () -> Unit,
+) {
+    val context = LocalContext.current
+    val pages = SettingsPage.entries.filter { it != SettingsPage.LANGUAGE || Build.VERSION.SDK_INT >= 33 }
+    Pages(
+        stringResource(R.string.tab_settings), onBack = null, pages,
+        summary = { page ->
+            when (page) {
+                SettingsPage.STORAGE -> stringResource(R.string.storage_summary)
+                SettingsPage.LANGUAGE -> languageName(appLanguage())
+                SettingsPage.ABOUT -> stringResource(R.string.about_version, versionName())
+                else -> summary(page, options)
+            }
+        },
+        note = stringResource(R.string.settings_note),
+    ) { page ->
+        when (page) {
+            SettingsPage.STORAGE -> StoragePage(storage, onCountStorage, onClearShaders)
+            SettingsPage.LANGUAGE -> LanguagePage { context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags(it) }
+            SettingsPage.ABOUT -> AboutPage()
+            else -> OptionsPage(page, options, onChange)
+        }
+    }
+}
+
+/** The same settings for one game, which can follow those for all games or have its own. */
+@Composable
+fun GameSettingsScreen(game: Game, options: PlayOptions, own: Boolean, onOwn: (Boolean) -> Unit, onChange: (PlayOptions) -> Unit, onBack: () -> Unit) {
+    Pages(
+        game.title, onBack, SettingsPage.entries.filter { it.forGames },
+        summary = { summary(it, options) },
+        note = stringResource(R.string.settings_note),
+        enabled = own,
+        top = { Panel { SwitchRow(stringResource(R.string.own_title), stringResource(if (own) R.string.own_on else R.string.own_off), own, onOwn) } },
+    ) { OptionsPage(it, options, onChange) }
+}
+
+/** A list of pages. On a wide screen the open page is beside the list, otherwise in its place. */
+@Composable
+private fun Pages(
+    title: String,
+    onBack: (() -> Unit)?,
+    pages: List<SettingsPage>,
+    summary: @Composable (SettingsPage) -> String,
+    note: String,
+    enabled: Boolean = true,
+    top: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.(SettingsPage) -> Unit,
+) {
+    var chosen by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    // Turned off while a page is open.
+    val open = chosen.takeIf { enabled }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= WIDE
+        if (onBack != null) BackHandler(onBack = onBack)
+        BackHandler(enabled = !wide && open != null) { chosen = null }
+        val list = @Composable { modifier: Modifier, selected: SettingsPage? ->
+            Column(modifier.verticalScroll(rememberScrollState())) {
+                PageTitle(title, onBack)
+                Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), Arrangement.spacedBy(14.dp)) {
+                    top?.invoke()
+                    pages.groupBy { it.forGames }.values.forEach { group ->
+                        Panel {
+                            group.forEach { page ->
+                                LinkRow(page.icon, stringResource(page.title), summary(page), page == selected, enabled) { chosen = page }
+                            }
+                        }
+                    }
+                    Text(note, Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        val page = @Composable { modifier: Modifier, shown: SettingsPage, back: (() -> Unit)? ->
+            key(shown) {
+                Column(modifier.verticalScroll(rememberScrollState())) {
+                    PageTitle(stringResource(shown.title), back)
+                    Column(Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp).padding(bottom = 24.dp), Arrangement.spacedBy(14.dp)) { content(shown) }
+                }
+            }
+        }
+        if (wide) {
+            val shown = open ?: pages.first().takeIf { enabled }
+            Row(Modifier.fillMaxSize(), Arrangement.Center) {
+                list((if (shown == null) Modifier.width(640.dp) else Modifier.weight(0.42f)).fillMaxHeight(), shown)
+                if (shown != null) page(Modifier.weight(0.58f).fillMaxHeight(), shown, null)
+            }
+        } else if (open != null) {
+            page(Modifier.fillMaxSize(), open) { chosen = null }
+        } else {
+            list(Modifier.fillMaxSize(), null)
+        }
+    }
+}
+
+@Composable
+private fun sizeName(options: PlayOptions): String {
+    val context = LocalContext.current
+    val mode = remember(options.rows, options.shape) { options.screenMode(context) }
+    return stringResource(R.string.picture_size, mode.width, mode.height)
+}
+
+/** The most telling values of a page, in one line. */
+@Composable
+private fun summary(page: SettingsPage, options: PlayOptions): String = when (page) {
+    SettingsPage.PICTURE -> facts(sizeName(options), stringResource(R.string.fps, options.speedLimit))
+    SettingsPage.GRAPHICS -> facts(
+        filterName(options.textureFilter),
+        if (options.card == GraphicsCard.AUTOMATIC) stringResource(R.string.gigabytes, options.videoMemory / 1024) else options.card.label,
+    )
+    SettingsPage.PROCESSOR -> stringResource(options.translation.label)
+    SettingsPage.SOUND -> "${options.volume}%"
+    SettingsPage.CONTROLS -> facts(stringResource(options.controls.label), "${options.buttonSize}%")
+    SettingsPage.NUMBERS -> stringResource(options.bar.label)
+    SettingsPage.ADVANCED -> {
+        val lines = options.extra.lines().count { it.isNotBlank() }
+        if (lines == 0) stringResource(R.string.extra_none) else stringResource(R.string.extra_count, lines)
+    }
+    else -> ""
+}
+
+@Composable
+internal fun optionsSummary(options: PlayOptions): String =
+    facts(sizeName(options), stringResource(R.string.fps, options.speedLimit), stringResource(options.translation.label))
+
+@Composable
+private fun filterName(value: Int) = if (value == 0) stringResource(R.string.filter_game) else stringResource(R.string.filter_times, value)
+
+private val Translation.label
+    @StringRes get() = when (this) {
+        Translation.SAFE -> R.string.translation_safe
+        Translation.BALANCED -> R.string.translation_balanced
+        Translation.FAST -> R.string.translation_fast
+        Translation.OWN -> R.string.translation_own
+    }
+
+private val Controls.label
+    @StringRes get() = if (this == Controls.CONTROLLER) R.string.controls_pad else R.string.controls_keyboard
+
+private val Bar.label
+    @StringRes get() = when (this) {
+        Bar.ALL -> R.string.bar_all
+        Bar.SPEED -> R.string.bar_speed
+        Bar.NONE -> R.string.bar_none
+    }
+
+@Composable
+private fun OptionsPage(page: SettingsPage, options: PlayOptions, onChange: (PlayOptions) -> Unit) = when (page) {
+    SettingsPage.PICTURE -> PicturePage(options, onChange)
+    SettingsPage.GRAPHICS -> GraphicsPage(options, onChange)
+    SettingsPage.PROCESSOR -> ProcessorPage(options, onChange)
+    SettingsPage.SOUND -> Panel {
+        SliderRow(stringResource(R.string.volume), stringResource(R.string.volume_about), options.volume, 0..100) { onChange(options.copy(volume = it)) }
+        SegmentRow(
+            stringResource(R.string.sound_delay), stringResource(R.string.sound_delay_about),
+            listOf(
+                SoundDelay.SHORT to stringResource(R.string.delay_short), SoundDelay.NORMAL to stringResource(R.string.delay_normal),
+                SoundDelay.LONG to stringResource(R.string.delay_long),
+            ),
+            options.soundDelay,
+        ) { onChange(options.copy(soundDelay = it)) }
+    }
+    SettingsPage.CONTROLS -> Panel { ControlRows(options, onChange) }
+    SettingsPage.NUMBERS -> Panel { BarRow(options, onChange) }
+    SettingsPage.ADVANCED -> AdvancedPage(options, onChange)
+    else -> Unit
+}
+
+@Composable
+private fun PicturePage(options: PlayOptions, onChange: (PlayOptions) -> Unit) = Panel {
+    ChoiceRow(
+        stringResource(R.string.resolution), stringResource(R.string.resolution_about),
+        PlayOptions.ROWS.map { rows ->
+            Option(
+                rows, sizeName(options.copy(rows = rows)),
+                stringResource(
+                    when (rows) {
+                        600 -> R.string.rows_600
+                        720 -> R.string.rows_720
+                        800 -> R.string.rows_800
+                        900 -> R.string.rows_900
+                        else -> R.string.rows_1080
+                    },
+                ),
+            )
+        },
+        options.rows,
+    ) { onChange(options.copy(rows = it)) }
+    SegmentRow(
+        stringResource(R.string.shape), stringResource(R.string.shape_about),
+        listOf(PictureShape.FULL to stringResource(R.string.shape_full), PictureShape.WIDE to "16:9", PictureShape.CLASSIC to "4:3"),
+        options.shape,
+    ) { onChange(options.copy(shape = it)) }
+    SegmentRow(
+        stringResource(R.string.speed_limit), stringResource(R.string.speed_limit_about),
+        PlayOptions.SPEED_LIMITS.map { it to "$it" }, options.speedLimit,
+    ) { onChange(options.copy(speedLimit = it)) }
+}
+
+@Composable
+private fun GraphicsPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) {
+    Panel(title = stringResource(R.string.graphics_quality)) {
+        ChoiceRow(
+            stringResource(R.string.filter), stringResource(R.string.filter_about),
+            PlayOptions.TEXTURE_FILTERS.map { Option(it, filterName(it)) }, options.textureFilter,
+        ) { onChange(options.copy(textureFilter = it)) }
+        SegmentRow(
+            stringResource(R.string.bias), stringResource(R.string.bias_about),
+            listOf(5 to stringResource(R.string.bias_soft), 0 to stringResource(R.string.bias_normal), -5 to stringResource(R.string.bias_sharp)),
+            options.textureBias,
+        ) { onChange(options.copy(textureBias = it)) }
+    }
+    Panel(title = stringResource(R.string.graphics_speed)) {
+        SwitchRow(stringResource(R.string.half), stringResource(R.string.half_about), options.halfPrecision) { onChange(options.copy(halfPrecision = it)) }
+        SegmentRow(
+            stringResource(R.string.tiles), stringResource(R.string.tiles_about),
+            listOf(
+                Tiles.AUTOMATIC to stringResource(R.string.automatic), Tiles.ALWAYS to stringResource(R.string.always),
+                Tiles.NEVER to stringResource(R.string.never),
+            ),
+            options.tiles,
+        ) { onChange(options.copy(tiles = it)) }
+        SwitchRow(stringResource(R.string.reaction), stringResource(R.string.reaction_about), options.quickReaction) { onChange(options.copy(quickReaction = it)) }
+    }
+    Panel(title = stringResource(R.string.graphics_told)) {
+        ChoiceRow(
+            stringResource(R.string.card), stringResource(R.string.card_about),
+            GraphicsCard.entries.map { Option(it, it.label.ifEmpty { stringResource(R.string.automatic) }) }, options.card,
+        ) { onChange(options.copy(card = it)) }
+        SegmentRow(
+            stringResource(R.string.video_memory), stringResource(R.string.video_memory_about),
+            PlayOptions.VIDEO_MEMORY.map { it to stringResource(R.string.gigabytes, it / 1024) }, options.videoMemory,
+        ) { onChange(options.copy(videoMemory = it)) }
+    }
+}
+
+@Composable
+private fun ProcessorPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) {
+    Panel {
+        ChoiceRow(
+            stringResource(R.string.translation), stringResource(R.string.translation_about),
+            Translation.entries.map {
+                Option(
+                    it, stringResource(it.label),
+                    stringResource(
+                        when (it) {
+                            Translation.SAFE -> R.string.translation_safe_about
+                            Translation.BALANCED -> R.string.translation_balanced_about
+                            Translation.FAST -> R.string.translation_fast_about
+                            Translation.OWN -> R.string.translation_own_about
+                        },
+                    ),
+                )
+            },
+            options.translation,
+        ) { onChange(options.copy(translation = it)) }
+    }
+    if (options.translation != Translation.OWN) return
+    val details = options.details
+    fun change(changed: TranslationDetails) = onChange(options.copy(details = changed))
+    Panel(title = "Box64") {
+        ChoiceRow(
+            stringResource(R.string.order), stringResource(R.string.order_about),
+            listOf(R.string.order_0, R.string.order_1, R.string.order_2, R.string.order_3).mapIndexed { i, name -> Option(i, stringResource(name)) },
+            details.memoryOrder,
+        ) { change(details.copy(memoryOrder = it)) }
+        ChoiceRow(
+            stringResource(R.string.flags), stringResource(R.string.flags_about),
+            listOf(R.string.flags_0, R.string.flags_1, R.string.flags_2).mapIndexed { i, name -> Option(i, stringResource(name)) },
+            details.flags,
+        ) { change(details.copy(flags = it)) }
+        ChoiceRow(
+            stringResource(R.string.blocks), stringResource(R.string.blocks_about),
+            listOf(R.string.blocks_0, R.string.blocks_1, R.string.blocks_2, R.string.blocks_3).mapIndexed { i, name -> Option(i, stringResource(name)) },
+            details.blocks,
+        ) { change(details.copy(blocks = it)) }
+        SwitchRow(stringResource(R.string.returns), stringResource(R.string.returns_about), details.quickReturns) { change(details.copy(quickReturns = it)) }
+        SwitchRow(stringResource(R.string.rounding), stringResource(R.string.rounding_about), details.exactRounding) { change(details.copy(exactRounding = it)) }
+        SwitchRow(stringResource(R.string.nan), stringResource(R.string.nan_about), details.exactNan) { change(details.copy(exactNan = it)) }
+        SwitchRow(stringResource(R.string.doubles), stringResource(R.string.doubles_about), details.doublePrecision) { change(details.copy(doublePrecision = it)) }
+    }
+}
+
+/** Also in the menu of a running game, where they change at once. */
+@Composable
+internal fun ControlRows(options: PlayOptions, onChange: (PlayOptions) -> Unit) {
+    SegmentRow(
+        stringResource(R.string.controls), null, Controls.entries.map { it to stringResource(it.label) }, options.controls,
+    ) { onChange(options.copy(controls = it)) }
+    SliderRow(stringResource(R.string.button_size), null, options.buttonSize, PlayOptions.BUTTON_SIZE) { onChange(options.copy(buttonSize = it)) }
+    SliderRow(stringResource(R.string.button_opacity), null, options.buttonOpacity, PlayOptions.BUTTON_OPACITY) { onChange(options.copy(buttonOpacity = it)) }
+    SliderRow(stringResource(R.string.mouse_speed), stringResource(R.string.mouse_speed_about), options.mouseSpeed, PlayOptions.MOUSE_SPEED, 25) {
+        onChange(options.copy(mouseSpeed = it))
+    }
+    SwitchRow(stringResource(R.string.vibration), stringResource(R.string.vibration_about), options.vibration) { onChange(options.copy(vibration = it)) }
+}
+
+@Composable
+internal fun BarRow(options: PlayOptions, onChange: (PlayOptions) -> Unit) = SegmentRow(
+    stringResource(R.string.bar), stringResource(R.string.bar_about), Bar.entries.map { it to stringResource(it.label) }, options.bar,
+) { onChange(options.copy(bar = it)) }
+
+@Composable
+private fun AdvancedPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) {
+    var text by rememberSaveable(options.extra) { mutableStateOf(options.extra) }
+    var resetting by rememberSaveable { mutableStateOf(false) }
+    val wrong = PlayOptions.wrongExtra(text)
+    Panel {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.extra), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.extra_about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(
+                text, { text = it }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 8,
+                textStyle = TextStyle(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr),
+                isError = wrong.isNotEmpty(),
+                supportingText = if (wrong.isEmpty()) null else ({ Text(stringResource(R.string.extra_wrong, wrong.first())) }),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+            )
+            SideButton(stringResource(R.string.save), Modifier.align(Alignment.End), enabled = text != options.extra && wrong.isEmpty()) {
+                onChange(options.copy(extra = text))
+            }
+        }
+    }
+    SideButton(stringResource(R.string.reset), Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.error, enabled = options != PlayOptions()) { resetting = true }
+    if (resetting) {
+        AlertDialog(
+            onDismissRequest = { resetting = false },
+            text = { Text(stringResource(R.string.reset_about)) },
+            confirmButton = { TextButton(onClick = { resetting = false; onChange(PlayOptions()) }) { Text(stringResource(R.string.reset_confirm)) } },
+            dismissButton = { TextButton(onClick = { resetting = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun StoragePage(use: StorageUse?, onCount: () -> Unit, onClearShaders: () -> Unit) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { onCount() }
+    fun size(bytes: Long?) = bytes?.let { Formatter.formatShortFileSize(context, it) } ?: "…"
+    Panel {
+        FactRow(stringResource(R.string.storage_engine), size(use?.engine))
+        FactRow(stringResource(R.string.storage_windows), size(use?.windows))
+        FactRow(stringResource(R.string.storage_shaders), size(use?.shaders))
+    }
+    SideButton(stringResource(R.string.clear_shaders), Modifier.fillMaxWidth(), enabled = (use?.shaders ?: 0) > 0, onClick = onClearShaders)
+    Note(stringResource(R.string.clear_shaders_about))
+}
+
+@Composable
+private fun Note(text: String) =
+    Text(text, Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+/** Empty when the app follows the phone. */
+@Composable
+private fun appLanguage(): String =
+    if (Build.VERSION.SDK_INT < 33) "" else LocalContext.current.getSystemService(LocaleManager::class.java).applicationLocales.let { if (it.isEmpty) "" else it[0].language }
+
+/** Languages are named in themselves, so that everyone finds their own. */
+@Composable
+private fun languageName(language: String) = when (language) {
+    "en" -> "English"
+    "ar" -> "العربية"
+    else -> stringResource(R.string.language_phone)
+}
+
+@Composable
+private fun LanguagePage(onChoose: (String) -> Unit) = Panel {
+    ChoiceRow(
+        stringResource(R.string.set_language), null, listOf("", "en", "ar").map { Option(it, languageName(it)) }, appLanguage(), onChoose,
+    )
+}
+
+@Composable
+private fun versionName(): String {
+    val context = LocalContext.current
+    return remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+}
+
+@Composable
+private fun AboutPage() {
+    Panel {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.ic_logo), null, Modifier.size(76.dp))
+            Column {
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
+                Text(stringResource(R.string.about_version, versionName()), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Text(stringResource(R.string.about_text), Modifier.padding(18.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+    Panel(title = stringResource(R.string.about_parts)) {
+        FactRow("Wine", "LGPL 2.1")
+        FactRow("Box64", "MIT")
+        FactRow("DXVK", "zlib")
+        FactRow("Mesa Turnip", "MIT")
+        FactRow("XZ for Java", "0BSD")
+    }
+    Note(stringResource(R.string.about_marks))
+    Spacer(Modifier.height(4.dp))
+}

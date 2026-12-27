@@ -16,6 +16,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
 #include <time.h>
@@ -293,6 +294,21 @@ bool loadAAudio() {
     return loaded;
 }
 
+/** A whole number that the app gives to the game, see PlayOptions.kt. */
+int option(const char* name, int usual, int lowest, int highest) {
+    const char* text = getenv(name);
+    return text && *text ? std::clamp(atoi(text), lowest, highest) : usual;
+}
+
+/** What samples are multiplied by. The ear hears half the percent as about half as loud when it is squared. */
+float loudness() {
+    static const float value = [] {
+        float part = static_cast<float>(option("ANDROPC_VOLUME", 100, 0, 100)) / 100;
+        return part * part;
+    }();
+    return value;
+}
+
 /** Threads started meanwhile get no signals, which Wine would take for its own. */
 class SignalsBlocked {
 public:
@@ -342,6 +358,9 @@ struct pa_stream {
         if (queue->render(out, count)) {
             empty.store(true);
             wake();
+        }
+        if (float part = loudness(); part != 1) {
+            for (int32_t i = 0; i < count * 2; i++) out[i] *= part;
         }
         frames.fetch_add(count);
         renderedFrames.store(count);
@@ -414,9 +433,10 @@ private:
         aaudio_result_t result = aaudio.AAudioStreamBuilder_openStream(builder, &output);
         aaudio.AAudioStreamBuilder_delete(builder);
         if (result == AAUDIO_OK) {
-            // Room for 20 ms, because games keep the processor busy.
+            // Usually room for 20 ms, because games keep the processor busy.
             int32_t burst = std::max(aaudio.AAudioStream_getFramesPerBurst(output), 1);
-            int32_t bursts = std::max(static_cast<int32_t>(spec.rate / 50) / burst + 1, 2);
+            int32_t room = static_cast<int32_t>(spec.rate) * option("ANDROPC_SOUND_DELAY", 20, 5, 200) / 1000;
+            int32_t bursts = std::max(room / burst + 1, 2);
             aaudio.AAudioStream_setBufferSizeInFrames(output, burst * bursts);
             result = aaudio.AAudioStream_requestStart(output);
             if (result == AAUDIO_OK) {

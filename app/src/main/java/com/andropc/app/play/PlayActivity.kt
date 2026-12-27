@@ -19,6 +19,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.andropc.app.engine.PlayState
 import com.andropc.app.engine.Windows
+import com.andropc.app.library.Cover
+import com.andropc.app.library.Covers
+import com.andropc.app.library.Game
 import com.andropc.app.ui.PlayScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,7 +42,7 @@ class PlayActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            preferredRefreshRate = PlaySettings(this@PlayActivity).speedLimit.coerceAtLeast(60).toFloat()
+            preferredRefreshRate = OptionStore(this@PlayActivity).forGame(intent.getStringExtra(GAME)).screenHertz.toFloat()
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -48,40 +51,81 @@ class PlayActivity : ComponentActivity() {
         }
         val folder = intent.getStringExtra(FOLDER)
         val program = intent.getStringExtra(PROGRAM)
-        model.start(folder, program)
+        model.start(folder, program, intent.getStringExtra(GAME))
+        val title = intent.getStringExtra(TITLE)
         setContent {
-            PlayScreen(model.state, isTest = program == null, onStop = model::stop, onClose = ::finish) { GameView(it) }
+            PlayScreen(model, title, onClose = ::finish) { GameView(it) }
         }
     }
 
     companion object {
         private const val FOLDER = "folder"
         private const val PROGRAM = "program"
+        private const val GAME = "game"
+        private const val TITLE = "title"
 
-        fun forGame(context: Context, folder: String, program: String): Intent =
-            Intent(context, PlayActivity::class.java).putExtra(FOLDER, folder).putExtra(PROGRAM, program)
+        fun forGame(context: Context, folder: String, game: Game): Intent =
+            Intent(context, PlayActivity::class.java).putExtra(FOLDER, folder).putExtra(PROGRAM, game.scan.executable)
+                .putExtra(GAME, game.id).putExtra(TITLE, game.title)
 
         fun forTest(context: Context) = Intent(context, PlayActivity::class.java)
     }
 }
 
 class PlayViewModel(app: Application) : AndroidViewModel(app) {
-    private val windows = Windows(app)
+    private val store = OptionStore(app)
+    private val history = PlayHistory(app)
+    private var gameId: String? = null
+    private lateinit var windows: Windows
     private val mutableState = MutableStateFlow<PlayState>(PlayState.Starting)
     val state: StateFlow<PlayState> = mutableState
+    private val mutableOptions = MutableStateFlow(PlayOptions())
+
+    /** Those for the controls and the bar also change a running game. */
+    val options: StateFlow<PlayOptions> = mutableOptions
+    private val mutableCover = MutableStateFlow<Cover?>(null)
+    val cover: StateFlow<Cover?> = mutableCover
+
+    /** How fast this session was so far. */
+    val speed = SessionSpeed()
+    private var savedSeconds = 0
     private var started = false
 
-    fun start(folder: String?, program: String?) {
+    fun start(folder: String?, program: String?, game: String?) {
         if (started) return
         started = true
+        gameId = game
+        mutableOptions.value = store.forGame(game)
+        windows = Windows(getApplication(), options.value)
+        if (game != null) viewModelScope.launch(Dispatchers.IO) { mutableCover.value = Covers(getApplication()).load(game) }
         viewModelScope.launch(Dispatchers.IO) {
             val show = { state: PlayState -> mutableState.update { if (it is PlayState.Stopping) it else state } }
             val end = runInterruptible {
                 if (folder != null && program != null) windows.play(File(folder), program, show) else windows.graphicsTest(show)
             }
             Log.i("AndroPC", "ended: ${end.passed}\n${end.log}")
+            saveTime()
             mutableState.value = end
         }
+    }
+
+    fun change(options: PlayOptions) {
+        mutableOptions.value = options
+        store.saveFor(gameId, options)
+    }
+
+    /** Called once every second while the game shows pictures. */
+    fun count(numbers: Numbers) {
+        speed.add(numbers.pictures)
+        // Now and then, because Android may end the app without asking.
+        if (speed.seconds - savedSeconds >= 60) saveTime()
+    }
+
+    @Synchronized
+    private fun saveTime() {
+        val seconds = speed.seconds - savedSeconds
+        if (seconds > 0) gameId?.let { history.add(it, seconds.toLong(), speed.average) }
+        savedSeconds += seconds
     }
 
     /** The program ends, and [start] then reports it. */
@@ -91,7 +135,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        if (state.value !is PlayState.Ended) thread { windows.stop(explain = false) }
+        saveTime()
+        if (started && state.value !is PlayState.Ended) thread { windows.stop(explain = false) }
     }
 }
 

@@ -3,6 +3,7 @@ package com.andropc.app
 import com.andropc.app.play.Gamepad
 import com.andropc.app.play.Gamepad.Button
 import com.andropc.app.play.Gamepad.Side
+import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.percentIn
 import com.andropc.app.ui.PadLayout
 import com.andropc.app.ui.Spot
@@ -58,14 +59,16 @@ class GamepadTest {
     fun partsStayApartAndOnTheScreen() {
         // Galaxy S24 Ultra, other phones, a small one and a tablet.
         for ((width, height) in listOf(832f to 384f, 780f to 360f, 915f to 412f, 960f to 411f, 667f to 360f, 1024f to 768f)) {
-            val layout = PadLayout(width, height)
-            for (spot in layout.all) {
-                assertTrue("$width x $height: $spot", spot.x - spot.width / 2 >= 0 && spot.x + spot.width / 2 <= width)
-                assertTrue("$width x $height: $spot", spot.y - spot.height / 2 >= 0 && spot.y + spot.height / 2 <= height)
-                assertTrue("$width x $height: $spot", minOf(spot.width, spot.height) >= 32)
-            }
-            for ((i, one) in layout.all.withIndex()) for (other in layout.all.drop(i + 1)) {
-                assertTrue("$width x $height: $one and $other", apart(one, other))
+            for (size in listOf(1f, PlayOptions.BUTTON_SIZE.first / 100f, PlayOptions.BUTTON_SIZE.last / 100f)) {
+                val layout = PadLayout(width, height, size)
+                for (spot in layout.all) {
+                    assertTrue("$width x $height: $spot", spot.x - spot.width / 2 >= 0 && spot.x + spot.width / 2 <= width)
+                    assertTrue("$width x $height: $spot", spot.y - spot.height / 2 >= 0 && spot.y + spot.height / 2 <= height)
+                    assertTrue("$width x $height: $spot", minOf(spot.width, spot.height) >= 32 * minOf(size, 1f))
+                }
+                for ((i, one) in layout.all.withIndex()) for (other in layout.all.drop(i + 1)) {
+                    assertTrue("$width x $height at $size: $one and $other", apart(one, other))
+                }
             }
         }
     }

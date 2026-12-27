@@ -23,10 +23,39 @@ object PeAnalyzer {
     private const val MAX_NAME = 256
 
     private const val DIR_IMPORT = 1
+    private const val DIR_RESOURCE = 2
     private const val DIR_DELAY_IMPORT = 13
     private const val DIR_CLR = 14
 
     fun analyze(channel: SeekableByteChannel): PeInfo {
+        val program = open(channel)
+        val image = program.image
+        val imports = linkedSetOf<String>()
+        // Packed or protected games can have broken import tables; keep what was readable.
+        try {
+            image.readNames(program.directory(DIR_IMPORT), 20, imports) { it.uint(12) }
+        } catch (_: IOException) {
+        }
+        try {
+            image.readNames(program.directory(DIR_DELAY_IMPORT), 32, imports) {
+                val name = it.uint(4)
+                val usesRva = it.getInt(0) and 1 == 1
+                if (usesRva || name == 0L) name else name - program.imageBase
+            }
+        } catch (_: IOException) {
+        }
+        return PeInfo(program.arch, isDotNet = program.directory(DIR_CLR) != 0L, imports = imports)
+    }
+
+    /** The program's icon as an .ico file, or null when it has none. */
+    fun icon(channel: SeekableByteChannel): ByteArray? {
+        val program = open(channel)
+        return IconReader.read(program.image, program.directory(DIR_RESOURCE))
+    }
+
+    private class Program(val arch: CpuArch, val imageBase: Long, val image: Image, val directory: (Int) -> Long)
+
+    private fun open(channel: SeekableByteChannel): Program {
         val reader = Reader(channel)
         val dos = reader.at(0, 64)
         if (dos.getShort(0).toInt() != 0x5A4D) throw PeFormatException("no MZ signature")
@@ -69,27 +98,12 @@ object PeAnalyzer {
             )
         }
         val image = Image(reader, sections, headersSize)
-
-        val imports = linkedSetOf<String>()
-        // Packed or protected games can have broken import tables; keep what was readable.
-        try {
-            image.readNames(directoryRva(DIR_IMPORT), 20, imports) { it.uint(12) }
-        } catch (_: IOException) {
-        }
-        try {
-            image.readNames(directoryRva(DIR_DELAY_IMPORT), 32, imports) {
-                val name = it.uint(4)
-                val usesRva = it.getInt(0) and 1 == 1
-                if (usesRva || name == 0L) name else name - imageBase
-            }
-        } catch (_: IOException) {
-        }
-        return PeInfo(arch, isDotNet = directoryRva(DIR_CLR) != 0L, imports = imports)
+        return Program(arch, imageBase, image, ::directoryRva)
     }
 
-    private class Section(val rva: Long, val rawSize: Long, val rawOffset: Long)
+    internal class Section(val rva: Long, val rawSize: Long, val rawOffset: Long)
 
-    private class Image(
+    internal class Image(
         private val reader: Reader,
         private val sections: List<Section>,
         private val headersSize: Long,
@@ -100,6 +114,9 @@ object PeAnalyzer {
                 ?: throw PeFormatException("address outside the file")
             return section.rawOffset + (rva - section.rva)
         }
+
+        /** [size] bytes at an address in the running program. */
+        fun at(rva: Long, size: Int): ByteBuffer = reader.at(offsetOf(rva), size)
 
         fun readNames(
             tableRva: Long,
@@ -117,7 +134,7 @@ object PeAnalyzer {
         }
     }
 
-    private class Reader(private val channel: SeekableByteChannel) {
+    internal class Reader(private val channel: SeekableByteChannel) {
         fun at(offset: Long, size: Int): ByteBuffer {
             val buffer = fill(offset, size)
             if (buffer.limit() < size) throw EOFException("file is cut short")

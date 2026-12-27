@@ -13,6 +13,10 @@ interface FileNode {
     val size: Long
     fun children(): List<FileNode>
     fun <T> read(block: (SeekableByteChannel) -> T): T
+
+    /** The file at [path], with / between the names, or null. */
+    fun find(path: String): FileNode? =
+        path.split('/').fold(this as FileNode?) { node, name -> node?.children()?.firstOrNull { it.name == name } }
 }
 
 enum class GraphicsApi { DIRECTDRAW, D3D8, D3D9, D3D10, D3D11, D3D12, OPENGL, VULKAN }
@@ -138,7 +142,8 @@ object GameScanner {
         "easyanticheat", "battleye", "beservice", "updater", "patcher", "cefprocess", "helper",
     )
 
-    private fun isHelper(path: String): Boolean {
+    /** Installers, crash reporters and the like. */
+    internal fun isHelper(path: String): Boolean {
         val lower = path.lowercase()
         return helperWords.any { it in lower }
     }

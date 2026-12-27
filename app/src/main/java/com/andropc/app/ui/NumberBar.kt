@@ -11,11 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,13 +28,12 @@ private val good = Color(0xFF7BD88F)
 private val fair = Color(0xFFFFD166)
 private val bad = Color(0xFFFF7B72)
 
-/** The numbers of the running game in one line. A tap leaves only the pictures per second, another brings the rest back. */
+/** The numbers of the running game in one line, or with [short] only the pictures per second. */
 @Composable
-internal fun NumberBar(numbers: Numbers, modifier: Modifier) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-    var short by rememberSaveable { mutableStateOf(false) }
+internal fun NumberBar(numbers: Numbers, short: Boolean, modifier: Modifier, onTap: () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Row(
         modifier.padding(top = 5.dp).height(30.dp).clip(RoundedCornerShape(15.dp)).background(Color(0xB30B0E12))
-            .clickable(remember { MutableInteractionSource() }, null) { short = !short }.padding(horizontal = 14.dp),
+            .clickable(remember { MutableInteractionSource() }, null) { onTap() }.padding(horizontal = 14.dp),
         Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
     ) {
         Number("FPS", "${numbers.pictures}", if (numbers.pictures >= 55) good else if (numbers.pictures >= 30) fair else bad)

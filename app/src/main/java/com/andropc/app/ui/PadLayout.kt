@@ -5,16 +5,19 @@ import com.andropc.app.play.Gamepad.Button
 /** Where a part of the controller is: its middle and its size, in dp. */
 internal data class Spot(val x: Float, val y: Float, val width: Float, val height: Float = width)
 
-/** Places the parts of an Xbox controller on a screen of [width] x [height] dp, for two thumbs and two index fingers. */
-internal class PadLayout(private val width: Float, private val height: Float) {
+/**
+ * Places the parts of an Xbox controller on a screen of [width] x [height] dp, for two thumbs and two index
+ * fingers. With another [size] than 1 the parts stay where they are and are smaller or larger.
+ */
+internal class PadLayout(private val width: Float, private val height: Float, private val size: Float = 1f) {
     /** 1 on a phone like the Galaxy S24 Ultra, 832 x 384 dp. */
     val unit = minOf(height / 384, width / 780).coerceIn(0.85f, 1.35f)
 
     // Games show help and money in the corners above these.
-    val leftTrigger = left(62f, top(124f), 86f, 44f)
-    val leftBumper = left(154f, top(121f), 82f, 38f)
-    val rightTrigger = right(62f, top(124f), 86f, 44f)
-    val rightBumper = right(154f, top(121f), 82f, 38f)
+    val leftTrigger = left(62f, top(124f), 86f, 44f, top = true)
+    val leftBumper = left(154f, top(121f), 82f, 38f, top = true)
+    val rightTrigger = right(62f, top(124f), 86f, 44f, top = true)
+    val rightBumper = right(154f, top(121f), 82f, 38f, top = true)
 
     val leftStick = left(108f, bottom(150f), 140f)
     val rightStick = right(240f, bottom(70f), 116f)
@@ -35,14 +38,22 @@ internal class PadLayout(private val width: Float, private val height: Float) {
     )
 
     val view = middle(-54f)
-    val keyboard = middle(0f)
+
+    /** Opens the app's own menu. */
+    val settings = middle(0f)
     val menu = middle(54f)
 
     val all get() = listOf(leftTrigger, leftBumper, rightTrigger, rightBumper, leftStick, rightStick, cross) +
-        sticksDown.values + letters.values + view + keyboard + menu
+        sticksDown.values + letters.values + view + settings + menu
 
-    private fun left(x: Float, y: Float, w: Float, h: Float = w) = Spot(x * unit, y, w * unit, h * unit)
-    private fun right(x: Float, y: Float, w: Float, h: Float = w) = Spot(width - x * unit, y, w * unit, h * unit)
+    private fun left(x: Float, y: Float, w: Float, h: Float = w, top: Boolean = false) = spot(x * unit, y, w, h, top)
+    private fun right(x: Float, y: Float, w: Float, h: Float = w, top: Boolean = false) = spot(width - x * unit, y, w, h, top)
+    private fun spot(x: Float, y: Float, w: Float, h: Float, top: Boolean): Spot {
+        // The two at the top are close together.
+        val scale = unit * if (top) minOf(size, 1.08f) else size
+        return Spot(x, y, w * scale, h * scale)
+    }
+
     private fun middle(x: Float) = Spot(width / 2 + x * unit, BAR + 6 + SMALL / 2, SMALL)
     private fun top(y: Float) = y * unit
     private fun bottom(y: Float) = height - y * unit

@@ -12,10 +12,16 @@ import com.andropc.app.device.DeviceReport
 import com.andropc.app.engine.Engine
 import com.andropc.app.engine.EngineTest
 import com.andropc.app.engine.Windows
+import com.andropc.app.library.Cover
+import com.andropc.app.library.Covers
 import com.andropc.app.library.DocumentNode
 import com.andropc.app.library.Game
 import com.andropc.app.library.GameLibrary
 import com.andropc.app.library.GameScanner
+import com.andropc.app.play.OptionStore
+import com.andropc.app.play.PlayHistory
+import com.andropc.app.play.PlayOptions
+import com.andropc.app.play.Played
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,19 +31,33 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.UUID
 
 data class AppState(
     val device: DeviceReport? = null,
     val games: List<Game> = emptyList(),
+    val covers: Map<String, Cover> = emptyMap(),
+    val played: Map<String, Played> = emptyMap(),
+    /** For all games without [ownOptions]. */
+    val options: PlayOptions = PlayOptions(),
+    val ownOptions: Map<String, PlayOptions> = emptyMap(),
+    /** Null until counted. */
+    val storage: StorageUse? = null,
     val busy: Boolean = false,
     val engineTest: EngineTest? = null,
     val windowsTest: EngineTest? = null,
     @StringRes val message: Int? = null,
 )
 
+/** What the app's own files take, in bytes. */
+data class StorageUse(val engine: Long, val windows: Long, val shaders: Long)
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val library = GameLibrary(File(app.filesDir, "games.json"))
+    private val covers = Covers(app)
+    private val history = PlayHistory(app)
+    private val optionStore = OptionStore(app)
     private val resolver = app.contentResolver
     private val lock = Mutex()
     private val mutableState = MutableStateFlow(AppState())
@@ -49,6 +69,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val games = library.load()
                 mutableState.update { it.copy(games = games) }
+                refreshPlayed()
+                games.forEach(::loadCover)
             } catch (_: IOException) {
                 say(R.string.error_load)
             }
@@ -61,6 +83,88 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             mutableState.update { it.copy(device = report) }
         }
     }
+
+    /** What changes while a game runs. */
+    fun refreshPlayed() = mutableState.update { state ->
+        val ids = state.games.map { it.id }
+        state.copy(
+            options = optionStore.general,
+            ownOptions = ids.mapNotNull { id -> optionStore.own(id)?.let { id to it } }.toMap(),
+            played = ids.mapNotNull { id -> history.of(id)?.let { id to it } }.toMap(),
+        )
+    }
+
+    /** With no [gameId] for all games. */
+    fun setOptions(gameId: String?, options: PlayOptions) {
+        optionStore.save(gameId, options)
+        refreshPlayed()
+    }
+
+    /** Its own options start as a copy of those for all games. */
+    fun setOwnOptions(gameId: String, own: Boolean) {
+        if (own) optionStore.save(gameId, optionStore.general) else optionStore.forget(gameId)
+        refreshPlayed()
+    }
+
+    fun rename(game: Game, title: String) = work {
+        val name = title.trim()
+        if (name.isNotEmpty()) store(state.value.games.map { if (it.id == game.id) it.copy(title = name) else it })
+    }
+
+    fun choosePicture(game: Game, picture: Uri) = work {
+        try {
+            covers.choosePicture(game.id, picture)
+            showCover(game)
+        } catch (_: IOException) {
+            say(R.string.error_picture)
+        }
+    }
+
+    fun removePicture(game: Game) = work {
+        covers.removePicture(game.id)
+        showCover(game)
+    }
+
+    private fun loadCover(game: Game) {
+        if (!covers.hasLooked(game.id)) takeIcon(game)
+        showCover(game)
+    }
+
+    private fun takeIcon(game: Game) {
+        try {
+            covers.takeIcon(game.id, DocumentNode.fromTree(resolver, Uri.parse(game.folderUri)), game.scan)
+        } catch (_: IOException) {
+            // The library shows the game's first letter instead.
+        }
+    }
+
+    private fun showCover(game: Game) {
+        val cover = covers.load(game.id)
+        mutableState.update { it.copy(covers = it.covers + (game.id to cover)) }
+    }
+
+    fun countStorage() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val files = getApplication<Application>().filesDir
+            val use = StorageUse(sizeOf(File(files, "wine")), sizeOf(File(files, "windows")), sizeOf(shaders))
+            mutableState.update { it.copy(storage = use) }
+        }
+    }
+
+    /** Games make these again while they run, and are less smooth until then. */
+    fun clearShaders() {
+        viewModelScope.launch(Dispatchers.IO) {
+            shaders.deleteRecursively()
+            countStorage()
+        }
+    }
+
+    /** Named in Windows.kt. */
+    private val shaders get() = File(getApplication<Application>().cacheDir, "shaders")
+
+    private fun sizeOf(folder: File): Long =
+        folder.walkTopDown().onEnter { it == folder || !Files.isSymbolicLink(it.toPath()) }
+            .filter { it.isFile && !Files.isSymbolicLink(it.toPath()) }.sumOf { it.length() }
 
     fun testEngine() {
         if (state.value.engineTest?.inProgress == true) return
@@ -94,7 +198,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 release(tree.toString())
                 return@work say(R.string.error_no_exe)
             }
-            store(games + Game(UUID.randomUUID().toString(), root.name, tree.toString(), scan))
+            val game = Game(UUID.randomUUID().toString(), root.name, tree.toString(), scan)
+            if (store(games + game)) loadCover(game)
         } catch (_: IOException) {
             release(tree.toString())
             say(R.string.error_folder)
@@ -111,11 +216,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (scan == null) return@work say(R.string.error_folder)
         if (scan.executable != path) return@work say(R.string.error_no_exe)
-        store(state.value.games.map { if (it.id == game.id) it.copy(scan = scan) else it })
+        val changed = game.copy(scan = scan)
+        if (store(state.value.games.map { if (it.id == game.id) it.copy(scan = scan) else it })) {
+            takeIcon(changed)
+            showCover(changed)
+        }
     }
 
     fun remove(game: Game) = work {
-        if (store(state.value.games.filter { it.id != game.id })) release(game.folderUri)
+        if (store(state.value.games.filter { it.id != game.id })) {
+            release(game.folderUri)
+            covers.forget(game.id)
+            history.forget(game.id)
+            optionStore.forget(game.id)
+            refreshPlayed()
+        }
     }
 
     fun messageShown() = mutableState.update { it.copy(message = null) }

@@ -8,12 +8,13 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. No other game or phone has been tried yet.
 
-## Status: 0.4.1
+## Status: 0.5.0
 
 | Part | State |
 |---|---|
 | Phone check: processor, memory, page size, graphics chip through Vulkan | Works |
-| Game library: pick a folder, and the app finds the game's program | Works |
+| Game library: pick a folder, and the app finds the game's program and its icon | Works |
+| Settings for all games and for each game | Every page opens and saves on the Android emulator. What each choice does to a game has not been checked on a phone, apart from the usual values |
 | Game analysis: 32 or 64-bit, DirectX version, anti-cheat | Works |
 | Choice of graphics layer for the game and the phone | Works |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |
@@ -30,7 +31,7 @@ The **Play** button is limited to 32-bit DirectX 9 games, and 32-bit programs th
 
 ### The Windows screen
 
-Wine has no display driver on Android, and then offers games a fixed list of sizes that ends at 1024x768 with 60 pictures per second. Playcrest changes that list in the unpacked `win32u.so` before a game starts (`ScreenModes.kt`), so that the Windows screen has the shape of the phone's screen and its refresh rate. The game's page has two choices: how sharp the picture is, from 720 to 1080 rows, and the most pictures per second.
+Wine has no display driver on Android, and then offers games a fixed list of sizes that ends at 1024x768 with 60 pictures per second. Playcrest changes that list in the unpacked `win32u.so` before a game starts (`ScreenModes.kt`), so that the Windows screen has the shape chosen in the settings and the phone's refresh rate.
 
 ### What makes GTA IV faster
 
@@ -42,7 +43,7 @@ With a wide picture the graphics chip is the limit, not the processor. These wer
 | 1560x720 | Medium | 57 |
 | 1560x720 | High | 46 |
 
-So set **Shadow Quality** to Medium under **Graphics** in the game's menu, and leave Night Shadows off. Drawing in tiles was about 10% slower than drawing straight to memory, and weaker texture filtering made no difference, so Playcrest uses neither.
+So set **Shadow Quality** to Medium under **Graphics** in the game's menu, and leave Night Shadows off. Drawing in tiles was about 10% slower than drawing straight to memory, and weaker texture filtering made no difference, so neither is used unless you choose it.
 
 Returning from functions is faster since 0.4.1: Box64 goes straight back to the caller instead of looking the place up in a table (`BOX64_DYNAREC_CALLRET=1`). The game has a speed test of its own, under **Graphics**, that always drives the same street. At 1950x900 without a limit of 60 its average was 58 and 60 before, and 63 to 65 after, in four runs. Three of those four also tried one more setting, which Playcrest does not use.
 
@@ -68,13 +69,29 @@ A game's threads wait for each other thousands of times per second. Wine asks a 
 6. If a game shows nothing, press **Stop**. The log then lists the texts of its hidden windows, such as error messages.
 7. If something fails, press **Copy log** and include the log when you report it.
 
+## Settings
+
+**Settings** holds the values for all games. **Game settings** on a game's page gives that game its own. Changes count from the next start of the game, except for the controls and the numbers, which can also be changed while playing: press Back, or the button with sliders under the bar.
+
+| Page | What can be set |
+|---|---|
+| Picture | Resolution from 600 to 1080 rows; full screen, 16:9 or 4:3; a limit of 30, 40, 60, 90 or 120 pictures per second |
+| Graphics | Texture filtering and sharpness, half-precision effects, tile rendering, quick reaction, and the graphics card and video memory that games see |
+| Processor | Safe, balanced or fast translation, or Box64's switches one by one |
+| Sound | Volume, and how much sound is prepared ahead |
+| Controls | Xbox controller or keyboard and mouse; the size and opacity of the buttons, look speed, vibration |
+| Performance numbers | Everything, only pictures per second, or nothing |
+| Advanced | Extra variables for Wine, Box64 and DXVK, and a way back to the usual values |
+
+The usual values are the ones GTA IV was measured with. There are also pages for storage, the language and the open-source parts.
+
 ## Touch controls
 
 Games see an Xbox controller: two sticks, the cross, A, B, X and Y, the bumpers LB and RB, the triggers LT and RT, View and Menu. **LS** and **RS** press a stick down. Dragging on the picture moves the mouse, and so does dragging a finger that holds a trigger. The app writes the controller's state into a small file, and a library of its own in place of XInput (`engine/gamepad`) reads it from there.
 
-The bar at the top shows pictures per second, how busy the processor and the graphics chip are, the battery's temperature and its charge. A tap leaves only the first number.
+The bar at the top shows pictures per second, how busy the processor and the graphics chip are, the battery's temperature and its charge. A tap leaves only the first number, and another tap brings the rest back.
 
-For games that know no controller, the keyboard button under the bar changes to keys. There the stick is W, A, S and D, and a short tap on the picture clicks the left button. **•••** changes the right side to the numbers, the number pad and the less common keys.
+For games that know no controller, choose **Keyboard and mouse** in the menu that opens while playing. There the stick is W, A, S and D, and a short tap on the picture clicks the left button. **•••** changes the right side to the numbers, the number pad and the less common keys.
 
 | GTA IV | Keys |
 |---|---|
@@ -108,7 +125,7 @@ The result is `app/build/outputs/apk/debug/app-debug.apk`.
 
 The small Windows programs are already included: two tests, one that reads the texts of windows, and the controller library. To rebuild them, run `build.bat` in `engine\wintest`, `engine\gfxtest`, `engine\wintext` and `engine\gamepad`, which need Visual Studio with the C++ tools.
 
-To look for a fault in a game, a debug build reads `files/home/settings.txt` in the app's private folder. Each line sets a variable, such as `WINEDEBUG=err+all,+seh`, and `WHOLE_LOG=<file>` saves everything the game prints.
+To look for a fault in a game, add variables under **Advanced** in the settings. A debug build also reads `files/home/settings.txt` in the app's private folder. Each line sets a variable, such as `WINEDEBUG=err+all,+seh`, and `WHOLE_LOG=<file>` saves everything the game prints.
 
 ## Code layout
 

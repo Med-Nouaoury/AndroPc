@@ -6,8 +6,9 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import com.andropc.app.play.Gamepad
-import com.andropc.app.play.PlaySettings
+import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
+import com.andropc.app.play.screenMode
 import org.tukaani.xz.XZInputStream
 import java.io.File
 import java.io.IOException
@@ -17,7 +18,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Runs Windows programs through Wine. Its 32-bit parts translate the processor with Box64. */
-class Windows(private val context: Context) {
+class Windows(private val context: Context, private val options: PlayOptions = PlayOptions()) {
     // Wine's files name these two folders, see PATHS in engine/wine.py.
     private val wine = File(context.filesDir, "wine")
     private val temp = context.cacheDir
@@ -39,7 +40,6 @@ class Windows(private val context: Context) {
     private val unix = File(wine, "lib/wine/aarch64-unix")
     private val programs = File(context.applicationInfo.nativeLibraryDir)
     private val screen = File(temp, "screen")
-    private val settings = PlaySettings(context)
 
     /** Runs a small 32-bit Windows program that checks its own results. Blocks for up to minutes the first time. */
     fun selfTest(onProgress: (EngineTest) -> Unit): EngineTest = synchronized(oneAtATime) {
@@ -97,9 +97,10 @@ class Windows(private val context: Context) {
                 for (name in GAMEPAD_LIBRARIES) context.unpackAsset("engine/xinput.dll", File(drive, "drive_c/windows/syswow64/$name.dll"))
                 // Named in engine/gamepad/gamepad.c.
                 Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
-                val mode = settings.screenMode()
+                val mode = options.screenMode(context)
                 ScreenModes.put(File(unix, "win32u.so"), mode)
-                log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${settings.speedLimit} pictures per second\n")
+                log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${options.speedLimit} pictures per second\n")
+                if (options != PlayOptions()) log.append("options: ${options.toJson()}\n")
                 onProgress(PlayState.Starting)
                 val before = Screen.frames()
                 last = program(log)
@@ -236,22 +237,18 @@ class Windows(private val context: Context) {
         "HODLL" to "wowbox64.dll",
         // Programs expect an error when they divide by zero; ARM processors just answer 0.
         "BOX64_DYNAREC_DIV0" to if (division.exists()) division.readText() else "0",
-        // Goes straight back to the caller at the end of a function instead of looking the place up in a table.
-        // About 5 more pictures per second in the streets of GTA IV.
-        "BOX64_DYNAREC_CALLRET" to "1",
         // Read by windows_vulkan.cpp.
         "ANDROPC_SCREEN" to screen.path,
         "ANDROPC_VULKAN" to File(wine, "lib/libvulkan_freedreno.so").path,
         "MESA_SHADER_CACHE_DIR" to File(temp, "shaders").path,
         "DXVK_LOG_LEVEL" to "info",
         "DXVK_LOG_PATH" to "none",
-        // Keeps the ground sharp into the distance.
-        "DXVK_CONFIG" to "d3d9.samplerAnisotropy = 16; d3d9.maxFrameRate = ${settings.speedLimit}",
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // .NET, web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d" +
             if (graphics) ";d3d9,dxgi,${GAMEPAD_LIBRARIES.joinToString(",")}=n" else "",
-    ) + extraSettings()
+        // The player's options are for games. The app's own checks always run the same way.
+    ) + (if (graphics) options else PlayOptions()).environment() + extraSettings()
 
     /** For finding faults: lines like WINEDEBUG=+seh in this file are added to, or replace, the ones above. */
     private fun extraSettings(): Map<String, String> {

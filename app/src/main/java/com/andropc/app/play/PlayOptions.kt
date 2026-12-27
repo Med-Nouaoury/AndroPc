@@ -1,0 +1,210 @@
+package com.andropc.app.play
+
+import com.andropc.app.engine.ScreenMode
+import org.json.JSONException
+import org.json.JSONObject
+
+/** The shape of the Windows screen. Where it does not fill the phone, the sides stay black. */
+enum class PictureShape { FULL, WIDE, CLASSIC }
+
+enum class Tiles(val value: String) { AUTOMATIC("Auto"), ALWAYS("True"), NEVER("False") }
+
+/** The graphics card that games are told about. Some choose their settings by its name. */
+enum class GraphicsCard(val vendor: String, val device: String, val label: String) {
+    AUTOMATIC("", "", ""),
+    NVIDIA("10de", "1c03", "NVIDIA GeForce GTX 1060 6GB"),
+    AMD("1002", "67df", "AMD Radeon RX 580"),
+}
+
+/** How PC code is turned into ARM code: from the most exact to the fastest. */
+enum class Translation { SAFE, BALANCED, FAST, OWN }
+
+/** Box64's own switches, for [Translation.OWN]. */
+data class TranslationDetails(
+    val memoryOrder: Int = 0,
+    val flags: Int = 1,
+    val blocks: Int = 2,
+    val quickReturns: Boolean = true,
+    val exactRounding: Boolean = false,
+    val exactNan: Boolean = false,
+    val doublePrecision: Boolean = false,
+) {
+    fun environment() = mapOf(
+        "BOX64_DYNAREC_STRONGMEM" to "$memoryOrder",
+        "BOX64_DYNAREC_SAFEFLAGS" to "$flags",
+        "BOX64_DYNAREC_BIGBLOCK" to "$blocks",
+        "BOX64_DYNAREC_CALLRET" to if (quickReturns) "1" else "0",
+        "BOX64_DYNAREC_FASTROUND" to if (exactRounding) "0" else "1",
+        "BOX64_DYNAREC_FASTNAN" to if (exactNan) "0" else "1",
+        "BOX64_DYNAREC_X87DOUBLE" to if (doublePrecision) "1" else "0",
+    )
+}
+
+/** How much sound is prepared ahead, in thousandths of a second. More survives a busy processor, but comes later. */
+enum class SoundDelay(val milliseconds: Int) { SHORT(10), NORMAL(20), LONG(60) }
+
+enum class Controls { CONTROLLER, KEYBOARD }
+
+enum class Bar { ALL, SPEED, NONE }
+
+/** Everything a player can set for games. The defaults are what worked best on a Galaxy S24 Ultra. */
+data class PlayOptions(
+    /** How many rows of pixels games draw. Android stretches the picture to the screen. */
+    val rows: Int = 900,
+    val shape: PictureShape = PictureShape.FULL,
+    /** The most pictures per second. A light scene that ran faster would only heat the phone for the next heavy one. */
+    val speedLimit: Int = 60,
+
+    /** 0 leaves it to the game. */
+    val textureFilter: Int = 16,
+    /** In tenths, below 0 for sharper textures. */
+    val textureBias: Int = 0,
+    val halfPrecision: Boolean = false,
+    val tiles: Tiles = Tiles.AUTOMATIC,
+    val quickReaction: Boolean = false,
+    val card: GraphicsCard = GraphicsCard.AUTOMATIC,
+    /** What games are told, in megabytes. */
+    val videoMemory: Int = 4096,
+
+    val translation: Translation = Translation.BALANCED,
+    val details: TranslationDetails = TranslationDetails(),
+
+    /** In percent. */
+    val volume: Int = 100,
+    val soundDelay: SoundDelay = SoundDelay.NORMAL,
+
+    val controls: Controls = Controls.CONTROLLER,
+    /** In percent, as the two after it. */
+    val buttonSize: Int = 100,
+    val buttonOpacity: Int = 100,
+    val mouseSpeed: Int = 100,
+    val vibration: Boolean = true,
+
+    val bar: Bar = Bar.ALL,
+
+    /** Lines like NAME=value, for Wine, Box64 and DXVK. */
+    val extra: String = "",
+) {
+    /** The Windows screen for a phone whose screen has these sides in pixels. */
+    fun screenMode(longSide: Int, shortSide: Int, hertz: Int): ScreenMode {
+        val height = minOf(rows, shortSide)
+        return when (shape) {
+            PictureShape.FULL -> ScreenMode.shapedLike(longSide, shortSide, height, hertz)
+            PictureShape.WIDE -> ScreenMode.shapedLike(16 * height, 9 * height, height, hertz)
+            PictureShape.CLASSIC -> ScreenMode.shapedLike(4 * height, 3 * height, height, hertz)
+        }
+    }
+
+    /** How often the phone's screen should change, so that every picture stays equally long. */
+    val screenHertz get() = listOf(60, 90, 120).firstOrNull { it % speedLimit == 0 } ?: 120
+
+    /** What Wine, Box64, DXVK and the app's own libraries read when a game starts. */
+    fun environment(): Map<String, String> = buildMap {
+        putAll(
+            when (translation) {
+                Translation.SAFE -> TranslationDetails(2, 2, 0, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true)
+                Translation.BALANCED -> TranslationDetails()
+                Translation.FAST -> TranslationDetails(flags = 0)
+                Translation.OWN -> details
+            }.environment(),
+        )
+        put("DXVK_CONFIG", graphicsConfig())
+        // Read by windows_audio.cpp.
+        put("ANDROPC_VOLUME", "$volume")
+        put("ANDROPC_SOUND_DELAY", "${soundDelay.milliseconds}")
+        putAll(readExtra(extra))
+    }
+
+    private fun graphicsConfig() = buildList {
+        add("d3d9.maxFrameRate = $speedLimit")
+        if (textureFilter > 0) add("d3d9.samplerAnisotropy = $textureFilter")
+        if (textureBias != 0) add("d3d9.samplerLodBias = ${textureBias / 10.0}")
+        if (halfPrecision) add("d3d9.useFP16 = True")
+        if (tiles != Tiles.AUTOMATIC) add("dxvk.tilerMode = ${tiles.value}")
+        if (quickReaction) add("d3d9.maxFrameLatency = 1")
+        if (videoMemory != 4096) add("d3d9.maxAvailableMemory = $videoMemory")
+        if (card != GraphicsCard.AUTOMATIC) {
+            add("d3d9.customVendorId = ${card.vendor}")
+            add("d3d9.customDeviceId = ${card.device}")
+            add("d3d9.customDeviceDesc = \"${card.label}\"")
+        }
+    }.joinToString("; ")
+
+    fun toJson(): String = JSONObject()
+        .put("rows", rows).put("shape", shape.name).put("speedLimit", speedLimit)
+        .put("textureFilter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
+        .put("tiles", tiles.name).put("quickReaction", quickReaction).put("card", card.name).put("videoMemory", videoMemory)
+        .put("translation", translation.name)
+        .put("memoryOrder", details.memoryOrder).put("flags", details.flags).put("blocks", details.blocks)
+        .put("quickReturns", details.quickReturns).put("exactRounding", details.exactRounding)
+        .put("exactNan", details.exactNan).put("doublePrecision", details.doublePrecision)
+        .put("volume", volume).put("soundDelay", soundDelay.name)
+        .put("controls", controls.name).put("buttonSize", buttonSize).put("buttonOpacity", buttonOpacity)
+        .put("mouseSpeed", mouseSpeed).put("vibration", vibration)
+        .put("bar", bar.name).put("extra", extra)
+        .toString()
+
+    companion object {
+        val ROWS = listOf(600, 720, 800, 900, 1080)
+        val SPEED_LIMITS = listOf(30, 40, 60, 90, 120)
+        val TEXTURE_FILTERS = listOf(0, 2, 4, 8, 16)
+        val VIDEO_MEMORY = listOf(1024, 2048, 4096)
+        val BUTTON_SIZE = 70..115
+        val BUTTON_OPACITY = 20..100
+        val MOUSE_SPEED = 25..300
+
+        /** What is missing or unknown in [text], such as after an update, gets its usual value. */
+        fun fromJson(text: String): PlayOptions {
+            val o = try {
+                JSONObject(text)
+            } catch (_: JSONException) {
+                return PlayOptions()
+            }
+            val usual = PlayOptions()
+            fun number(key: String, usual: Int, allowed: (Int) -> Boolean) = o.optInt(key, usual).takeIf(allowed) ?: usual
+            return PlayOptions(
+                rows = number("rows", usual.rows) { it in ROWS },
+                shape = o.choice("shape", usual.shape),
+                speedLimit = number("speedLimit", usual.speedLimit) { it in SPEED_LIMITS },
+                textureFilter = number("textureFilter", usual.textureFilter) { it in TEXTURE_FILTERS },
+                textureBias = number("textureBias", usual.textureBias) { it in -20..10 },
+                halfPrecision = o.optBoolean("halfPrecision", usual.halfPrecision),
+                tiles = o.choice("tiles", usual.tiles),
+                quickReaction = o.optBoolean("quickReaction", usual.quickReaction),
+                card = o.choice("card", usual.card),
+                videoMemory = number("videoMemory", usual.videoMemory) { it in VIDEO_MEMORY },
+                translation = o.choice("translation", usual.translation),
+                details = TranslationDetails(
+                    memoryOrder = number("memoryOrder", usual.details.memoryOrder) { it in 0..3 },
+                    flags = number("flags", usual.details.flags) { it in 0..2 },
+                    blocks = number("blocks", usual.details.blocks) { it in 0..3 },
+                    quickReturns = o.optBoolean("quickReturns", usual.details.quickReturns),
+                    exactRounding = o.optBoolean("exactRounding", usual.details.exactRounding),
+                    exactNan = o.optBoolean("exactNan", usual.details.exactNan),
+                    doublePrecision = o.optBoolean("doublePrecision", usual.details.doublePrecision),
+                ),
+                volume = number("volume", usual.volume) { it in 0..100 },
+                soundDelay = o.choice("soundDelay", usual.soundDelay),
+                controls = o.choice("controls", usual.controls),
+                buttonSize = number("buttonSize", usual.buttonSize) { it in BUTTON_SIZE },
+                buttonOpacity = number("buttonOpacity", usual.buttonOpacity) { it in BUTTON_OPACITY },
+                mouseSpeed = number("mouseSpeed", usual.mouseSpeed) { it in MOUSE_SPEED },
+                vibration = o.optBoolean("vibration", usual.vibration),
+                bar = o.choice("bar", usual.bar),
+                extra = o.optString("extra", usual.extra),
+            )
+        }
+
+        private inline fun <reified T : Enum<T>> JSONObject.choice(key: String, usual: T): T =
+            enumValues<T>().find { it.name == optString(key) } ?: usual
+
+        private val extraLine = Regex("""\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)""")
+
+        internal fun readExtra(text: String): Map<String, String> =
+            text.lines().mapNotNull { extraLine.matchEntire(it) }.associate { it.groupValues[1] to it.groupValues[2].trim() }
+
+        /** The lines that [readExtra] cannot use. */
+        fun wrongExtra(text: String): List<String> =
+            text.lines().filter { it.isNotBlank() && !it.trim().startsWith("#") && !extraLine.matches(it) }
+    }
+}
