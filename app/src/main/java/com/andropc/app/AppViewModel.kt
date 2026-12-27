@@ -12,6 +12,7 @@ import com.andropc.app.device.DeviceReport
 import com.andropc.app.engine.Engine
 import com.andropc.app.engine.EngineTest
 import com.andropc.app.engine.Windows
+import com.andropc.app.engine.preparedShaders
 import com.andropc.app.library.Cover
 import com.andropc.app.library.Covers
 import com.andropc.app.library.DocumentNode
@@ -202,8 +203,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Named in Windows.kt. */
-    private val shaders get() = File(getApplication<Application>().cacheDir, "shaders")
+    private val shaders get() = preparedShaders(getApplication())
 
     private fun sizeOf(folder: File): Long =
         folder.walkTopDown().onEnter { it == folder || !Files.isSymbolicLink(it.toPath()) }

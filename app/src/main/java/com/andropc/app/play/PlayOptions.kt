@@ -7,7 +7,8 @@ import org.json.JSONObject
 /** The shape of the Windows screen. Where it does not fill the phone, the sides stay black. */
 enum class PictureShape { FULL, WIDE, CLASSIC }
 
-enum class Tiles(val value: String) { AUTOMATIC("Auto"), ALWAYS("True"), NEVER("False") }
+/** Whether the graphics chip finishes a picture square by square. [drawing] is Turnip's name for it, null for its own choice. */
+enum class Tiles(val drawing: String?) { AUTOMATIC(null), ALWAYS("prefer_gmem"), NEVER("prefer_sysmem") }
 
 /** The graphics card that games are told about. Some choose their settings by its name. */
 enum class GraphicsCard(val vendor: String, val device: String, val label: String) {
@@ -65,8 +66,8 @@ data class PlayOptions(
     /** The most pictures per second. A light scene that ran faster would only heat the phone for the next heavy one. */
     val speedLimit: Int = 60,
 
-    /** 0 leaves it to the game. */
-    val textureFilter: Int = 16,
+    /** 0 leaves it to the game, and [AUTOMATIC_FILTER] to the app. */
+    val textureFilter: Int = AUTOMATIC_FILTER,
     /** In tenths, below 0 for sharper textures. */
     val textureBias: Int = 0,
     val halfPrecision: Boolean = false,
@@ -134,6 +135,7 @@ data class PlayOptions(
             }.environment(),
         )
         put("VKD3D_FRAME_RATE", "$speedLimit")
+        tiles.drawing?.let { put("TU_AUTOTUNE_ALGO", it) }
         // For OpenGL. Read by windows_opengl.cpp.
         put("ANDROPC_SPEED_LIMIT", "$speedLimit")
         // Read by windows_audio.cpp.
@@ -154,10 +156,15 @@ data class PlayOptions(
             add("$newer.$newerName = $value")
         }
         both("maxFrameRate", speedLimit)
+        // Older games rarely ask for a clear distance, so they get it. In games since DirectX 10 the choice is in their own
+        // settings, and forcing it also reaches shadows and effects, where it only costs the graphics chip time.
+        if (textureFilter == AUTOMATIC_FILTER) add("d3d9.samplerAnisotropy = $OLD_GAMES_FILTER")
         if (textureFilter > 0) both("samplerAnisotropy", textureFilter, "d3d11")
         if (textureBias != 0) both("samplerLodBias", textureBias / 10.0, "d3d11")
         if (halfPrecision) add("d3d9.useFP16 = True")
-        if (tiles != Tiles.AUTOMATIC) add("dxvk.tilerMode = ${tiles.value}")
+        // Turnip draws for DXVK without tiles, see its 00-turnip-defaults.conf. DXVK sees a phone's chip and would still
+        // hold work back and record it a second time to suit tiles.
+        add("dxvk.tilerMode = ${if (tiles == Tiles.ALWAYS) "True" else "False"}")
         if (quickReaction) both("maxFrameLatency", 1)
         // DXVK prepares every shader a game has, not only those it draws with, on five of eight cores. That heats a phone,
         // which then slows its graphics chip down. With this, two do so, and all five work only on shaders needed now.
@@ -179,7 +186,7 @@ data class PlayOptions(
 
     fun toJson(): String = JSONObject()
         .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit)
-        .put("textureFilter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
+        .put("filter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
         .put("tiles", tiles.name).put("quickReaction", quickReaction).put("card", card.name).put("toldMemory", videoMemory)
         .put("translation", translation.name)
         .put("memoryOrder", details.memoryOrder).put("flags", details.flags).put("blocks", details.blocks)
@@ -194,7 +201,9 @@ data class PlayOptions(
     companion object {
         val ROWS = listOf(600, 720, 800, 900, 1080)
         val SPEED_LIMITS = listOf(30, 40, 60, 90, 120)
-        val TEXTURE_FILTERS = listOf(0, 2, 4, 8, 16)
+        const val AUTOMATIC_FILTER = -1
+        private const val OLD_GAMES_FILTER = 16
+        val TEXTURE_FILTERS = listOf(AUTOMATIC_FILTER, 0, 2, 4, 8, 16)
         val VIDEO_MEMORY = listOf(1024, 2048, 3072, 4096)
         /** About 1.5 times as large as usual on a phone. The usual wizard has 360 rows, the largest ones about 500. */
         private const val SETUP_ROWS = 540
@@ -238,7 +247,10 @@ data class PlayOptions(
                 sharp = o.optBoolean("sharp", usual.sharp),
                 shape = o.choice("shape", usual.shape),
                 speedLimit = number("speedLimit", usual.speedLimit) { it in SPEED_LIMITS },
-                textureFilter = number("textureFilter", usual.textureFilter) { it in TEXTURE_FILTERS },
+                // Up to 0.7.0, 16 was the usual value, and it was saved as if it had been chosen.
+                textureFilter = number("filter", o.optInt("textureFilter", 16).takeIf { it in TEXTURE_FILTERS && it != 16 } ?: usual.textureFilter) {
+                    it in TEXTURE_FILTERS
+                },
                 textureBias = number("textureBias", usual.textureBias) { it in -20..10 },
                 halfPrecision = o.optBoolean("halfPrecision", usual.halfPrecision),
                 tiles = o.choice("tiles", usual.tiles),

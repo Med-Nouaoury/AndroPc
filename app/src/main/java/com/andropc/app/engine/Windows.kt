@@ -475,7 +475,11 @@ class Windows(
         // Read by windows_vulkan.cpp and windows_side.cpp.
         "ANDROPC_SCREEN" to screen.path,
         "ANDROPC_VULKAN" to File(wine, "lib/libvulkan_freedreno.so").path,
-        "MESA_SHADER_CACHE_DIR" to File(temp, "shaders").path,
+        "MESA_SHADER_CACHE_DIR" to preparedShaders(context).path,
+        // Games write vertices and values straight into the graphics chip's memory. Without this it is memory that the
+        // processor does not cache. Translated programs keep every write in order, and there each one would have to arrive
+        // before the next. DXVK avoids that memory by itself only when it draws in tiles, VKD3D-Proton never.
+        "tu_override_uncached_as_cache_coherent" to "true",
         // Mesa turns OpenGL into Vulkan. Its own compiler for the processor is left out, see engine/opengl.py.
         "MESA_LOADER_DRIVER_OVERRIDE" to "zink",
         "GALLIUM_DRIVER" to "zink",

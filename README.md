@@ -22,6 +22,7 @@ The goal is an app that runs PC games in general, not a list of them. [Architect
 | **Check everything**, under This phone: one answer for each thing that games need | Passes on a Galaxy S24 Ultra |
 | Settings by themselves: the app finds out what a game was made with, and sets what that engine needs | Works on sample folders. Unity, Unreal, Godot, GameMaker, RPG Maker, Ren'Py and XNA are recognised; no game of theirs has been played yet |
 | Picture size by itself: smaller from the first start for heavy games and slower graphics chips, and one or two sizes up or down after 90 seconds of play. Smaller pictures are drawn larger with clear edges | Works in tests of the code. The smaller picture was seen with one game on a Galaxy S24 Ultra |
+| Less work for the graphics chip in every DirectX game, and faster memory for what games write into it (see [the architecture](docs/ARCHITECTURE.md#speed-for-heavy-games)) | Built. The effect on speed has not been measured on a phone |
 | **Measure**, under This phone: how fast the engine is, in numbers, without a game | Built. Tried only on a PC |
 | A start that repairs itself: installs missing libraries from the game's own folder, and tries another way after a crash | Works on the Android emulator with sample programs. No real game has needed it yet |
 | Box64: runs a small x86_64 test program | Works, also on a Galaxy S24 Ultra |

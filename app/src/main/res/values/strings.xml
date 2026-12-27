@@ -189,7 +189,7 @@
     <string name="graphics_speed">Speed</string>
     <string name="graphics_told">What games see</string>
     <string name="filter">Texture filtering</string>
-    <string name="filter_about">Keeps roads and walls sharp into the distance.</string>
+    <string name="filter_about">Keeps roads and walls sharp into the distance. Automatic adds it to older games and leaves newer ones as they are.</string>
     <string name="filter_game">The game decides</string>
     <string name="filter_times">%1$dx</string>
     <string name="bias">Texture sharpness</string>
@@ -200,7 +200,7 @@
     <string name="half">Half-precision effects</string>
     <string name="half_about">Less work for the graphics chip. Some games may show wrong colors.</string>
     <string name="tiles">Tile rendering</string>
-    <string name="tiles_about">How the phone\'s graphics chip splits the picture. Try the others if a game is slow or flickers.</string>
+    <string name="tiles_about">Finishes the picture square by square. Most games are faster without it, so automatic uses it only where it helps.</string>
     <string name="reaction">Quick reaction</string>
     <string name="reaction_about">Buttons act sooner, but the speed can drop.</string>
     <string name="card">Graphics card</string>

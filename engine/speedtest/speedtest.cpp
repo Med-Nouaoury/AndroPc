@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <d3d11.h>
+#include <d3d12.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -88,6 +89,32 @@ float vectors(float seed) {
     return sum;
 }
 
+// Fills memory of the graphics chip one value at a time, as games write vertices, bones and colors.
+constexpr UINT FILLED = 4 << 20;
+
+void fill(void* memory) {
+    auto values = static_cast<volatile unsigned*>(memory);
+    for (UINT i = 0; i < FILLED / sizeof(*values); i++) values[i] = i;
+}
+
+// DirectX 12 lets games write into the chip's memory without any help, so that is all there is to measure.
+void writing12() {
+#ifdef _WIN64
+    HMODULE library = LoadLibraryW(L"d3d12.dll");
+    auto create = library ? reinterpret_cast<decltype(&D3D12CreateDevice)>(reinterpret_cast<void*>(GetProcAddress(library, "D3D12CreateDevice"))) : nullptr;
+    ComPtr<ID3D12Device> device;
+    if (!check("directx12", create ? create(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)) : E_NOINTERFACE)) return;
+    D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_UPLOAD, D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_MEMORY_POOL_UNKNOWN, 0, 0};
+    D3D12_RESOURCE_DESC wanted{D3D12_RESOURCE_DIMENSION_BUFFER, 0, FILLED, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE};
+    ComPtr<ID3D12Resource> buffer;
+    void* memory = nullptr;
+    if (!check("buffer12", device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &wanted, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&buffer)))) return;
+    if (!check("map12", buffer->Map(0, nullptr, &memory))) return;
+    printf("writes12_mb=%.0f\n", 4 * rate([&] { fill(memory); }));
+    fflush(stdout);
+#endif
+}
+
 volatile unsigned keepWhole;
 volatile float keepReal;
 
@@ -147,6 +174,8 @@ public:
         check("rasterizer", device->CreateRasterizerState(&both, &raster));
         D3D11_QUERY_DESC end{D3D11_QUERY_EVENT, 0};
         check("query", device->CreateQuery(&end, &finished));
+        buffer = {FILLED, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
+        check("vertices", device->CreateBuffer(&buffer, nullptr, &vertices));
         return !failures;
     }
 
@@ -172,6 +201,13 @@ public:
             for (int i = 0; i < 16; i++) context->UpdateSubresource(uploads.Get(), 0, nullptr, upload.data(), PICTURE * 4, 0);
             wait();
         }));
+        printf("writes_mb=%.0f\n", 4 * rate([&] {
+            D3D11_MAPPED_SUBRESOURCE memory{};
+            if (FAILED(context->Map(vertices.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &memory))) return;
+            fill(memory.pData);
+            context->Unmap(vertices.Get(), 0);
+            wait();
+        }));
         check("device at the end", device->GetDeviceRemovedReason());
         fflush(stdout);
     }
@@ -184,7 +220,7 @@ private:
     ComPtr<ID3D11ShaderResourceView> pictures[4];
     ComPtr<ID3D11VertexShader> vertex;
     ComPtr<ID3D11PixelShader> simple, costly;
-    ComPtr<ID3D11Buffer> constants;
+    ComPtr<ID3D11Buffer> constants, vertices;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11BlendState> blend;
     ComPtr<ID3D11RasterizerState> raster;
@@ -231,6 +267,7 @@ int main() {
     processor();
     Drawing drawing;
     if (drawing.prepare()) drawing.measure();
+    writing12();
     printf("result=%s\n", failures ? "failed" : "ok");
     return failures ? 1 : 0;
 }

@@ -188,7 +188,7 @@
     <string name="graphics_speed">السرعة</string>
     <string name="graphics_told">ما تراه الألعاب</string>
     <string name="filter">ترشيح الخامات</string>
-    <string name="filter_about">يبقي الطرق والجدران واضحة من بعيد.</string>
+    <string name="filter_about">يبقي الطرق والجدران واضحة من بعيد. التلقائي يضيفه إلى الألعاب القديمة ويترك الحديثة كما هي.</string>
     <string name="filter_game">حسب اللعبة</string>
     <string name="filter_times">%1$dx</string>
     <string name="bias">حدّة الخامات</string>
@@ -199,7 +199,7 @@
     <string name="half">تأثيرات بنصف الدقة</string>
     <string name="half_about">عمل أقل لمعالج الرسوميات. قد تظهر ألوان خاطئة في بعض الألعاب.</string>
     <string name="tiles">الرسم بالمربعات</string>
-    <string name="tiles_about">طريقة تقسيم الصورة في معالج رسوميات الهاتف. جرّب غيرها إذا كانت اللعبة بطيئة أو تومض.</string>
+    <string name="tiles_about">يرسم الصورة مربعاً بعد مربع. أغلب الألعاب أسرع بدونه، لذلك يستعمله التلقائي حيث يفيد فقط.</string>
     <string name="reaction">استجابة أسرع</string>
     <string name="reaction_about">تستجيب الأزرار أسرع، لكن السرعة قد تنخفض.</string>
     <string name="card">بطاقة الرسوميات</string>

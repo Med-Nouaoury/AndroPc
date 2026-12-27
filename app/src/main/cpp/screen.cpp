@@ -48,6 +48,8 @@ constexpr auto kGamePause = std::chrono::milliseconds(500);
 constexpr auto kPointerTime = std::chrono::seconds(3);
 // Drawing a picture larger is only worth it from here on.
 constexpr float kScaledFrom = 1.1f;
+// As far as pictures are drawn larger, in rows of pixels and as a factor, whichever is more.
+constexpr float kSharpRows = 1080, kSharpScale = 1.5f;
 
 struct Picture {
     AHardwareBuffer* buffer = nullptr;
@@ -344,23 +346,24 @@ void show(const std::shared_ptr<Client>& client, int index, bool toFront) {
     }
     int w = static_cast<int>(client->width), h = static_cast<int>(client->height);
     float scale = std::min(static_cast<float>(width) / w, static_cast<float>(height) / h);
+    const int shownWidth = static_cast<int>(w * scale), shownHeight = static_cast<int>(h * scale);
 
     AHardwareBuffer* buffer = picture.buffer;
     std::function<void()> free = [client, index] { client->release(index); };
     int fence = -1;
     bool scaled = false;
     if (client->scales && display.sharp && !client->windows && scale >= kScaledFrom) {
+        // The display stretches what is left for nothing. Drawing every pixel of a large screen would take the game's own time.
+        float sharp = std::min(scale, std::max(kSharpRows / h, kSharpScale));
+        int sharpWidth = static_cast<int>(w * sharp), sharpHeight = static_cast<int>(h * sharp);
         if (!client->scaler) client->scaler = SharpScaler::create();
         SharpScaler::Target* target = nullptr;
-        if (client->scaler) {
-            target = client->scaler->draw(buffer, w, h, static_cast<int>(w * scale), static_cast<int>(h * scale), &fence);
-        }
+        if (client->scaler) target = client->scaler->draw(buffer, w, h, sharpWidth, sharpHeight, &fence);
         if (target) {
             scaled = true;
             buffer = target->buffer;
-            w = static_cast<int>(w * scale);
-            h = static_cast<int>(h * scale);
-            scale = 1;
+            w = sharpWidth;
+            h = sharpHeight;
             free = [targets = client->scaler->targets(), target] { targets->give(target); };
         } else {
             LOG("screen: pictures are not drawn larger");
@@ -376,9 +379,8 @@ void show(const std::shared_ptr<Client>& client, int index, bool toFront) {
         client->last = Clock::now();
         if (display.control) {
             ARect from{0, 0, w, h};
-            w = static_cast<int>(w * scale), h = static_cast<int>(h * scale);
-            int x = (display.width - w) / 2, y = (display.height - h) / 2;
-            ARect to{x, y, x + w, y + h};
+            int x = (display.width - shownWidth) / 2, y = (display.height - shownHeight) / 2;
+            ARect to{x, y, x + shownWidth, y + shownHeight};
             bool moved = display.place.left != to.left || display.place.top != to.top || display.place.right != to.right;
             display.place = to;
             ASurfaceTransaction* change = ASurfaceTransaction_create();

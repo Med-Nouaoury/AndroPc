@@ -226,7 +226,11 @@ private fun memoryName(megabytes: Int) =
     if (megabytes == 0) stringResource(R.string.automatic) else stringResource(R.string.gigabytes, megabytes / 1024)
 
 @Composable
-private fun filterName(value: Int) = if (value == 0) stringResource(R.string.filter_game) else stringResource(R.string.filter_times, value)
+private fun filterName(value: Int) = when (value) {
+    PlayOptions.AUTOMATIC_FILTER -> stringResource(R.string.automatic)
+    0 -> stringResource(R.string.filter_game)
+    else -> stringResource(R.string.filter_times, value)
+}
 
 private val Translation.label
     @StringRes get() = when (this) {

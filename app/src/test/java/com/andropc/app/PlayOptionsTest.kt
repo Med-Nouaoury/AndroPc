@@ -39,18 +39,19 @@ class PlayOptionsTest {
         assertEquals(PlayOptions(bar = Bar.SPEED), PlayOptions.fromJson(text))
     }
 
-    /** What GTA IV was measured with in 0.4.1. DXVK tells games up to DirectX 9 of 4096 MB anyway, later ones only when asked to. */
+    /** DXVK tells games up to DirectX 9 of 4096 MB anyway, later ones only when asked to. */
     @Test
     fun usuallyRunsAsMeasured() {
         val environment = PlayOptions().environment()
         assertEquals(
-            "d3d9.maxFrameRate = 60; dxgi.maxFrameRate = 60; d3d9.samplerAnisotropy = 16; d3d11.samplerAnisotropy = 16; " +
+            "d3d9.maxFrameRate = 60; dxgi.maxFrameRate = 60; d3d9.samplerAnisotropy = 16; dxvk.tilerMode = False; " +
                 "dxvk.numCompilerThreads = 5; d3d9.maxAvailableMemory = 4096; dxgi.maxDeviceMemory = 4096",
             PlayOptions().graphicsConfig().joinToString("; "),
         )
         for ((cores, threads) in listOf(8 to 5, 10 to 6, 4 to 2, 1 to 2)) {
             assertTrue("dxvk.numCompilerThreads = $threads" in PlayOptions().graphicsConfig(cores = cores))
         }
+        assertNull(environment["TU_AUTOTUNE_ALGO"])
         assertEquals(900, PlayOptions().rowsWith(emptySet()))
         assertEquals("60", environment["VKD3D_FRAME_RATE"])
         val box64 = mapOf("CALLRET" to "1", "STRONGMEM" to "0", "SAFEFLAGS" to "1", "BIGBLOCK" to "2", "FASTNAN" to "1", "FASTROUND" to "1", "X87DOUBLE" to "0")
@@ -62,7 +63,9 @@ class PlayOptionsTest {
     fun readsOlderSettings() {
         assertEquals(PlayOptions(volume = 50), PlayOptions.fromJson("""{"rows":900,"videoMemory":4096,"volume":50}"""))
         assertEquals(PlayOptions(rows = 720, videoMemory = 2048), PlayOptions.fromJson("""{"rows":720,"videoMemory":2048}"""))
-        for (options in listOf(PlayOptions(rows = 900), PlayOptions(videoMemory = 4096))) assertEquals(options, PlayOptions.fromJson(options.toJson()))
+        assertEquals(PlayOptions(), PlayOptions.fromJson("""{"textureFilter":16}"""))
+        assertEquals(PlayOptions(textureFilter = 4), PlayOptions.fromJson("""{"textureFilter":4}"""))
+        for (options in listOf(PlayOptions(rows = 900), PlayOptions(videoMemory = 4096), PlayOptions(textureFilter = 16))) assertEquals(options, PlayOptions.fromJson(options.toJson()))
     }
 
     @Test
@@ -96,6 +99,7 @@ class PlayOptionsTest {
                 "d3d9.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"; dxgi.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"",
             changed.graphicsConfig().joinToString("; "),
         )
+        assertEquals("prefer_sysmem", environment["TU_AUTOTUNE_ALGO"])
         assertEquals("3", environment["BOX64_DYNAREC_STRONGMEM"])
         assertEquals("0", environment["BOX64_DYNAREC_CALLRET"])
         assertEquals("0", environment["BOX64_DYNAREC_FASTNAN"])
@@ -117,6 +121,14 @@ class PlayOptionsTest {
         assertEquals(expected(1, 1, 0, 0), fex(Translation.SAFE))
         assertEquals(expected(1, 0, 1, 1), fex(Translation.BALANCED))
         assertEquals(expected(0, 0, 1, 1), fex(Translation.FAST))
+    }
+
+    @Test
+    fun drawsInTilesOnlyWhenAsked() {
+        val options = PlayOptions(tiles = Tiles.ALWAYS, textureFilter = 8)
+        assertEquals("prefer_gmem", options.environment()["TU_AUTOTUNE_ALGO"])
+        val lines = options.graphicsConfig()
+        assertTrue(lines.containsAll(listOf("dxvk.tilerMode = True", "d3d9.samplerAnisotropy = 8", "d3d11.samplerAnisotropy = 8")))
     }
 
     @Test
