@@ -426,7 +426,14 @@ class Windows(
         "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +
             if (graphics) layers() else "",
         // The player's options are for games. The app's own checks always run the same way.
-    ) + (if (graphics) options.environment(auto, phoneMemory, Runtime.getRuntime().availableProcessors()) else PlayOptions().environment()) + extraSettings()
+    ) + (if (graphics) options.environment(auto) + ("DXVK_CONFIG_FILE" to graphicsConfig()) else PlayOptions().environment()) + extraSettings()
+
+    /** Writes the options of the DirectX layers down, and returns where programs find them. */
+    private fun graphicsConfig(): String {
+        val lines = options.graphicsConfig(phoneMemory, Runtime.getRuntime().availableProcessors())
+        File(drive, "drive_c/$GRAPHICS_CONFIG").writeText(lines.joinToString("\n", postfix = "\n"))
+        return "C:\\${GRAPHICS_CONFIG.replace('/', '\\')}"
+    }
 
     /** Which libraries for graphics and controllers are the app's own ones, and which are Wine's. */
     private fun layers(): String {
@@ -551,6 +558,9 @@ class Windows(
 
         /** On drive C. */
         const val SHADER_FOLDER = "windows/playcrest-shaders"
+
+        /** On drive C. */
+        const val GRAPHICS_CONFIG = "windows/playcrest-dxvk.conf"
 
         /** The names under which games know the library for Xbox controllers. */
         val GAMEPAD_LIBRARIES = listOf("xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0")

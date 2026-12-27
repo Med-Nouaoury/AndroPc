@@ -46,10 +46,10 @@ class PlayOptionsTest {
         assertEquals(
             "d3d9.maxFrameRate = 60; dxgi.maxFrameRate = 60; d3d9.samplerAnisotropy = 16; d3d11.samplerAnisotropy = 16; " +
                 "dxvk.numCompilerThreads = 5; d3d9.maxAvailableMemory = 4096; dxgi.maxDeviceMemory = 4096",
-            environment["DXVK_CONFIG"],
+            PlayOptions().graphicsConfig().joinToString("; "),
         )
         for ((cores, threads) in listOf(8 to 5, 10 to 6, 4 to 2, 1 to 2)) {
-            assertTrue("numCompilerThreads = $threads;" in PlayOptions().environment(cores = cores)["DXVK_CONFIG"]!!)
+            assertTrue("dxvk.numCompilerThreads = $threads" in PlayOptions().graphicsConfig(cores = cores))
         }
         assertEquals(900, PlayOptions().rowsWith(emptySet()))
         assertEquals("60", environment["VKD3D_FRAME_RATE"])
@@ -67,10 +67,14 @@ class PlayOptionsTest {
 
     @Test
     fun tellsNewerGamesWhatThePhoneCanSpare() {
-        fun told(memory: Long, options: PlayOptions = PlayOptions()) = Regex("dxgi.maxDeviceMemory = (\\d+)").find(options.environment(phoneMemory = memory)["DXVK_CONFIG"]!!)!!.groupValues[1].toInt()
+        fun told(memory: Long, options: PlayOptions = PlayOptions()) =
+            options.graphicsConfig(memory).single { it.startsWith("dxgi.maxDeviceMemory = ") }.substringAfter("= ").toInt()
         // What phones with 6, 8, 12 and 16 GB report.
         assertEquals(listOf(1024, 2048, 3072, 4096), listOf(5_700_000_000, 7_600_000_000, 11_900_000_000, 15_900_000_000).map { told(it) })
         assertEquals(1024, told(15_900_000_000, PlayOptions(videoMemory = 1024)))
+        for ((memory, frees) in listOf(7_600_000_000 to true, 11_900_000_000 to true, 15_900_000_000 to false)) {
+            assertEquals(frees, "dxvk.trackPipelineLifetime = True" in PlayOptions().graphicsConfig(memory))
+        }
     }
 
     @Test
@@ -90,7 +94,7 @@ class PlayOptionsTest {
                 "dxvk.numCompilerThreads = 5; d3d9.maxAvailableMemory = 1024; dxgi.maxDeviceMemory = 1024; d3d9.customVendorId = 10de; dxgi.customVendorId = 10de; " +
                 "d3d9.customDeviceId = 1c03; dxgi.customDeviceId = 1c03; " +
                 "d3d9.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"; dxgi.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"",
-            environment["DXVK_CONFIG"],
+            changed.graphicsConfig().joinToString("; "),
         )
         assertEquals("3", environment["BOX64_DYNAREC_STRONGMEM"])
         assertEquals("0", environment["BOX64_DYNAREC_CALLRET"])

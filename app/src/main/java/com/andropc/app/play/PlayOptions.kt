@@ -119,10 +119,9 @@ data class PlayOptions(
 
     /**
      * What Wine, the translators, the DirectX layers and the app's own libraries read when a game starts.
-     * [Translation.BALANCED] leaves the choice to the app, so [auto] can change it. [phoneMemory] is in bytes,
-     * [cores] are those of the phone's processor.
+     * [Translation.BALANCED] leaves the choice to the app, so [auto] can change it.
      */
-    fun environment(auto: Set<AutoSetting> = emptySet(), phoneMemory: Long = Long.MAX_VALUE, cores: Int = 8): Map<String, String> = buildMap {
+    fun environment(auto: Set<AutoSetting> = emptySet()): Map<String, String> = buildMap {
         putAll(
             when (translation) {
                 Translation.SAFE -> safeDetails
@@ -135,7 +134,6 @@ data class PlayOptions(
                 Translation.OWN -> details
             }.environment(),
         )
-        put("DXVK_CONFIG", graphicsConfig(phoneMemory, cores))
         put("VKD3D_FRAME_RATE", "$speedLimit")
         // For OpenGL. Read by windows_opengl.cpp.
         put("ANDROPC_SPEED_LIMIT", "$speedLimit")
@@ -146,8 +144,12 @@ data class PlayOptions(
         putAll(readExtra(extra))
     }
 
-    /** DXVK reads "d3d9" for DirectX 8 and 9, "d3d11" for 10 and 11, and "dxgi" for everything from 10 on. */
-    private fun graphicsConfig(phoneMemory: Long, cores: Int) = buildList {
+    /**
+     * The lines of DXVK's file of options. It reads "d3d9" for DirectX 8 and 9, "d3d11" for 10 and 11, and "dxgi" for
+     * everything from 10 on. This has to be a file: DXVK ignores a DXVK_CONFIG of 260 characters or more, without a word.
+     * [phoneMemory] is in bytes, [cores] are those of the phone's processor.
+     */
+    fun graphicsConfig(phoneMemory: Long = Long.MAX_VALUE, cores: Int = 8): List<String> = buildList {
         fun both(name: String, value: Any, newer: String = "dxgi", newerName: String = name) {
             add("d3d9.$name = $value")
             add("$newer.$newerName = $value")
@@ -161,6 +163,9 @@ data class PlayOptions(
         // DXVK prepares every shader a game has, not only those it draws with, on five of eight cores. That heats a phone,
         // which then slows its graphics chip down. With this, two do so, and all five work only on shaders needed now.
         add("dxvk.numCompilerThreads = ${(cores * 5 / 8).coerceAtLeast(2)}")
+        // Frees prepared shaders that nothing is drawn with. They are on the disk and come back from there. God of War had
+        // almost 900 MB of them. DXVK does this by itself only in 32-bit games, which run out of addresses.
+        if (phoneMemory < PLENTY) add("dxvk.trackPipelineLifetime = True")
         // Always, because a phone's graphics chip shares all of its memory. Games since DirectX 10 would be told of three
         // quarters of it, take as much, and the phone would spend its time moving memory to storage.
         // Older games cannot reach more than 4 GB in all, so they keep what they were measured with.
@@ -171,7 +176,7 @@ data class PlayOptions(
             both("customDeviceId", card.device)
             both("customDeviceDesc", "\"${card.label}\"")
         }
-    }.joinToString("; ")
+    }
 
     fun toJson(): String = JSONObject()
         .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit)
@@ -196,6 +201,9 @@ data class PlayOptions(
         const val FEW_ROWS = 720
         private const val MOST_VIDEO_MEMORY = 4096
 
+        /** A phone with this much memory, in bytes, has room for a heavy game and everything prepared for it. */
+        private const val PLENTY = 14_000_000_000
+
         /**
          * What games are told on a phone with this much memory. The graphics chip, the game, Windows and Android share it all,
          * and a game takes about as much again for itself. Phones report a little less than they are sold with.
@@ -203,7 +211,7 @@ data class PlayOptions(
         fun videoMemoryOn(phoneMemory: Long): Int = when (phoneMemory / 1e9) {
             in 0.0..<7.0 -> 1024
             in 7.0..<10.0 -> 2048
-            in 10.0..<14.0 -> 3072
+            in 10.0..<PLENTY / 1e9 -> 3072
             else -> MOST_VIDEO_MEMORY
         }
 
