@@ -246,7 +246,7 @@ private fun Reason(end: PlayState.Ended) {
         if (problem != null) Text(problem.text(), style = MaterialTheme.typography.bodyLarge)
         if (message != null) {
             Text(
-                stringResource(R.string.last_message, message), style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                stringResource(R.string.last_message, "\u2068$message\u2069"), style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
