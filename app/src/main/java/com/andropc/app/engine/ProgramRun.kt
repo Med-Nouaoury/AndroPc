@@ -1,8 +1,10 @@
 package com.andropc.app.engine
 
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -91,6 +93,9 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
         /**
          * Runs a program and collects what it prints. Blocks until it ends, and then for as long as
          * [othersRun] is true: some programs only start another one, which prints to the same place.
+         *
+         * On Android, Java stops listening as soon as the first program ends, and what the other one prints is
+         * lost. [pipe] avoids that: a named pipe that this function reads by itself.
          */
         @Throws(IOException::class)
         fun start(
@@ -98,19 +103,30 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
             folder: File,
             environment: Map<String, String>,
             timeoutSeconds: Long,
+            pipe: File? = null,
             othersRun: () -> Boolean = { false },
         ): ProgramRun {
             val builder = ProcessBuilder(command).directory(folder).redirectErrorStream(true)
             builder.environment().putAll(environment)
+            if (pipe != null) builder.redirectOutput(pipe)
+            // While this is open, opening the pipe never waits, and reading it does not end between two programs.
+            val keeper = pipe?.let { RandomAccessFile(it, "rw") }
             val start = System.nanoTime()
-            val process = builder.start()
+            val (process, printed) = try {
+                val printed = pipe?.let(::FileInputStream)
+                val process = builder.start()
+                process to (printed ?: process.inputStream)
+            } catch (e: IOException) {
+                keeper?.close()
+                throw e
+            }
             process.outputStream.close()
             val output = ProgramLog()
             // Set only while looking for a fault: everything the program prints, without leaving lines out.
             val whole = environment["WHOLE_LOG"]?.let { FileOutputStream(it, true).bufferedWriter() }
             val reader = thread {
                 try {
-                    process.inputStream.bufferedReader().forEachLine {
+                    printed.bufferedReader().forEachLine {
                         output.add(it)
                         whole?.appendLine(it)
                     }
@@ -123,6 +139,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
             val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
             if (finished) while (othersRun()) Thread.sleep(1_000) else process.destroyForcibly()
             val milliseconds = (System.nanoTime() - start) / 1_000_000
+            keeper?.close()
             // Helpers the program left running may keep the stream open, so do not wait for its end.
             reader.join(1_000)
             return ProgramRun(if (finished) process.exitValue() else null, milliseconds, output.toString())

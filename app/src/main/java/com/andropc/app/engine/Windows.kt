@@ -78,8 +78,11 @@ class Windows(private val context: Context, private val options: PlayOptions = P
 
     /** Runs a game until it ends or [stop] is called. [program] is inside [folder], with / between the names. */
     fun play(folder: File, program: String, onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
-        link(File(drive, "dosdevices/$GAME_DRIVE"), folder)
-        val path = "$GAME_DRIVE\\${program.replace('/', '\\')}"
+        // On a PC a game is never at the start of a drive, and some games then do not find their own files.
+        val games = File(context.filesDir, "games")
+        link(File(drive, "dosdevices/$GAME_DRIVE"), games)
+        link(File(games, GAME_FOLDER), folder)
+        val path = "$GAME_DRIVE\\$GAME_FOLDER\\${program.replace('/', '\\')}"
         val file = File(folder, program)
         log.append("$file, ${file.length()} bytes\n")
         if (!division.exists()) {
@@ -87,7 +90,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
             if (stopReport != null) return@play simple
         }
         // Some games start through a small program that hands over to the real one.
-        run(Step("game", DAY_SECONDS, path, folder = file.parentFile!!, graphics = true, debug = GAME_DEBUG), log) {
+        run(Step("game", DAY_SECONDS, path, folder = File(games, "$GAME_FOLDER/$program").parentFile!!, graphics = true, debug = GAME_DEBUG), log) {
             runningPrograms().any(::isPlayersProgram)
         }
     }
@@ -220,13 +223,26 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         home.mkdirs()
         closeTranslatorSettings()
         val run = ProgramRun.start(
-            listOf(File(unix, "wine").path) + step.command, step.folder, environment(step.graphics, step.debug), step.timeoutSeconds,
-            othersRun,
+            listOf(File(unix, "wine").path) + step.command, step.folder,
+            // Wine turns PWD into the program's folder. Without it, links on the way there are lost.
+            environment(step.graphics, step.debug) + ("PWD" to step.folder.path), step.timeoutSeconds,
+            newPipe(), othersRun,
         )
         log.append("== ${step.name}: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n")
         log.append(run.output)
         if (run.exitCode == null) log.append(describeStop())
         return run
+    }
+
+    /** Where a program prints to. See [ProgramRun.start], which also works without it. */
+    private fun newPipe(): File? = try {
+        File(temp, "output").also {
+            it.delete()
+            temp.mkdirs()
+            Os.mkfifo(it.path, OsConstants.S_IRUSR or OsConstants.S_IWUSR)
+        }
+    } catch (_: ErrnoException) {
+        null
     }
 
     private fun describePhone() = "Playcrest ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}, " +
@@ -374,6 +390,9 @@ class Windows(private val context: Context, private val options: PlayOptions = P
 
         /** The Windows drive that holds the game's folder. */
         const val GAME_DRIVE = "g:"
+
+        /** Short and in plain letters, whatever the real name is: old games understand nothing else. */
+        const val GAME_FOLDER = "Game"
 
         /** The files in assets/layers, see engine/wine.py. */
         val DIRECTX_LIBRARIES = listOf("d3d8", "d3d9", "d3d10core", "d3d11", "d3d12", "d3d12core", "dxgi")
