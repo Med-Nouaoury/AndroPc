@@ -59,8 +59,8 @@ data class AppState(
 ) {
     fun optionsOf(game: Game) = ownOptions[game.id] ?: options.suitedTo(autoOf(game))
 
-    /** For its engine, and what it turned out to need. */
-    fun autoOf(game: Game) = AutoSetting.of(game.scan) + learned[game.id].orEmpty()
+    /** For its engine and size, for this phone, and what it turned out to need. */
+    fun autoOf(game: Game) = AutoSetting.of(game.scan, device?.gpu) + learned[game.id].orEmpty()
 }
 
 /** What the app's own files take, in bytes. */
@@ -86,10 +86,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 mutableState.update { it.copy(games = games) }
                 refreshPlayed()
                 games.forEach(::loadCover)
+                countBytes(games)
             } catch (_: IOException) {
                 say(R.string.error_load)
             }
         }
+    }
+
+    /** For games from before 0.8.0, which did not count them. */
+    private fun countBytes(games: List<Game>) {
+        if (games.all { it.scan.bytes != null }) return
+        store(games.map { game ->
+            if (game.scan.bytes != null) return@map game
+            val scan = try {
+                GameScanner.scan(DocumentNode.fromTree(resolver, Uri.parse(game.folderUri)), preferred = game.scan.executable)
+            } catch (_: IOException) {
+                // Such as a memory card that is not in the phone now. It is tried again the next time.
+                null
+            } catch (_: SecurityException) {
+                null
+            }
+            if (scan == null) game else game.copy(scan = game.scan.copy(bytes = scan.bytes))
+        })
     }
 
     fun refreshDevice() {

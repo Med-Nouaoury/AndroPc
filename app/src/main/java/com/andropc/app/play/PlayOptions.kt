@@ -96,13 +96,9 @@ data class PlayOptions(
     val extra: String = "",
 ) {
     /** [auto] only matters while the player has not chosen a size. */
-    fun rowsWith(auto: Set<AutoSetting>) = when {
-        rows > 0 -> rows
-        AutoSetting.FEWER_PIXELS in auto -> FEW_ROWS
-        else -> USUAL_ROWS
-    }
+    fun rowsWith(auto: Set<AutoSetting>) = if (rows > 0) rows else AUTOMATIC_ROWS[auto.sumOf { it.steps }.coerceIn(AUTOMATIC_ROWS.indices)]
 
-    fun sharpWith(auto: Set<AutoSetting>) = sharp || (rows == 0 && AutoSetting.FEWER_PIXELS in auto)
+    fun sharpWith(auto: Set<AutoSetting>) = sharp || (rows == 0 && rowsWith(auto) < USUAL_ROWS)
 
     /** The Windows screen for a phone whose screen has these sides in pixels. */
     fun screenMode(longSide: Int, shortSide: Int, hertz: Int, auto: Set<AutoSetting> = emptySet()): ScreenMode {
@@ -198,7 +194,9 @@ data class PlayOptions(
         val TEXTURE_FILTERS = listOf(0, 2, 4, 8, 16)
         val VIDEO_MEMORY = listOf(1024, 2048, 3072, 4096)
         const val USUAL_ROWS = 900
-        const val FEW_ROWS = 720
+
+        /** What the app chooses from. Each has about two thirds of the pixels of the one before. */
+        val AUTOMATIC_ROWS = listOf(USUAL_ROWS, 720, 600)
         private const val MOST_VIDEO_MEMORY = 4096
 
         /** A phone with this much memory, in bytes, has room for a heavy game and everything prepared for it. */

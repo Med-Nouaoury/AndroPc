@@ -68,10 +68,11 @@ class PlayActivity : ComponentActivity() {
         private const val TITLE = "title"
         private const val AUTO = "auto"
 
-        fun forGame(context: Context, folder: String, game: Game): Intent =
+        /** [auto] is what the app knows about the game and the phone, without what it learned from play. */
+        fun forGame(context: Context, folder: String, game: Game, auto: Set<AutoSetting>): Intent =
             Intent(context, PlayActivity::class.java).putExtra(FOLDER, folder).putExtra(PROGRAM, game.scan.executable)
                 .putExtra(GAME, game.id).putExtra(TITLE, game.title)
-                .putExtra(AUTO, AutoSetting.of(game.scan).map { it.name }.toTypedArray())
+                .putExtra(AUTO, auto.map { it.name }.toTypedArray())
 
         fun forTest(context: Context) = Intent(context, PlayActivity::class.java)
     }
@@ -134,8 +135,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             val result = end.copy(log = "$earlier${end.log}", retried = earlier.isNotEmpty())
             val works = speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS
             if (works) {
-                val slow = Recovery.needsFewerPixels(speed, options.value)
-                gameId?.let { learned.save(it, if (slow) attempt.auto + AutoSetting.FEWER_PIXELS else attempt.auto) }
+                val picture = Recovery.pictureAfter(speed, options.value, auto, attempt.auto.find { it in AutoSetting.learnedPictures })
+                gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures + setOfNotNull(picture)) }
             }
             if (works || state.value is PlayState.Stopping) return result
             val next = Recovery.next(end.findings?.problem, attempt, options.value) { names ->

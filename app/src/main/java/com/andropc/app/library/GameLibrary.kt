@@ -52,6 +52,7 @@ class GameLibrary(private val file: File) {
         .putOpt("engine", game.scan.engine?.name)
         .put("antiCheat", JSONArray(game.scan.antiCheat.map { it.name }))
         .put("dotNet", game.scan.isDotNet)
+        .putOpt("bytes", game.scan.bytes)
 
     private fun fromJson(o: JSONObject) = Game(
         id = o.getString("id"),
@@ -66,6 +67,7 @@ class GameLibrary(private val file: File) {
             engine = if (o.has("engine")) GameEngine.valueOf(o.getString("engine")) else null,
             antiCheat = o.getJSONArray("antiCheat").strings().mapTo(sortedSetOf()) { AntiCheat.valueOf(it) },
             isDotNet = o.getBoolean("dotNet"),
+            bytes = if (o.has("bytes")) o.getLong("bytes") else null,
         ),
     )
 

@@ -27,16 +27,28 @@ object Recovery {
     }
 
     /**
-     * Whether a session shows that the graphics chip cannot draw so many pixels. The first minutes of a game are not enough:
-     * then it prepares shaders and loads, and a menu says nothing about the game itself.
+     * The learned size of the picture for the next start, judged by a session with [options], [known] about the game and phone,
+     * and [learned] before. The first minute of a game is not enough: it loads, and a menu says nothing about the game itself.
      */
-    fun needsFewerPixels(speed: SessionSpeed, options: PlayOptions): Boolean {
-        val pictures = speed.average ?: return false
-        val busy = speed.chipBusy ?: return false
-        return AutoSetting.FEWER_PIXELS.worksWith(options) && speed.seconds >= MEASURED_SECONDS && busy >= MOSTLY && pictures < options.speedLimit * 0.75
+    fun pictureAfter(speed: SessionSpeed, options: PlayOptions, known: Set<AutoSetting>, learned: AutoSetting?): AutoSetting? {
+        val pictures = speed.average ?: return learned
+        val busy = speed.chipBusy ?: return learned
+        if (options.rows > 0 || speed.seconds < MEASURED_SECONDS) return learned
+        // More than 60 is a wish, not a reason for a worse picture.
+        val goal = minOf(options.speedLimit, 60)
+        val change = when {
+            busy >= MOSTLY && pictures < goal * 0.5 -> 2
+            busy >= MOSTLY && pictures < goal * 0.75 -> 1
+            // The next size has half as many pixels again, which still leaves the chip some time.
+            speed.chipLoad!! < 50 && pictures >= goal * 0.9 -> -1
+            else -> return learned
+        }
+        val before = known.sumOf { it.steps }
+        val steps = (before + (learned?.steps ?: 0) + change).coerceIn(PlayOptions.AUTOMATIC_ROWS.indices) - before
+        return AutoSetting.learnedPictures.find { it.steps == steps.coerceAtLeast(-1) }
     }
 
-    private const val MEASURED_SECONDS = 180
+    private const val MEASURED_SECONDS = 90
 
     /** Not all of the time, because a game loads in between. */
     private const val MOSTLY = 0.65

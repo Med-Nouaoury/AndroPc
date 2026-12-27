@@ -97,7 +97,7 @@ fun GameScreen(
 ) {
     var dialog by rememberSaveable { mutableStateOf<GameDialog?>(null) }
     val plan = remember(game.scan, device) { device?.let { LaunchPlanner.plan(game.scan, it) } }
-    val play = rememberPlay()
+    val play = rememberPlay(device)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth >= WIDE) {
             Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), Arrangement.spacedBy(16.dp)) {
@@ -289,7 +289,7 @@ private fun RenameDialog(game: Game, onClose: () -> Unit, onRename: (String) -> 
 
 /** Starts a game, or says what is missing for it. */
 @Composable
-internal fun rememberPlay(): (Game) -> Unit {
+internal fun rememberPlay(device: DeviceReport?): (Game) -> Unit {
     val context = LocalContext.current
     var problem by rememberSaveable { mutableStateOf<Int?>(null) }
     problem?.let { text ->
@@ -320,6 +320,6 @@ internal fun rememberPlay(): (Game) -> Unit {
             !File(folder, game.scan.executable).isFile -> R.string.error_folder
             else -> null
         }
-        if (problem == null) context.startActivity(PlayActivity.forGame(context, folder!!, game))
+        if (problem == null) context.startActivity(PlayActivity.forGame(context, folder!!, game, AutoSetting.of(game.scan, device?.gpu)))
     }
 }

@@ -48,6 +48,8 @@ data class GameScan(
     val engine: GameEngine?,
     val antiCheat: Set<AntiCheat>,
     val isDotNet: Boolean,
+    /** The size of all files. Null in libraries from before 0.8.0. */
+    val bytes: Long? = null,
 )
 
 object GameScanner {
@@ -63,6 +65,7 @@ object GameScanner {
         val entries = mutableListOf<Entry>()
         val folders = mutableSetOf<String>()
         var seen = 0
+        var bytes = 0L
         val queue = ArrayDeque<Triple<FileNode, String, Int>>()
         queue += Triple(root, "", 0)
         while (queue.isNotEmpty() && seen < MAX_FILES) {
@@ -73,8 +76,9 @@ object GameScanner {
                 if (child.isDirectory) {
                     folders += child.name.lowercase()
                     if (depth < MAX_DEPTH) queue += Triple(child, "$prefix${child.name}/", depth + 1)
-                } else if (child.name.endsWith(".exe", ignoreCase = true)) {
-                    entries += Entry(prefix + child.name, child, children)
+                } else {
+                    bytes += child.size
+                    if (child.name.endsWith(".exe", ignoreCase = true)) entries += Entry(prefix + child.name, child, children)
                 }
             }
         }
@@ -83,7 +87,7 @@ object GameScanner {
         val ordered = ranked.filter { it.path == preferred } + ranked.filter { it.path != preferred }
         for (entry in ordered) {
             val info = analyze(entry.node) ?: continue
-            return describe(entry, info, ranked.map { it.path }, folders)
+            return describe(entry, info, ranked.map { it.path }, folders).copy(bytes = bytes)
         }
         return null
     }

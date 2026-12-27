@@ -131,6 +131,9 @@
     <string name="auto_careful">The slower, safer translation, because the game crashed without it.</string>
     <string name="auto_layer">Another DirectX layer, because the usual one could not draw.</string>
     <string name="auto_pixels">Fewer pixels, drawn larger with clear edges, because the graphics chip could not keep up. Choose a resolution to change this.</string>
+    <string name="auto_heavy">A smaller picture, drawn larger with clear edges, because this is a heavy game.</string>
+    <string name="auto_chip">A smaller picture, drawn larger with clear edges, to suit this phone\'s graphics chip.</string>
+    <string name="auto_more">One size larger than that after all, because the graphics chip had time left.</string>
     <string name="auto_directx">DirectX instead of OpenGL, because it reaches the screen faster.</string>
     <string name="own_title">Own settings for this game</string>
     <string name="own_on">Changes here affect only this game.</string>

@@ -1,12 +1,16 @@
 package com.andropc.app.play
 
+import com.andropc.app.device.GpuInfo
 import com.andropc.app.library.GameEngine
 import com.andropc.app.library.GameScan
 import com.andropc.app.library.GraphicsApi
 import com.andropc.app.pe.CpuArch
 
-/** What the app sets by itself for a game, because its engine needs it or gains nothing from the usual value. */
-enum class AutoSetting {
+/**
+ * What the app sets by itself for a game, because its engine needs it or gains nothing from the usual value. The [steps]
+ * of all that apply are added up, and each makes the picture one size smaller, see [PlayOptions.rowsWith].
+ */
+enum class AutoSetting(val steps: Int = 0) {
     /** These write code while they run, from several threads. Box64's notes advise smaller blocks and stricter memory for them. */
     MADE_CODE,
 
@@ -25,8 +29,18 @@ enum class AutoSetting {
     /** Many of the DirectX 9 age remember the size of their picture by its place in Windows' list. In a short list ours has a fixed one. */
     FEW_SIZES,
 
-    /** Only when the graphics chip could not keep up: a smaller picture, drawn larger with clear edges. See [Recovery]. */
-    FEWER_PIXELS,
+    /** A large game of the last years, made for graphics chips several times as fast as a phone's. */
+    HEAVY_GAME(1),
+
+    /** This phone's graphics chip is slower than those that the usual picture was chosen for. */
+    SMALL_CHIP(1),
+
+    /** Learned from play: the graphics chip could not keep up, with one size or by far. See [Recovery.pictureAfter]. */
+    FEWER_PIXELS(1),
+    FEWEST_PIXELS(2),
+
+    /** Learned from play: the graphics chip has time left. */
+    MORE_PIXELS(-1),
 
     /** Only after a crash: like [Translation.SAFE]. See [Recovery]. */
     CAREFUL,
@@ -41,14 +55,24 @@ enum class AutoSetting {
         KEYBOARD -> options.controls == Controls.KEYBOARD
         TOUCH -> options.controls == Controls.TOUCH
         DIRECTX -> options.environment(setOf(this)).let { it == options.environment() + ("RENPY_RENDERER" to "angle2") }
-        FEWER_PIXELS -> options.rows == 0
+        HEAVY_GAME, SMALL_CHIP, FEWER_PIXELS, FEWEST_PIXELS, MORE_PIXELS -> options.rows == 0
         FEW_SIZES, OTHER_LAYER -> true
     }
 
     companion object {
         private val newer = setOf(GraphicsApi.D3D10, GraphicsApi.D3D11, GraphicsApi.D3D12, GraphicsApi.VULKAN)
 
-        fun of(scan: GameScan): Set<AutoSetting> = buildSet {
+        /** Those that [Recovery.pictureAfter] chooses one of. */
+        val learnedPictures = setOf(MORE_PIXELS, FEWER_PIXELS, FEWEST_PIXELS)
+
+        /** Files of this size, in bytes, are mostly pictures and models in a detail that costs the graphics chip time. */
+        private const val HEAVY_BYTES = 20_000_000_000
+
+        /** [gpu] is the phone's, or null while it is not known. */
+        fun of(scan: GameScan, gpu: GpuInfo? = null): Set<AutoSetting> = buildSet {
+            val modern = scan.arch == CpuArch.X86_64 && (scan.apis.isEmpty() || scan.apis.any { it in newer })
+            if (modern && (scan.bytes ?: 0) >= HEAVY_BYTES) add(HEAVY_GAME)
+            if (gpu != null && isSmall(gpu)) add(SMALL_CHIP)
             // Box64 translates 32-bit programs. FEX, for the others, is strict enough as it is. Being made in .NET is not
             // enough: such a program may only open a game, which would then run slower for nothing.
             val makesCode = scan.engine == GameEngine.UNITY || scan.engine == GameEngine.XNA
@@ -61,6 +85,12 @@ enum class AutoSetting {
                 GameEngine.RENPY -> addAll(listOf(FLAT_PICTURES, TOUCH, DIRECTX))
                 else -> Unit
             }
+        }
+
+        /** The usual picture was measured on an Adreno 750. Chips from 740 on are close to it, but the 800 series starts again below. */
+        private fun isSmall(gpu: GpuInfo): Boolean {
+            val model = Regex("""Adreno\D*(\d{3})\b""").find(gpu.name)?.groupValues?.get(1)?.toInt() ?: return false
+            return model < 740 || model in 800..819
         }
     }
 }

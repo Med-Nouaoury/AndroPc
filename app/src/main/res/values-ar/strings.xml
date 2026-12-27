@@ -130,6 +130,9 @@
     <string name="auto_careful">الترجمة الآمنة الأبطأ، لأن اللعبة انهارت بدونها.</string>
     <string name="auto_layer">طبقة DirectX أخرى، لأن المعتادة لم تستطع الرسم.</string>
     <string name="auto_pixels">صورة أصغر تُكبَّر بحواف واضحة، لأن معالج الرسوميات لم يلحق باللعبة. اختر دقة أخرى إذا أردت تغيير ذلك.</string>
+    <string name="auto_heavy">صورة أصغر تُكبَّر بحواف واضحة، لأن هذه اللعبة ثقيلة.</string>
+    <string name="auto_chip">صورة أصغر تُكبَّر بحواف واضحة، لتناسب معالج الرسوميات في هذا الهاتف.</string>
+    <string name="auto_more">مع ذلك صورة أكبر بدرجة، لأن معالج الرسوميات كان عنده فائض.</string>
     <string name="auto_directx">DirectX بدل OpenGL، لأنه يصل إلى الشاشة أسرع.</string>
     <string name="own_title">إعدادات خاصة بهذه اللعبة</string>
     <string name="own_on">التغييرات هنا تخص هذه اللعبة وحدها.</string>

@@ -141,7 +141,7 @@ private fun TabPage(tab: Tab, state: AppState, model: AppViewModel, onAdd: () ->
     val context = LocalContext.current
     when (tab) {
         Tab.LIBRARY -> {
-            val play = rememberPlay()
+            val play = rememberPlay(state.device)
             LibraryScreen(state, onAdd, onOpen) { game ->
                 // The game's page says why it cannot start.
                 if (state.device?.let { LaunchPlanner.plan(game.scan, it).canStart } == true) play(game) else onOpen(game)

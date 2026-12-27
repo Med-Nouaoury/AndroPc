@@ -30,6 +30,7 @@ class SessionSpeed {
     private var sum = 0L
     private var chipSeconds = 0
     private var busySeconds = 0
+    private var chipSum = 0L
     var seconds = 0
         private set
     var lowest = 0
@@ -40,11 +41,15 @@ class SessionSpeed {
     /** In how much of the time the graphics chip had hardly a pause, from 0 to 1. Null when the phone does not tell. */
     val chipBusy get() = if (chipSeconds > 0) busySeconds.toDouble() / chipSeconds else null
 
+    /** How busy the graphics chip was on average, in percent. Null when the phone does not tell. */
+    val chipLoad get() = if (chipSeconds > 0) chipSum.toDouble() / chipSeconds else null
+
     /** [chip] is how busy the graphics chip was in this second, in percent. */
     fun add(pictures: Int, chip: Int? = null) {
         if (pictures <= 0) return
         if (chip != null) {
             chipSeconds++
+            chipSum += chip
             if (chip >= BUSY) busySeconds++
         }
         lowest = if (seconds == 0) pictures else minOf(lowest, pictures)

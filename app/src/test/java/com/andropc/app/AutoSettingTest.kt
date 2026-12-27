@@ -1,5 +1,6 @@
 package com.andropc.app
 
+import com.andropc.app.device.GpuInfo
 import com.andropc.app.library.GameEngine
 import com.andropc.app.library.GameScan
 import com.andropc.app.library.GraphicsApi
@@ -15,6 +16,29 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class AutoSettingTest {
+    private fun scan(bytes: Long?, arch: CpuArch = CpuArch.X86_64, apis: Set<GraphicsApi> = setOf(GraphicsApi.D3D11)) =
+        GameScan("g.exe", listOf("g.exe"), arch, apis, false, null, emptySet(), false, bytes)
+
+    @Test
+    fun startsHeavyGamesWithASmallerPicture() {
+        val heavy = setOf(AutoSetting.HEAVY_GAME)
+        for (apis in listOf(emptySet(), setOf(GraphicsApi.D3D12), setOf(GraphicsApi.VULKAN))) assertEquals(heavy, AutoSetting.of(scan(45_000_000_000, apis = apis)) - AutoSetting.FEW_SIZES)
+        val light = listOf(scan(null), scan(9_400_000_000), scan(45_000_000_000, apis = setOf(GraphicsApi.D3D9)), scan(45_000_000_000, CpuArch.X86))
+        for (scan in light) assertFalse(AutoSetting.HEAVY_GAME in AutoSetting.of(scan))
+    }
+
+    @Test
+    fun suitsThePictureToThePhone() {
+        fun rows(name: String, bytes: Long? = null): Int {
+            val gpu = GpuInfo.parse("name=$name\nvendor=20803\ntype=1\napi=1.3.128\ndriver=Qualcomm\nbc=1\ngeometry=1\nclipDistance=1\ntransformFeedback=1\nrobustness2=1\n")
+            return PlayOptions().rowsWith(AutoSetting.of(scan(bytes), gpu))
+        }
+        for (name in listOf("Adreno (TM) 740", "Turnip Adreno (TM) 750", "Adreno (TM) 830", "Adreno X1-85")) assertEquals(name, 900, rows(name))
+        for (name in listOf("Adreno (TM) 730", "Adreno (TM) 660", "Adreno (TM) 810")) assertEquals(name, 720, rows(name))
+        assertEquals(720, rows("Adreno (TM) 750", 45_000_000_000))
+        assertEquals(600, rows("Adreno (TM) 660", 45_000_000_000))
+    }
+
     private fun of(engine: GameEngine?, arch: CpuArch = CpuArch.X86, dotNet: Boolean = false, apis: Set<GraphicsApi> = setOf(GraphicsApi.D3D11)) =
         AutoSetting.of(GameScan("g.exe", listOf("g.exe"), arch, apis, false, engine, emptySet(), dotNet))
 
