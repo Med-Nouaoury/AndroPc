@@ -3,11 +3,11 @@ package com.andropc.app.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
-import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,7 +61,7 @@ import com.andropc.app.R
 import com.andropc.app.device.DeviceReport
 import com.andropc.app.library.Cover
 import com.andropc.app.library.Game
-import com.andropc.app.library.folderPath
+import com.andropc.app.library.pathOf
 import com.andropc.app.plan.GraphicsLayer
 import com.andropc.app.plan.LaunchPlan
 import com.andropc.app.plan.LaunchPlanner
@@ -123,7 +123,7 @@ fun GameScreen(
         GameDialog.REMOVE -> AlertDialog(
             onDismissRequest = { dialog = null },
             title = { Text(stringResource(R.string.remove_title)) },
-            text = { Text(stringResource(R.string.remove_body)) },
+            text = { Text(stringResource(if (game.isInstalled) R.string.remove_installed_body else R.string.remove_body)) },
             confirmButton = {
                 TextButton(onClick = actions.onRemove) { Text(stringResource(R.string.remove_confirm), color = MaterialTheme.colorScheme.error) }
             },
@@ -292,34 +292,39 @@ private fun RenameDialog(game: Game, onClose: () -> Unit, onRename: (String) -> 
 internal fun rememberPlay(device: DeviceReport?): (Game) -> Unit {
     val context = LocalContext.current
     var problem by rememberSaveable { mutableStateOf<Int?>(null) }
-    problem?.let { text ->
-        val asks = text == R.string.play_permission
-        AlertDialog(
-            onDismissRequest = { problem = null },
-            text = { Text(stringResource(text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    problem = null
-                    if (asks) {
-                        context.startActivity(
-                            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")),
-                        )
-                    }
-                }) { Text(stringResource(if (asks) R.string.open_settings else R.string.close)) }
-            },
-            dismissButton = {
-                if (asks) TextButton(onClick = { problem = null }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
-    }
+    problem?.let { ProblemDialog(it) { problem = null } }
     return { game ->
-        val folder = folderPath(DocumentsContract.getTreeDocumentId(Uri.parse(game.folderUri)))
+        val folder = pathOf(game.folderUri)
         problem = when {
             folder == null -> R.string.play_no_path
-            !Environment.isExternalStorageManager() -> R.string.play_permission
+            !game.isInstalled && !Environment.isExternalStorageManager() -> R.string.play_permission
             !File(folder, game.scan.executable).isFile -> R.string.error_folder
             else -> null
         }
         if (problem == null) context.startActivity(PlayActivity.forGame(context, folder!!, game, AutoSetting.of(game.scan, device?.gpu)))
     }
+}
+
+/** Says why something cannot start, and leads to Android's settings when the permission is missing. */
+@Composable
+internal fun ProblemDialog(@StringRes text: Int, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val asks = text == R.string.play_permission || text == R.string.setup_permission
+    AlertDialog(
+        onDismissRequest = onClose,
+        text = { Text(stringResource(text)) },
+        confirmButton = {
+            TextButton(onClick = {
+                onClose()
+                if (asks) {
+                    context.startActivity(
+                        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")),
+                    )
+                }
+            }) { Text(stringResource(if (asks) R.string.open_settings else R.string.close)) }
+        },
+        dismissButton = {
+            if (asks) TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }

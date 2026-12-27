@@ -9,7 +9,10 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-data class Game(val id: String, val title: String, val folderUri: String, val scan: GameScan)
+data class Game(val id: String, val title: String, val folderUri: String, val scan: GameScan) {
+    /** By a setup program, into the app's own Windows folder. */
+    val isInstalled get() = folderUri.startsWith("file:")
+}
 
 /** The user's games, kept in one JSON file. Not thread-safe: call it from one place at a time. */
 class GameLibrary(private val file: File) {

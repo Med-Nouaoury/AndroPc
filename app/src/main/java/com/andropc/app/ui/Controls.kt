@@ -157,13 +157,16 @@ internal fun KeyboardControls(size: Float, onMenu: () -> Unit) = CompositionLoca
  * and two fingers scroll.
  */
 @Composable
-internal fun WindowControls(onMenu: () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().pointerInput(Unit) { touchWindows() })
-        val spots = remember(maxWidth, maxHeight) { PadLayout(maxWidth.value, maxHeight.value) }
-        MenuButton(spots.settings, onMenu)
+internal fun WindowControls(onMenu: () -> Unit, onKeyboard: () -> Unit, onClick: (Offset) -> Unit) =
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        val click by rememberUpdatedState(onClick)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { touchWindows { click(it) } })
+            val spots = remember(maxWidth, maxHeight) { PadLayout(maxWidth.value, maxHeight.value) }
+            MenuButton(spots.settings, onMenu)
+            KeyboardButton(spots.menu, onKeyboard)
+        }
     }
-}
 
 @Composable
 private fun Buttons(
@@ -279,7 +282,7 @@ internal suspend fun PointerInputScope.mouse(clicks: Boolean, speed: Float) = aw
 }
 
 /** See [WindowControls]. */
-private suspend fun PointerInputScope.touchWindows() {
+private suspend fun PointerInputScope.touchWindows(onClick: (Offset) -> Unit) {
     val slop = viewConfiguration.touchSlop
     val double = viewConfiguration.doubleTapTimeoutMillis
     var last = Offset.Zero
@@ -308,6 +311,7 @@ private suspend fun PointerInputScope.touchWindows() {
             button = if (time == null) Screen.Button.RIGHT else Screen.Button.LEFT
             Screen.press(button, true)
             Screen.press(button, false)
+            if (button == Screen.Button.LEFT) onClick(start)
             last = start
             lastTime = currentEvent.changes.firstOrNull()?.uptimeMillis ?: 0
         } else if (scrolled == null) {

@@ -100,6 +100,9 @@ data class PlayOptions(
 
     fun sharpWith(auto: Set<AutoSetting>) = sharp || (rows == 0 && rowsWith(auto) < USUAL_ROWS)
 
+    /** Setup programs have small windows with small text, made for a mouse. Fewer rows of pixels make them large enough for a finger. */
+    fun forSetup() = copy(rows = SETUP_ROWS, sharp = true, shape = PictureShape.FULL, controls = Controls.TOUCH, bar = Bar.NONE)
+
     /** The Windows screen for a phone whose screen has these sides in pixels. */
     fun screenMode(longSide: Int, shortSide: Int, hertz: Int, auto: Set<AutoSetting> = emptySet()): ScreenMode {
         val height = minOf(rowsWith(auto), shortSide)
@@ -193,6 +196,9 @@ data class PlayOptions(
         val SPEED_LIMITS = listOf(30, 40, 60, 90, 120)
         val TEXTURE_FILTERS = listOf(0, 2, 4, 8, 16)
         val VIDEO_MEMORY = listOf(1024, 2048, 3072, 4096)
+        /** About 1.5 times as large as usual on a phone. The usual wizard has 360 rows, the largest ones about 500. */
+        private const val SETUP_ROWS = 540
+
         const val USUAL_ROWS = 900
 
         /** What the app chooses from. Each has about two thirds of the pixels of the one before. */

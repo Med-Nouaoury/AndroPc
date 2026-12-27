@@ -25,7 +25,7 @@
 #include "windows_screen.h"
 
 /* InputKind in screen_protocol.h */
-enum { INPUT_MOVE_BY, INPUT_MOVE_TO, INPUT_BUTTON, INPUT_KEY, INPUT_WHEEL };
+enum { INPUT_MOVE_BY, INPUT_MOVE_TO, INPUT_BUTTON, INPUT_KEY, INPUT_WHEEL, INPUT_LETTER };
 
 #define FUNCTIONS(F) F(screenPlaceWindow) F(screenPaintWindow) F(screenRemoveWindow) F(screenGamePicture) F(screenShowOpengl) \
     F(screenInputs) F(screenNextInput) F(screenPointerPicture) F(screenPointerAt)
@@ -118,6 +118,11 @@ static void fill_input( const struct screen_input *in, INPUT *out )
         out->ki.wVk = in->b;
         out->ki.wScan = in->c & 0xff;
         out->ki.dwFlags = (in->c & 0x100 ? KEYEVENTF_EXTENDEDKEY : 0) | (in->d ? 0 : KEYEVENTF_KEYUP);
+        break;
+    case INPUT_LETTER:
+        out->type = INPUT_KEYBOARD;
+        out->ki.wScan = in->b;
+        out->ki.dwFlags = KEYEVENTF_UNICODE | (in->d ? 0 : KEYEVENTF_KEYUP);
         break;
     }
 }

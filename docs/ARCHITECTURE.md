@@ -4,7 +4,7 @@ This page says what Playcrest is trying to become, how its parts fit together, a
 
 ## Goal
 
-A player picks the folder of a PC game, presses **Play**, and plays. No settings to look up, and no work in Playcrest for that one game.
+A player picks the folder of a PC game or its setup program, presses **Play**, and plays. No settings to look up, and no work in Playcrest for that one game.
 
 **At least 90% of PC games** is the target. To make that a number that can be measured:
 
@@ -73,6 +73,16 @@ On a PC, the store installs what a game needs, and the player searches the web w
 
 A game that the player stops, or that ran for 20 seconds, is never started again by itself.
 
+### Games that come as a setup program
+
+A setup program runs like a game, in its own windows, and the player answers it. The Windows screen has only 540 rows then, so that its small text and buttons are large enough for a finger.
+
+What it installed is found by comparing drive C before and after (`library/Installed.kt`), which works for every kind of setup program: new programs and new shortcuts, outside the folders that Windows and setup programs use themselves. A shortcut gives the game its name and says which program starts it. A game installed there keeps its place on drive C, because the registry names that place. Removing it deletes its folder but does not run its uninstaller, so entries in the registry stay.
+
+### Typing
+
+A character that an American keyboard has is typed with its key, because games look at keys. Any other goes to Windows as a letter without a key (`KEYEVENTF_UNICODE`). Android's keyboards correct and replace what they typed before, and `play/Typing.kt` turns that into backspaces and new letters.
+
 ### Speed for heavy games
 
 Three things hold a heavy game back on a phone, and each has an answer for all games:
@@ -103,9 +113,9 @@ Sorted by how many games each step opens, and what it depends on.
 
 | | Step | Opens |
 |---|---|---|
-| 0 | Check on the phone what is built but not tried. Done for OpenGL, DirectDraw, .NET and video. Left: a launcher's windows, and automatic settings and the repair with real games | Everything below stands on it |
+| 0 | Check on the phone what is built but not tried. Done for OpenGL, DirectDraw, .NET and video. Left: a launcher's windows, typing, setup programs, and automatic settings and the repair with real games | Everything below stands on it |
 | 1 | A start that repairs itself | Games that miss a library or crash with the fast translation. Built, tried so far only with sample programs |
-| 2 | Typing into Windows programs, and installers (`setup.exe`) | Games that come as an installer, and sign-in windows |
+| 2 | Typing into Windows programs, and installers (`setup.exe`) | Games that come as an installer, and sign-in windows. Built, tried so far only with a sample program on the Android emulator |
 | 3 | Store clients inside Playcrest, with the player's own account, Steam first | The largest group: owned games that need their store running |
 | 4 | Wine's own tests on the phone, and fixes by how many games ask for each part | Faults nobody has reported yet |
 | 5 | Controllers for games without XInput, and real Bluetooth and USB ones | Older and Japanese games |

@@ -70,14 +70,14 @@ private fun Screens(model: AppViewModel) {
     val openGame = state.games.firstOrNull { it.id == openGameId }
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
-        if (uri != null) model.addFolder(uri)
-    }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    AddGame(adding, state.setup, onFolder = model::addFolder, onSetupShown = model::setupShown, onClose = { adding = false })
 
     // A game or another app may have changed these meanwhile.
     LifecycleResumeEffect(Unit) {
         model.refreshDevice()
         model.refreshPlayed()
+        model.addInstalled()
         onPauseOrDispose { }
     }
     LaunchedEffect(state.message) {
@@ -101,7 +101,7 @@ private fun Screens(model: AppViewModel) {
                     if (openGame != null) {
                         OpenGame(state, openGame, model, gameSettings, onSettings = { gameSettings = it }, onBack = { openGameId = null })
                     } else {
-                        TabPage(tab, state, model, onAdd = { picker.launch(null) }) {
+                        TabPage(tab, state, model, onAdd = { adding = true }) {
                             gameSettings = false
                             openGameId = it.id
                         }

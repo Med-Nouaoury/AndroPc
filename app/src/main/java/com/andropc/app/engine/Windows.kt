@@ -6,6 +6,9 @@ import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import com.andropc.app.library.DriveState
+import com.andropc.app.library.Installed
+import com.andropc.app.library.deleteTree
 import com.andropc.app.pe.CpuArch
 import com.andropc.app.plan.LibraryCheck
 import com.andropc.app.plan.LogFindings
@@ -18,13 +21,13 @@ import com.andropc.app.play.Gamepad
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
 import com.andropc.app.play.screenMode
-import org.tukaani.xz.XZInputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import org.tukaani.xz.XZInputStream
 
 /** Runs Windows programs through Wine. Inside it, Box64 translates 32-bit programs and FEX translates 64-bit ones. */
 class Windows(
@@ -37,6 +40,7 @@ class Windows(
     private val temp = context.cacheDir
 
     private val drive = File(context.filesDir, "windows")
+    private val driveC = driveC(context)
 
     /** Holds the version of Wine that made [drive]. Without it a half-made folder is thrown away. */
     private val ready = File(drive, "andropc-ready")
@@ -133,28 +137,76 @@ class Windows(
      * besides Windows, and any of [libraries], is first installed from the folder if that has the installers.
      */
     fun play(folder: File, program: String, libraries: Set<String> = emptySet(), onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
-        // On a PC a game is never at the start of a drive, and some games then do not find their own files.
-        val games = File(context.filesDir, "games")
-        link(File(drive, "dosdevices/$GAME_DRIVE"), games)
-        link(File(games, GAME_FOLDER), folder)
-        val path = "$GAME_DRIVE\\$GAME_FOLDER\\${program.replace('/', '\\')}"
+        val place = Place(folder)
         val file = File(folder, program)
         log.append("$file, ${file.length()} bytes\n")
         if (!division.exists()) {
             val simple = check32Bit(log)
             if (stopReport != null) return@play simple
         }
-        val added = addRedistributables(folder, file, libraries, log, onProgress)
+        val added = addRedistributables(place, file, libraries, log, onProgress)
         // Looking through a large game takes a while, and the player may have stopped it meanwhile.
         if (stopReport != null) return@play added ?: ProgramRun(null, 0, "")
         // Some games start through a small program that hands over to the real one.
-        run(Step("game", DAY_SECONDS, path, folder = File(games, "$GAME_FOLDER/$program").parentFile!!, graphics = true, debug = GAME_DEBUG), log) {
+        run(Step("game", DAY_SECONDS, place.path(program), folder = File(place.unix, program).parentFile!!, graphics = true, debug = GAME_DEBUG), log) {
             runningPrograms().any(::isPlayersProgram)
         }
     }
 
+    /**
+     * Runs a setup program in its own windows, where the player answers it, until it and all that it starts have ended.
+     * The games it left on drive C are in the outcome, also when the player stopped it.
+     */
+    fun install(folder: File, program: String, onProgress: (PlayState) -> Unit): PlayState.Ended {
+        var before: DriveState? = null
+        val end = play(onProgress) { log ->
+            val place = Place(folder)
+            log.append("setup program: ${File(folder, program)}\n")
+            if (!division.exists()) {
+                val simple = check32Bit(log)
+                if (stopReport != null) return@play simple
+            }
+            before = DriveState.of(driveC)
+            val path = place.path(program)
+            val command = if (program.endsWith(".msi", ignoreCase = true)) arrayOf("msiexec.exe", "/i", path) else arrayOf(path)
+            run(Step("setup program", DAY_SECONDS, *command, folder = place.unix, graphics = true, debug = GAME_DEBUG), log) {
+                runningPrograms().any(::isPlayersProgram)
+            }
+        }
+        val games = try {
+            before?.let { DriveState.of(driveC).since(it) }.orEmpty()
+        } catch (_: IOException) {
+            emptyList()
+        }
+        return end.copy(log = end.log + games.joinToString("") { "installed: ${it.title}, ${it.folder}, ${it.program}\n" }, installed = games)
+    }
+
+    /**
+     * What Windows calls the files in a game's [folder]. A game that a setup program put on drive C stays where it is, because
+     * the registry names that place. Any other gets a drive, and there a folder: on a PC a game is never at the start of a drive,
+     * and some games then do not find their own files.
+     */
+    private inner class Place(val folder: File) {
+        private val onDriveC = folder.startsWith(driveC)
+
+        /** The folder as programs are started in it. */
+        val unix = if (onDriveC) folder else File(context.filesDir, "games/$GAME_FOLDER")
+
+        init {
+            if (!onDriveC) {
+                link(File(drive, "dosdevices/$GAME_DRIVE"), unix.parentFile!!)
+                link(unix, folder)
+            }
+        }
+
+        fun path(program: String): String {
+            val start = if (onDriveC) "C:/${folder.relativeTo(driveC).path}" else "$GAME_DRIVE/$GAME_FOLDER"
+            return "$start/$program".replace('/', '\\')
+        }
+    }
+
     /** Returns the last installer that ran. One that has run stays noted in the Windows folder and does not run again. */
-    private fun addRedistributables(folder: File, file: File, libraries: Set<String>, log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
+    private fun addRedistributables(place: Place, file: File, libraries: Set<String>, log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
         val arch = LibraryCheck.read(file)?.arch ?: return null
         fun missing() = LibraryCheck.missing(file, ::librariesOf) + (libraries - librariesOf(arch))
         val missing = missing()
@@ -162,11 +214,11 @@ class Windows(
         log.append("not in Windows or beside the game: ${missing.joinToString()}\n")
         val done = if (installed.exists()) installed.readLines().toSet() else emptySet()
         var last: ProgramRun? = null
-        for ((kind, installer) in Redistributable.find(folder, missing, arch)) {
+        for ((kind, installer) in Redistributable.find(place.folder, missing, arch)) {
             val note = "${installer.length()} ${installer.path}"
             if (note in done || stopReport != null) continue
             onProgress(PlayState.Adding(kind))
-            val path = "$GAME_DRIVE\\$GAME_FOLDER\\${installer.relativeTo(folder).path.replace('/', '\\')}"
+            val path = place.path(installer.relativeTo(place.folder).path)
             val command = if (installer.extension.equals("msi", ignoreCase = true)) arrayOf("msiexec.exe", "/i", path, "/qn") else arrayOf(path, *kind.quiet)
             last = run(Step("$kind for the game", REDISTRIBUTABLE_SECONDS, *command), log)
             if (last.exitCode == null) stopAll()
@@ -303,7 +355,8 @@ class Windows(
             // Keeps what is in the folder, such as saved games.
             Step("update the Windows folder", FIRST_RUN_SECONDS, "wineboot.exe", "--update", dotnet = false)
         } else {
-            drive.deleteRecursively()
+            // Links in it lead to the player's files.
+            deleteTree(drive)
             drive.mkdirs()
             File(drive, "user.reg").writeText(SETTINGS)
             Step("create the Windows folder", FIRST_RUN_SECONDS, "wineboot.exe", "--init", dotnet = false)
@@ -521,66 +574,68 @@ class Windows(
         }
     }
 
-    private companion object {
+    companion object {
+        fun driveC(context: Context) = File(context.filesDir, "windows/drive_c")
+
         /** All programs share one Windows folder and end together. */
-        val oneAtATime = Any()
+        private val oneAtATime = Any()
 
         // The first run also builds the Windows folder, which copies hundreds of files.
-        const val FIRST_RUN_SECONDS = 120L
+        private const val FIRST_RUN_SECONDS = 120L
 
-        const val DAY_SECONDS = 86_400L
+        private const val DAY_SECONDS = 86_400L
 
-        const val WINDOWS_SECONDS = 8L
+        private const val WINDOWS_SECONDS = 8L
 
         /** For one installer that came with a game. */
-        const val REDISTRIBUTABLE_SECONDS = 180L
+        private const val REDISTRIBUTABLE_SECONDS = 180L
 
         /** The program gives each need 25 seconds at most, and nearly all end much sooner. */
-        const val NEEDS_SECONDS = 240L
+        private const val NEEDS_SECONDS = 240L
 
         /** Also logs which libraries a game loads, and the messages it shows or writes for its makers. */
-        const val GAME_DEBUG = ",+loaddll,+msgbox,+debugstr"
+        private const val GAME_DEBUG = ",+loaddll,+msgbox,+debugstr"
 
         /** The Windows drive that holds the game's folder. */
-        const val GAME_DRIVE = "g:"
+        private const val GAME_DRIVE = "g:"
 
         /** Short and in plain letters, whatever the real name is: old games understand nothing else. */
-        const val GAME_FOLDER = "Game"
+        private const val GAME_FOLDER = "Game"
 
         /** Parts that come on top of Wine: assets/wine/NAME.tar.xz with the version in NAME.txt. See engine/added.py. */
-        const val DOTNET = "dotnet"
-        val ADDED_PARTS = listOf("added", DOTNET)
+        private const val DOTNET = "dotnet"
+        private val ADDED_PARTS = listOf("added", DOTNET)
 
         /** Where Wine looks for [DOTNET] first, in the Windows folder. */
-        const val DOTNET_FOLDER = "drive_c/windows/mono/mono-2.0"
+        private const val DOTNET_FOLDER = "drive_c/windows/mono/mono-2.0"
 
-        const val DOTNET_LIBRARY = "mscoree.dll"
+        private const val DOTNET_LIBRARY = "mscoree.dll"
 
         /** Adding .NET installs a small package, which takes the longest. */
-        const val ADD_SECONDS = 90L
+        private const val ADD_SECONDS = 90L
 
         /** Also in assets/layers, see engine/video.py. */
-        const val VIDEO_LIBRARY = "winegstreamer.dll"
+        private const val VIDEO_LIBRARY = "winegstreamer.dll"
 
         /** It needs about a quarter of that. */
-        const val SPEED_SECONDS = 90L
+        private const val SPEED_SECONDS = 90L
 
         /** The DirectX files in assets/layers, see engine/wine.py. */
-        val DIRECTX_LIBRARIES = listOf("d3d8", "d3d9", "d3d10core", "d3d11", "d3d12", "d3d12core", "dxgi")
+        private val DIRECTX_LIBRARIES = listOf("d3d8", "d3d9", "d3d10core", "d3d11", "d3d12", "d3d12core", "dxgi")
 
         /** On drive C. */
-        const val SHADER_FOLDER = "windows/playcrest-shaders"
+        private const val SHADER_FOLDER = "windows/playcrest-shaders"
 
         /** On drive C. */
-        const val GRAPHICS_CONFIG = "windows/playcrest-dxvk.conf"
+        private const val GRAPHICS_CONFIG = "windows/playcrest-dxvk.conf"
 
         /** The names under which games know the library for Xbox controllers. */
-        val GAMEPAD_LIBRARIES = listOf("xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0")
+        private val GAMEPAD_LIBRARIES = listOf("xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0")
 
         // Wine has no driver for our screen. Without one it leaves windows, OpenGL and the mouse to win32u.so,
         // where engine/win32u.py connects them with the app. Do not set a virtual desktop: Wine 11.16 then
         // finds no screen at all.
-        val SETTINGS = """
+        private val SETTINGS = """
             WINE REGISTRY Version 2
 
             [Software\\Wine\\Drivers]
@@ -608,5 +663,9 @@ sealed interface PlayState {
     data object Stopping : PlayState
 
     /** [passed] is only true for the app's own test programs. */
-    data class Ended(val passed: Boolean, val log: String, val findings: LogFindings? = null, val retried: Boolean = false) : PlayState
+    data class Ended(
+        val passed: Boolean, val log: String, val findings: LogFindings? = null, val retried: Boolean = false,
+        /** Null unless a setup program ran. */
+        val installed: List<Installed>? = null,
+    ) : PlayState
 }

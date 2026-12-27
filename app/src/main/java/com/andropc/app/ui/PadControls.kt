@@ -116,6 +116,13 @@ internal fun MenuButton(spot: Spot, onMenu: () -> Unit) =
         Icon(painterResource(R.drawable.ic_settings), null, Modifier.size(20.dp), tint = ink)
     }
 
+/** Opens Android's keyboard to type into Windows. */
+@Composable
+internal fun KeyboardButton(spot: Spot, onKeyboard: () -> Unit) =
+    PadButton(spot, CircleShape, name = stringResource(R.string.keyboard), onHold = { if (!it) onKeyboard() }) {
+        Icon(painterResource(R.drawable.ic_keyboard), null, Modifier.size(20.dp), tint = ink)
+    }
+
 @Composable
 private fun Word(text: String, size: Float, color: Color = ink) =
     Text(text, color = color, fontSize = size.sp, fontWeight = FontWeight.Bold, softWrap = false)

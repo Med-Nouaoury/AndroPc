@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.util.Log
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -17,9 +18,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,24 +42,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,13 +81,16 @@ import com.andropc.app.play.PlayViewModel
 import com.andropc.app.play.Recovery
 import com.andropc.app.play.Screen
 import com.andropc.app.play.SessionSpeed
+import com.andropc.app.play.TypingView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /** With no [title] it is the check of what games need. */
 @Composable
-fun PlayScreen(model: PlayViewModel, title: String?, measures: Boolean, onClose: () -> Unit, gameView: (Context) -> View) = AndroPcTheme {
+fun PlayScreen(model: PlayViewModel, title: String?, measures: Boolean, setup: Boolean, onClose: () -> Unit, gameView: (Context) -> View) = AndroPcTheme {
     val state by model.state.collectAsStateWithLifecycle()
     val options by model.options.collectAsStateWithLifecycle()
     val cover by model.cover.collectAsStateWithLifecycle()
@@ -86,6 +99,9 @@ fun PlayScreen(model: PlayViewModel, title: String?, measures: Boolean, onClose:
     var frames by remember { mutableIntStateOf(Screen.frames()) }
     var numbers by remember { mutableStateOf<Numbers?>(null) }
     var windows by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }
+    // Where the player last clicked, usually into the field to type in. It has to stay in sight above the keyboard.
+    var clicked by remember { mutableStateOf<Float?>(null) }
     val context = LocalContext.current
     val end = state as? PlayState.Ended
     LaunchedEffect(end != null) {
@@ -116,11 +132,15 @@ fun PlayScreen(model: PlayViewModel, title: String?, measures: Boolean, onClose:
             return@Box
         }
         BackHandler { menu = !menu }
-        AndroidView(gameView, Modifier.fillMaxSize())
+        AndroidKeyboard(typing) { typing = false }
+        val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
+        var height by remember { mutableIntStateOf(0) }
+        val lift = Modifier.fillMaxSize().onSizeChanged { height = it.height }.offset { IntOffset(0, -liftFor(clicked, height, keyboard)) }
+        AndroidView(gameView, lift)
         if (frames == before || state is PlayState.Stopping) {
             Loading(state, title, cover)
         } else {
-            if (title != null) TouchControls(options, windows) { menu = true }
+            if (title != null) Box(lift) { TouchControls(options, windows, { typing = true }, { clicked = it.y }) { menu = true } }
             // Ordinary windows only change when something happens in them, so their speed says nothing.
             if (options.bar != Bar.NONE && !windows) {
                 numbers?.let {
@@ -132,11 +152,42 @@ fun PlayScreen(model: PlayViewModel, title: String?, measures: Boolean, onClose:
         }
         AnimatedVisibility(menu, enter = fadeIn(), exit = fadeOut()) {
             GameMenu(
-                title, options, onChange = model::change, onClose = { menu = false },
+                title, options, setup, onChange = model::change, onClose = { menu = false }, onKeyboard = { menu = false; typing = true },
                 onStop = { menu = false; model.stop() },
             )
         }
     }
+}
+
+/** Shows Android's keyboard while [open]. The player can also close it in the way of every app. */
+@Composable
+private fun AndroidKeyboard(open: Boolean, onClosed: () -> Unit) {
+    val density = LocalDensity.current
+    val insets = WindowInsets.ime
+    val closed by rememberUpdatedState(onClosed)
+    var view by remember { mutableStateOf<TypingView?>(null) }
+    AndroidView({ TypingView(it).also { made -> view = made } }, Modifier.size(1.dp))
+    LaunchedEffect(open, view) {
+        val target = view ?: return@LaunchedEffect
+        val keyboards = target.context.getSystemService(InputMethodManager::class.java)
+        if (!open) return@LaunchedEffect
+        target.requestFocus()
+        keyboards.showSoftInput(target, 0)
+        try {
+            snapshotFlow { insets.getBottom(density) > 0 }.dropWhile { !it }.first { !it }
+        } finally {
+            target.clearFocus()
+            keyboards.hideSoftInputFromWindow(target.windowToken, 0)
+        }
+        closed()
+    }
+}
+
+/** How far the picture moves up, in pixels, so that the place at [clicked] is seen above a [keyboard] of that height. */
+internal fun liftFor(clicked: Float?, height: Int, keyboard: Int): Int {
+    if (keyboard <= 0) return 0
+    val seen = height - keyboard
+    return ((clicked ?: (height / 2f)) - seen * 0.6f).toInt().coerceIn(0, keyboard)
 }
 
 private object NoTouch : HapticFeedback {
@@ -144,7 +195,7 @@ private object NoTouch : HapticFeedback {
 }
 
 @Composable
-private fun TouchControls(options: PlayOptions, windows: Boolean, onMenu: () -> Unit) {
+private fun TouchControls(options: PlayOptions, windows: Boolean, onKeyboard: () -> Unit, onClick: (Offset) -> Unit, onMenu: () -> Unit) {
     val touch = if (options.vibration) LocalHapticFeedback.current else NoTouch
     val size = options.buttonSize / 100f
     // Fading each part by itself is much cheaper than drawing all of them to a picture first.
@@ -156,7 +207,7 @@ private fun TouchControls(options: PlayOptions, windows: Boolean, onMenu: () -> 
     ) {
         CompositionLocalProvider(LocalHapticFeedback provides touch, LocalMouseSpeed provides options.mouseSpeed / 100f) {
             when {
-                windows || options.controls == Controls.TOUCH -> WindowControls(onMenu)
+                windows || options.controls == Controls.TOUCH -> WindowControls(onMenu, onKeyboard, onClick)
                 options.controls == Controls.KEYBOARD -> KeyboardControls(size, onMenu)
                 else -> PadControls(size, onMenu)
             }
@@ -166,7 +217,9 @@ private fun TouchControls(options: PlayOptions, windows: Boolean, onMenu: () -> 
 
 /** What can be changed while the game goes on, at the side so that the effect is in sight. */
 @Composable
-private fun GameMenu(title: String?, options: PlayOptions, onChange: (PlayOptions) -> Unit, onClose: () -> Unit, onStop: () -> Unit) {
+private fun GameMenu(
+    title: String?, options: PlayOptions, setup: Boolean, onChange: (PlayOptions) -> Unit, onClose: () -> Unit, onKeyboard: () -> Unit, onStop: () -> Unit,
+) {
     var stopping by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(Color(0x66000000)).pointerInput(Unit) { detectTapGestures { onClose() } }) {
         Surface(
@@ -188,6 +241,9 @@ private fun GameMenu(title: String?, options: PlayOptions, onChange: (PlayOption
                     }
                 }
                 if (title != null) {
+                    SideButton(stringResource(R.string.keyboard), Modifier.fillMaxWidth(), R.drawable.ic_keyboard, onClick = onKeyboard)
+                }
+                if (title != null && !setup) {
                     Panel { ControlRows(options, onChange) }
                     Panel { BarRow(options, onChange) }
                     Text(
@@ -271,6 +327,8 @@ private fun Ended(end: PlayState.Ended, title: String?, measures: Boolean, cover
                 Text(
                     stringResource(
                         when {
+                            end.installed?.isEmpty() == true -> R.string.setup_none
+                            end.installed != null -> R.string.setup_done
                             title != null -> R.string.game_ended
                             measures -> if (end.passed) R.string.speed_done else R.string.speed_failed
                             end.passed -> R.string.needs_passed
@@ -281,8 +339,16 @@ private fun Ended(end: PlayState.Ended, title: String?, measures: Boolean, cover
                 )
             }
         }
-        if (title != null && !showLog && speed.seconds < Recovery.WORKS_SECONDS) Reason(end)
-        if (title != null && !showLog) {
+        val installed = end.installed
+        if (title != null && !showLog && speed.seconds < Recovery.WORKS_SECONDS && installed.isNullOrEmpty()) Reason(end)
+        if (!installed.isNullOrEmpty() && !showLog) {
+            Panel(Modifier.widthIn(max = 640.dp)) {
+                installed.forEach {
+                    Text(it.title, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+        if (title != null && installed == null && !showLog) {
             Row(Modifier.widthIn(max = 640.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
                 Fact(stringResource(R.string.stat_time), duration(speed.seconds.toLong()), Modifier.weight(1f))
                 Fact(stringResource(R.string.stat_speed), speed.average?.let { stringResource(R.string.fps, it) } ?: "–", Modifier.weight(1f))

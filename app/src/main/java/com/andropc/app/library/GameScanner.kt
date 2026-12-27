@@ -175,12 +175,24 @@ object GameScanner {
             n.startsWith("galaxy") || n.startsWith("eossdk") || n.startsWith("discord")
     }
 
-    private fun isUnrealShipping(name: String) = name.contains("-shipping", ignoreCase = true)
+    internal fun isUnrealShipping(name: String) = name.contains("-shipping", ignoreCase = true)
 
     private val helperWords = listOf(
         "unins", "setup", "install", "redist", "crash", "report", "dxwebsetup", "dotnet",
-        "easyanticheat", "battleye", "beservice", "updater", "patcher", "cefprocess", "helper",
+        "easyanticheat", "battleye", "beservice", "updater", "patcher", "cefprocess", "helper", "autorun",
     )
+
+    /** Those that install something other than the game. */
+    private val otherSetups = listOf("unins", "redist", "dxsetup", "dxwebsetup", "directx", "dotnet", "easyanticheat", "battleye", "physx", "openal")
+
+    /** The setup program in a folder that has no installed game, or null. */
+    fun setupIn(scan: GameScan): String? {
+        if (!scan.executables.all(::isHelper)) return null
+        return scan.executables.filter { path ->
+            val lower = path.lowercase()
+            ("setup" in lower.substringAfterLast('/') || "install" in lower.substringAfterLast('/')) && otherSetups.none { it in lower }
+        }.minByOrNull { path -> path.count { it == '/' } }
+    }
 
     /** Installers, crash reporters and the like. */
     internal fun isHelper(path: String): Boolean {

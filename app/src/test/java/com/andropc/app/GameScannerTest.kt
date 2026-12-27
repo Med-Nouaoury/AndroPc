@@ -1,12 +1,12 @@
 package com.andropc.app
 
 import com.andropc.app.library.AntiCheat
-import com.andropc.app.library.FileNode
 import com.andropc.app.library.Game
 import com.andropc.app.library.GameEngine
 import com.andropc.app.library.GameLibrary
 import com.andropc.app.library.GameScanner
 import com.andropc.app.library.GraphicsApi
+import com.andropc.app.library.PlainNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -17,28 +17,18 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
-import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 
 class GameScannerTest {
     @get:Rule
     val temp = TemporaryFolder()
 
-    private class DiskNode(private val file: File) : FileNode {
-        override val name: String get() = file.name
-        override val isDirectory get() = file.isDirectory
-        override val size get() = file.length()
-        override fun children() = file.listFiles().orEmpty().map(::DiskNode)
-        override fun <T> read(block: (SeekableByteChannel) -> T): T =
-            Files.newByteChannel(file.toPath()).use(block)
-    }
-
-    private fun game(name: String, vararg files: Pair<String, ByteArray>): DiskNode {
+    private fun game(name: String, vararg files: Pair<String, ByteArray>): PlainNode {
         val root = temp.newFolder(name)
         for ((path, bytes) in files) {
             File(root, path).apply { parentFile!!.mkdirs() }.writeBytes(bytes)
         }
-        return DiskNode(root)
+        return PlainNode(root)
     }
 
     @Test
@@ -148,5 +138,16 @@ class GameScannerTest {
         assertEquals(games, library.load())
         file.writeText("{\"games\": [")
         assertThrows(IOException::class.java) { library.load() }
+    }
+
+    @Test
+    fun findsTheSetupProgramOfAGameThatIsNotInstalled() {
+        fun setup(name: String, vararg programs: String) =
+            GameScanner.setupIn(GameScanner.scan(game(name, *programs.map { it to buildPe() }.toTypedArray()))!!)
+        assertEquals("setup_my_game_1.2.exe", setup("a", "setup_my_game_1.2.exe", "_Redist/vcredist_x64.exe", "_Redist/DXSETUP.exe"))
+        assertEquals("Setup.exe", setup("b", "autorun.exe", "Setup.exe", "Support/Install/helper.exe"))
+        // An installed game, and folders in which there is nothing to install a game with.
+        assertNull(setup("c", "Game.exe", "Setup.exe", "unins000.exe"))
+        assertNull(setup("d", "dotnetfx_setup.exe", "unins000.exe"))
     }
 }

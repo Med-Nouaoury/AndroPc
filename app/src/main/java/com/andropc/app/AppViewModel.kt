@@ -15,18 +15,27 @@ import com.andropc.app.engine.Windows
 import com.andropc.app.library.Cover
 import com.andropc.app.library.Covers
 import com.andropc.app.library.DocumentNode
+import com.andropc.app.library.DriveState
 import com.andropc.app.library.Game
 import com.andropc.app.library.GameLibrary
 import com.andropc.app.library.GameScanner
+import com.andropc.app.library.deleteTree
+import com.andropc.app.library.installedStore
+import com.andropc.app.library.nodeOf
+import com.andropc.app.library.pathOf
 import com.andropc.app.plan.NeedsReport
 import com.andropc.app.play.AutoSetting
-import com.andropc.app.play.NeedsStore
 import com.andropc.app.play.LearnedStore
+import com.andropc.app.play.NeedsStore
 import com.andropc.app.play.OptionStore
 import com.andropc.app.play.PlayHistory
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Played
 import com.andropc.app.play.suitedTo
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,10 +43,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.io.File
-import java.io.IOException
-import java.nio.file.Files
-import java.util.UUID
 
 data class AppState(
     val device: DeviceReport? = null,
@@ -56,6 +61,8 @@ data class AppState(
     /** Null until this version of the app has checked them. */
     val needs: NeedsReport? = null,
     @StringRes val message: Int? = null,
+    /** The setup program in a folder that the player added as if it were a game. */
+    val setup: String? = null,
 ) {
     fun optionsOf(game: Game) = ownOptions[game.id] ?: options.suitedTo(autoOf(game))
 
@@ -73,6 +80,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val optionStore = OptionStore(app)
     private val learnedStore = LearnedStore(app)
     private val needsStore = NeedsStore(app)
+    private val installedStore = installedStore(app)
     private val resolver = app.contentResolver
     private val lock = Mutex()
     private val mutableState = MutableStateFlow(AppState())
@@ -99,7 +107,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         store(games.map { game ->
             if (game.scan.bytes != null) return@map game
             val scan = try {
-                GameScanner.scan(DocumentNode.fromTree(resolver, Uri.parse(game.folderUri)), preferred = game.scan.executable)
+                GameScanner.scan(nodeOf(resolver, game.folderUri), preferred = game.scan.executable)
             } catch (_: IOException) {
                 // Such as a memory card that is not in the phone now. It is tried again the next time.
                 null
@@ -167,7 +175,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun takeIcon(game: Game) {
         try {
-            covers.takeIcon(game.id, DocumentNode.fromTree(resolver, Uri.parse(game.folderUri)), game.scan)
+            covers.takeIcon(game.id, nodeOf(resolver, game.folderUri), game.scan)
         } catch (_: IOException) {
             // The library shows the game's first letter instead.
         }
@@ -233,6 +241,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 release(tree.toString())
                 return@work say(R.string.error_no_exe)
             }
+            val setup = GameScanner.setupIn(scan)?.let { path -> pathOf(tree.toString())?.let { File(it, path).path } }
+            if (setup != null) {
+                release(tree.toString())
+                return@work mutableState.update { it.copy(setup = setup) }
+            }
             val game = Game(UUID.randomUUID().toString(), root.name, tree.toString(), scan)
             if (store(games + game)) loadCover(game)
         } catch (_: IOException) {
@@ -243,9 +256,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setupShown() = mutableState.update { it.copy(setup = null) }
+
+    /** Adds the games that setup programs have installed since the last time. */
+    fun addInstalled() = viewModelScope.launch(Dispatchers.IO) {
+        if (installedStore.read().isEmpty()) return@launch
+        work {
+            var games = state.value.games
+            val changed = mutableListOf<Game>()
+            for (found in installedStore.read()) {
+                // A newer version may have been installed over one that is in the library.
+                val known = games.find { it.isInstalled && found.folder.startsWith(File(pathOf(it.folderUri)!!)) }
+                val folder = known?.folderUri ?: Uri.fromFile(found.folder).toString()
+                val scan = try {
+                    GameScanner.scan(nodeOf(resolver, folder), preferred = known?.scan?.executable ?: found.program)
+                } catch (_: IOException) {
+                    null
+                } ?: continue
+                val game = known?.copy(scan = scan) ?: Game(UUID.randomUUID().toString(), found.title, folder, scan)
+                games = games.filter { it.id != game.id } + game
+                changed += game
+            }
+            if (changed.isEmpty() || store(games)) installedStore.clear()
+            changed.forEach(::loadCover)
+        }
+    }
+
     fun chooseExecutable(game: Game, path: String) = work {
         val scan = try {
-            GameScanner.scan(DocumentNode.fromTree(resolver, Uri.parse(game.folderUri)), preferred = path)
+            GameScanner.scan(nodeOf(resolver, game.folderUri), preferred = path)
         } catch (_: IOException) {
             null
         }
@@ -260,12 +299,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun remove(game: Game) = work {
         if (store(state.value.games.filter { it.id != game.id })) {
-            release(game.folderUri)
+            if (game.isInstalled) deleteInstalled(game) else release(game.folderUri)
             covers.forget(game.id)
             history.forget(game.id)
             optionStore.forget(game.id)
             learnedStore.forget(game.id)
             refreshPlayed()
+        }
+    }
+
+    /** Nobody else can reach these files, so they would only take space. */
+    private fun deleteInstalled(game: Game) {
+        val driveC = Windows.driveC(getApplication())
+        val folder = File(pathOf(game.folderUri)!!)
+        if (!folder.startsWith(driveC) || DriveState.isShared(folder.relativeTo(driveC).invariantSeparatorsPath)) return
+        try {
+            deleteTree(folder)
+        } catch (_: IOException) {
+            say(R.string.error_delete)
         }
     }
 

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -22,17 +23,18 @@ import com.andropc.app.engine.Windows
 import com.andropc.app.library.Cover
 import com.andropc.app.library.Covers
 import com.andropc.app.library.Game
+import com.andropc.app.library.installedStore
 import com.andropc.app.plan.LibraryCheck
 import com.andropc.app.plan.Redistributable
 import com.andropc.app.ui.PlayScreen
+import java.io.File
+import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import java.io.File
-import kotlin.concurrent.thread
 
 /** Shows a running Windows program, or one of the app's own tests when no program is given. */
 class PlayActivity : ComponentActivity() {
@@ -55,12 +57,17 @@ class PlayActivity : ComponentActivity() {
         val folder = intent.getStringExtra(FOLDER)
         val program = intent.getStringExtra(PROGRAM)
         val measures = intent.getBooleanExtra(SPEED, false)
-        model.start(folder, program, intent.getStringExtra(GAME), auto, measures)
+        val setup = intent.getBooleanExtra(SETUP, false)
+        model.start(folder, program, intent.getStringExtra(GAME), auto, measures, setup)
         val title = intent.getStringExtra(TITLE)
         setContent {
-            PlayScreen(model, title, measures, onClose = ::finish) { GameView(it) }
+            PlayScreen(model, title, measures, setup, onClose = ::finish) { GameView(it) }
         }
     }
+
+    /** A real keyboard on USB or Bluetooth. Android's own one goes through [TypingView]. */
+    override fun dispatchKeyEvent(event: KeyEvent) =
+        (model.state.value !is PlayState.Ended && Keyboard.pass(event)) || super.dispatchKeyEvent(event)
 
     companion object {
         private const val FOLDER = "folder"
@@ -69,12 +76,17 @@ class PlayActivity : ComponentActivity() {
         private const val TITLE = "title"
         private const val AUTO = "auto"
         private const val SPEED = "speed"
+        private const val SETUP = "setup"
 
         /** [auto] is what the app knows about the game and the phone, without what it learned from play. */
         fun forGame(context: Context, folder: String, game: Game, auto: Set<AutoSetting>): Intent =
             Intent(context, PlayActivity::class.java).putExtra(FOLDER, folder).putExtra(PROGRAM, game.scan.executable)
                 .putExtra(GAME, game.id).putExtra(TITLE, game.title)
                 .putExtra(AUTO, auto.map { it.name }.toTypedArray())
+
+        /** Runs a setup program, which finds the files it needs beside it. */
+        fun forSetup(context: Context, file: File): Intent = Intent(context, PlayActivity::class.java)
+            .putExtra(FOLDER, file.parent).putExtra(PROGRAM, file.name).putExtra(TITLE, file.name).putExtra(SETUP, true)
 
         /** The check of what games need, or with [speed] how fast the engine is. */
         fun forTest(context: Context, speed: Boolean = false): Intent = Intent(context, PlayActivity::class.java).putExtra(SPEED, speed)
@@ -106,18 +118,20 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private var savedSeconds = 0
     private var started = false
 
-    fun start(folder: String?, program: String?, game: String?, auto: Set<AutoSetting>, measures: Boolean) {
+    fun start(folder: String?, program: String?, game: String?, auto: Set<AutoSetting>, measures: Boolean, setup: Boolean) {
         if (started) return
         started = true
         gameId = game
         this.auto = auto
-        mutableOptions.value = store.forGame(game, auto)
-        windows = Windows(getApplication(), options.value, auto)
+        val options = store.forGame(game, auto)
+        mutableOptions.value = if (setup) options.forSetup() else options
+        windows = Windows(getApplication(), mutableOptions.value, auto)
         if (game != null) viewModelScope.launch(Dispatchers.IO) { mutableCover.value = Covers(getApplication()).load(game) }
         viewModelScope.launch(Dispatchers.IO) {
             val show = { state: PlayState -> mutableState.update { if (it is PlayState.Stopping) it else state } }
             val end = runInterruptible {
                 when {
+                    setup -> windows.install(File(folder!!), program!!, show).also { installedStore(getApplication()).add(it.installed.orEmpty()) }
                     folder != null && program != null -> play(File(folder), program, show)
                     measures -> windows.speedTest(show)
                     else -> windows.needsTest(show, NeedsStore(getApplication())::write)

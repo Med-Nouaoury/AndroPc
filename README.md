@@ -33,7 +33,9 @@ The goal is an app that runs PC games in general, not a list of them. [Architect
 | Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture fills the screen |
 | DirectX 11 and 12 | The app's test program draws, calculates and checks its own picture on a Galaxy S24 Ultra. Red Dead Redemption runs with DirectX 12. God of War runs with DirectX 11 |
 | DirectX 7 (DirectDraw), 8 and 10, OpenGL | The app's test programs draw on a Galaxy S24 Ultra. No game has been played |
-| Ordinary windows, such as messages and launchers | Shown on the screen: a tap clicks, a long press is the right button. Tried with a sample program on the Android emulator, not yet with a real launcher on a phone. Typing into them does not work yet |
+| Ordinary windows, such as messages and launchers | Shown on the screen: a tap clicks, a long press is the right button. Tried with a sample program on the Android emulator, not yet with a real launcher on a phone |
+| Typing into Windows programs, with Android's keyboard or a real one | Works on the Android emulator with a sample program, in Latin and Arabic letters. Not yet tried with Wine on a phone |
+| Setup programs (`setup.exe`, `.msi`), and the installed game in the library | Works on the Android emulator with a sample setup program. No real one has been tried yet |
 | Videos in games, .NET, secure connections | The app's test programs pass on a Galaxy S24 Ultra, in 32 and 64 bits |
 | Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
 | Xbox controller on the screen | Works in GTA IV: both sticks, the cross, A, B, Y and Menu were tried. Aiming and shooting with the triggers has not been checked |
@@ -82,6 +84,7 @@ A game's threads wait for each other thousands of times per second. Wine asks a 
 3. Press **Test Windows**. It runs a 32-bit and a 64-bit program. The first run unpacks Wine and can take a few minutes, so keep the app open.
 4. Press **Test graphics**. A turning triangle should appear three times, drawn with DirectX 9, 11 and 12, with a soft tone at the start. **Check everything** goes through all kinds of games and says what works on your phone.
 5. For a game, add its folder in **Library** and press **Play**. Playcrest asks once for access to all files, because Windows programs open the game's files by path.
+   If you have a setup program instead of a game's folder, choose **Setup file** there and answer it like on a PC. The game is in the library when it is done. Its files are inside Playcrest, so removing the app, or the game from the library, deletes them.
 6. If a game shows nothing, press **Stop**. The log then lists the texts of its hidden windows, such as error messages.
 7. If something fails, press **Copy log** and include the log when you report it.
 
@@ -108,6 +111,8 @@ Games see an Xbox controller: two sticks, the cross, A, B, X and Y, the bumpers 
 The bar at the top shows pictures per second, how busy the processor and the graphics chip are, the battery's temperature and its charge. A tap leaves only the first number, and another tap brings the rest back.
 
 For games that know no controller, choose **Keyboard and mouse** in the menu that opens while playing. There the stick is W, A, S and D, and a short tap on the picture clicks the left button. **•••** changes the right side to the numbers, the number pad and the less common keys.
+
+**Typing:** in ordinary windows, press the button with the keyboard at the top. In a game, choose **Keyboard** in the menu. The picture moves up, so that the place you last tapped stays in sight.
 
 | GTA IV | Keys |
 |---|---|

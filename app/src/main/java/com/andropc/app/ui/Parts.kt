@@ -150,7 +150,7 @@ internal fun FactRow(label: String, value: String) {
 
 /** Opens another page. */
 @Composable
-internal fun LinkRow(@DrawableRes icon: Int, title: String, value: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun LinkRow(@DrawableRes icon: Int, title: String, value: String, selected: Boolean = false, enabled: Boolean = true, lines: Int = 1, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().background(if (selected) scheme.secondaryContainer else Color.Transparent)
@@ -162,7 +162,7 @@ internal fun LinkRow(@DrawableRes icon: Int, title: String, value: String, selec
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = lines, overflow = TextOverflow.Ellipsis)
         }
         Icon(painterResource(R.drawable.ic_next), null, Modifier.size(20.dp), tint = scheme.outline)
     }
