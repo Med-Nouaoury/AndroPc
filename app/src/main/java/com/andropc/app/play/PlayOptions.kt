@@ -146,7 +146,9 @@ data class PlayOptions(
         if (halfPrecision) add("d3d9.useFP16 = True")
         if (tiles != Tiles.AUTOMATIC) add("dxvk.tilerMode = ${tiles.value}")
         if (quickReaction) both("maxFrameLatency", 1)
-        if (videoMemory != 4096) both("maxAvailableMemory", videoMemory, newerName = "maxDeviceMemory")
+        // Always, because a phone's graphics chip shares all of its memory. Games since DirectX 10 would be told of three
+        // quarters of it, take as much, and the phone would spend its time moving memory to storage.
+        both("maxAvailableMemory", videoMemory, newerName = "maxDeviceMemory")
         if (card != GraphicsCard.AUTOMATIC) {
             both("customVendorId", card.vendor)
             both("customDeviceId", card.device)

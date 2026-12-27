@@ -37,12 +37,13 @@ class PlayOptionsTest {
         assertEquals(PlayOptions(bar = Bar.SPEED), PlayOptions.fromJson(text))
     }
 
-    /** What GTA IV was measured with in 0.4.1. */
+    /** What GTA IV was measured with in 0.4.1. DXVK tells games up to DirectX 9 of 4096 MB anyway, later ones only when asked to. */
     @Test
     fun usuallyRunsAsMeasured() {
         val environment = PlayOptions().environment()
         assertEquals(
-            "d3d9.maxFrameRate = 60; dxgi.maxFrameRate = 60; d3d9.samplerAnisotropy = 16; d3d11.samplerAnisotropy = 16",
+            "d3d9.maxFrameRate = 60; dxgi.maxFrameRate = 60; d3d9.samplerAnisotropy = 16; d3d11.samplerAnisotropy = 16; " +
+                "d3d9.maxAvailableMemory = 4096; dxgi.maxDeviceMemory = 4096",
             environment["DXVK_CONFIG"],
         )
         assertEquals("60", environment["VKD3D_FRAME_RATE"])
