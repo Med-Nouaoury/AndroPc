@@ -67,4 +67,32 @@ class EngineTestTest {
             assertTrue(library.contentEquals(File("src/main/assets/layers/$layer/winegstreamer.dll").readBytes()))
         }
     }
+
+    /** crypt32 and secur32 open the first one by name; it needs the others beside it. */
+    @Test
+    fun unpacksTheSecureConnection() {
+        val assets = File("src/main/assets/wine")
+        assumeTrue("engine/secure.py has not run", File(assets, "added.txt").exists())
+        File(assets, "added.tar.xz").inputStream().buffered().use { TarReader.unpack(XZInputStream(it), temp.root) }
+        for (name in listOf("libgnutls.so", "libgmp.so", "libnettle.so.8", "libhogweed.so.6", "libtasn1.so", "libunistring.so")) {
+            assertTrue(name, File(temp.root, "lib/$name").length() > 0)
+        }
+    }
+
+    /** The archive has no links, because their targets are too long for it. The app makes them from a list. */
+    @Test
+    fun unpacksDotnetWithItsLinks() {
+        val assets = File("src/main/assets/wine")
+        assumeTrue("engine/dotnet.py has not run", File(assets, "dotnet.txt").exists())
+        File(assets, "dotnet.tar.xz").inputStream().buffered().use { TarReader.unpack(XZInputStream(it), temp.root) }
+        val mono = File(temp.root, "share/mono")
+        for (cpu in listOf("x86", "x86_64")) assertTrue(cpu, File(mono, "bin/libmono-2.0-$cpu.dll").length() > 0)
+        assertTrue(File(mono, "support/winemono-support.msi").length() > 0)
+        val links = File(mono, "links").readLines().map { it.split('\t') }
+        assertTrue(links.isNotEmpty())
+        for ((name, target) in links) {
+            assertTrue(target, File(mono, target).exists())
+            assertTrue(name, !File(mono, name).exists())
+        }
+    }
 }

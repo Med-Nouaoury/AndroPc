@@ -96,8 +96,8 @@ def functions(file, kind):
     return {line.split()[-1].split("@")[0] for line in lines if " w " not in line and " v " not in line}
 
 
-def trim(data):
-    """Points FFmpeg's libraries to one empty library instead of those that are left out."""
+def trim(data, kept=(*PARTS, *SYSTEM, "libz.so.1", "ntdll.so"), unused=UNUSED):
+    """Points a library to one empty library instead of those that are left out."""
     data = bytearray(data)
     segments = [struct.unpack_from("<IIQQQQQQ", data, struct.unpack_from("<Q", data, 32)[0] + 56 * i)
                 for i in range(struct.unpack_from("<H", data, 56)[0])]
@@ -116,11 +116,11 @@ def trim(data):
     for at, tag, value in entries:
         if tag == 0:
             break
-        if tag == 1 and text(value) not in {*PARTS, *SYSTEM, "libz.so.1", "ntdll.so"}:
+        if tag == 1 and text(value) not in kept:
             if stands is None:
                 old = text(value)
-                assert len(old) >= len(UNUSED), old
-                data[names + value:names + value + len(old)] = UNUSED.encode().ljust(len(old), b"\0")
+                assert len(old) >= len(unused), old
+                data[names + value:names + value + len(old)] = unused.encode().ljust(len(old), b"\0")
                 stands = value
             struct.pack_into("<Q", data, at + 8, stands)
         # Android checks the versions of functions against the names above, so it must not see them any more.

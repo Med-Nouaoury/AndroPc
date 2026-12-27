@@ -41,6 +41,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         File(wine, "lib/libvulkan.so.1") to "libwindowsvulkan.so",
         File(wine, "lib/libpulse.so") to "libwindowsaudio.so",
     )
+    private val dotnet = File(wine, "share/mono")
     private val home = File(context.filesDir, "home")
     private val unix = File(wine, "lib/wine/aarch64-unix")
     private val programs = File(context.applicationInfo.nativeLibraryDir)
@@ -200,7 +201,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
 
     /**
      * Puts the app's DirectX and controller libraries in the place of Wine's, for 64-bit and for 32-bit programs,
-     * and adds the one that plays videos.
+     * and adds the one that plays videos and the one that runs .NET programs.
      */
     private fun addLibraries(log: StringBuilder, onProgress: (PlayState) -> Unit) {
         val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
@@ -214,11 +215,14 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         }
         // VKD3D-Proton keeps finished shaders here, see environment(). Otherwise it writes into the game's folder.
         File(drive, "drive_c/$SHADER_FOLDER").mkdirs()
+        link(File(drive, DOTNET_FOLDER), dotnet)
         val added = listOf("addlibrary64.exe", "addlibrary.exe").all { name ->
             val program = context.unpackAsset("engine/$name", File(home, name))
-            run(Step(name, 30, program.path, VIDEO_LIBRARY), log).exitCode == 0
+            listOf(VIDEO_LIBRARY, DOTNET_LIBRARY).all { library ->
+                run(Step("$name $library", ADD_SECONDS, program.path, library), log).exitCode == 0
+            }
         }
-        // Otherwise it is tried again the next time. Games without videos do not need it.
+        // Otherwise it is tried again the next time. Many games need neither videos nor .NET.
         if (added) libraries.writeText(version)
     }
 
@@ -233,12 +237,12 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         libraries.delete()
         val step = if (ready.exists()) {
             // Keeps what is in the folder, such as saved games.
-            Step("update the Windows folder", FIRST_RUN_SECONDS, "wineboot.exe", "--update")
+            Step("update the Windows folder", FIRST_RUN_SECONDS, "wineboot.exe", "--update", dotnet = false)
         } else {
             drive.deleteRecursively()
             drive.mkdirs()
             File(drive, "user.reg").writeText(SETTINGS)
-            Step("create the Windows folder", FIRST_RUN_SECONDS, "wineboot.exe", "--init")
+            Step("create the Windows folder", FIRST_RUN_SECONDS, "wineboot.exe", "--init", dotnet = false)
         }
         val run = run(step, log)
         if (run.exitCode != 0) return run
@@ -246,7 +250,10 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         return null
     }
 
-    /** [debug] adds to what Wine writes in the log. */
+    /**
+     * [debug] adds to what Wine writes in the log. Without [dotnet] Wine does not look for .NET: while it makes the
+     * Windows folder it would offer to download it.
+     */
     private inner class Step(
         val name: String,
         val timeoutSeconds: Long,
@@ -254,6 +261,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         val folder: File = home,
         val graphics: Boolean = false,
         val debug: String = "",
+        val dotnet: Boolean = true,
     )
 
     private fun run(step: Step, log: StringBuilder, othersRun: () -> Boolean = { false }): ProgramRun {
@@ -262,7 +270,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         val run = ProgramRun.start(
             listOf(File(unix, "wine").path) + step.command, step.folder,
             // Wine turns PWD into the program's folder. Without it, links on the way there are lost.
-            environment(step.graphics, step.debug) + ("PWD" to step.folder.path), step.timeoutSeconds,
+            environment(step.graphics, step.debug, step.dotnet) + ("PWD" to step.folder.path), step.timeoutSeconds,
             newPipe(), othersRun,
         )
         log.append("== ${step.name}: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n")
@@ -327,7 +335,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         if (File(wine, "bin/wineserver").exists()) ProgramRun.start(listOf(File(wine, "bin/wineserver").path, "-k"), home, environment(), 10)
     }
 
-    private fun environment(graphics: Boolean = false, debug: String = "") = mapOf(
+    private fun environment(graphics: Boolean = false, debug: String = "", dotnet: Boolean = true) = mapOf(
         "HOME" to home.path,
         "TMPDIR" to temp.path,
         "USER" to "player",
@@ -347,8 +355,8 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         "DXVK_LOG_PATH" to "none",
         "VKD3D_SHADER_CACHE_PATH" to "C:\\${SHADER_FOLDER.replace('/', '\\')}",
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
-        // .NET, web pages, menus and the crash window are not part of the app.
-        "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d" +
+        // Web pages, menus and the crash window are not part of the app.
+        "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +
             if (graphics) (DIRECTX_LIBRARIES + GAMEPAD_LIBRARIES).joinToString(",", ";", "=n") else "",
         // The player's options are for games. The app's own checks always run the same way.
     ) + (if (graphics) options else PlayOptions()).environment() + extraSettings()
@@ -371,12 +379,18 @@ class Windows(private val context: Context, private val options: PlayOptions = P
             unpack(parts.toInt(), files.toInt(), onPercent)
             done.writeText(version)
         }
-        val added = context.assets.open("wine/added.txt").use { it.reader().readText() }
-        val doneAdded = File(wine, "added")
-        if (!doneAdded.exists() || doneAdded.readText() != added) {
+        for (part in ADDED_PARTS) {
+            val partVersion = context.assets.open("wine/$part.txt").use { it.reader().readText() }
+            val donePart = File(wine, part)
+            if (donePart.exists() && donePart.readText() == partVersion) continue
             onPercent(100)
-            context.assets.open("wine/added.tar.xz").use { TarReader.unpack(XZInputStream(it), wine) }
-            doneAdded.writeText(added)
+            donePart.delete()
+            context.assets.open("wine/$part.tar.xz").use { TarReader.unpack(XZInputStream(it), wine) }
+            if (part == DOTNET) File(dotnet, "links").forEachLine { line ->
+                val (name, target) = line.split('\t')
+                link(File(dotnet, name), File(dotnet, target))
+            }
+            donePart.writeText(partVersion)
         }
         // Android starts programs only from the app's own library folder, which moves on every update.
         link(File(unix, "wine"), File(programs, "libwinestart.so"))
@@ -440,6 +454,18 @@ class Windows(private val context: Context, private val options: PlayOptions = P
 
         /** Short and in plain letters, whatever the real name is: old games understand nothing else. */
         const val GAME_FOLDER = "Game"
+
+        /** Parts that come on top of Wine: assets/wine/NAME.tar.xz with the version in NAME.txt. See engine/added.py. */
+        const val DOTNET = "dotnet"
+        val ADDED_PARTS = listOf("added", DOTNET)
+
+        /** Where Wine looks for [DOTNET] first, in the Windows folder. */
+        const val DOTNET_FOLDER = "drive_c/windows/mono/mono-2.0"
+
+        const val DOTNET_LIBRARY = "mscoree.dll"
+
+        /** Adding .NET installs a small package, which takes the longest. */
+        const val ADD_SECONDS = 90L
 
         /** Also in assets/layers, see engine/video.py. */
         const val VIDEO_LIBRARY = "winegstreamer.dll"

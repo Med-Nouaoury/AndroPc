@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using System.Xml.Linq;
+using Microsoft.Win32;
 
 static class NeedsNet {
     static int failures;
@@ -60,6 +61,12 @@ static class NeedsNet {
                 form.Controls.Add(new Button { Text = "Play" });
                 form.CreateControl();
                 return form.Handle != IntPtr.Zero;
+            }
+        });
+        // Launchers and installers look here before they start.
+        Check("written into the registry", () => {
+            using (var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full")) {
+                return key != null && (int)key.GetValue("Install", 0) == 1;
             }
         });
         // Games made with XNA bring it as an installer, so a missing one is only written down.
