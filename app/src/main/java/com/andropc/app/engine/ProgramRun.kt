@@ -36,7 +36,7 @@ class ProgramLog(private val half: Int = 32 * 1024) {
     }
 
     private companion object {
-        /** Wine loaded one of its own 64-bit libraries. There are hundreds, and games here are 32-bit. */
+        /** Wine loaded one of its own 64-bit libraries. There are hundreds, and they say little about a game. */
         val OWN_LIBRARY = Regex(""":loaddll:.* at [0-9A-Fa-f]{16}: builtin""")
     }
 }

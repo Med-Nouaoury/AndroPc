@@ -19,7 +19,7 @@ enum class GraphicsCard(val vendor: String, val device: String, val label: Strin
 /** How PC code is turned into ARM code: from the most exact to the fastest. */
 enum class Translation { SAFE, BALANCED, FAST, OWN }
 
-/** Box64's own switches, for [Translation.OWN]. */
+/** Box64's own switches, for [Translation.OWN]. FEX, which translates 64-bit programs, has fewer and gets the nearest ones. */
 data class TranslationDetails(
     val memoryOrder: Int = 0,
     val flags: Int = 1,
@@ -37,6 +37,13 @@ data class TranslationDetails(
         "BOX64_DYNAREC_FASTROUND" to if (exactRounding) "0" else "1",
         "BOX64_DYNAREC_FASTNAN" to if (exactNan) "0" else "1",
         "BOX64_DYNAREC_X87DOUBLE" to if (doublePrecision) "1" else "0",
+        // PC programs count on threads seeing each other's writes in order. FEX can promise that at a low price
+        // for plain values, so only the fastest choice gives it up. Games rarely need it for large ones and for copies.
+        "FEX_TSOENABLED" to if (memoryOrder > 0 || flags > 0) "1" else "0",
+        "FEX_VECTORTSOENABLED" to if (memoryOrder > 1) "1" else "0",
+        "FEX_MEMCPYSETTSOENABLED" to if (memoryOrder > 1) "1" else "0",
+        "FEX_MULTIBLOCK" to if (blocks > 0) "1" else "0",
+        "FEX_X87REDUCEDPRECISION" to if (exactRounding) "0" else "1",
     )
 }
 
@@ -82,7 +89,7 @@ data class PlayOptions(
 
     val bar: Bar = Bar.ALL,
 
-    /** Lines like NAME=value, for Wine, Box64 and DXVK. */
+    /** Lines like NAME=value, for Wine, Box64, FEX, DXVK and VKD3D-Proton. */
     val extra: String = "",
 ) {
     /** The Windows screen for a phone whose screen has these sides in pixels. */
@@ -98,7 +105,7 @@ data class PlayOptions(
     /** How often the phone's screen should change, so that every picture stays equally long. */
     val screenHertz get() = listOf(60, 90, 120).firstOrNull { it % speedLimit == 0 } ?: 120
 
-    /** What Wine, Box64, DXVK and the app's own libraries read when a game starts. */
+    /** What Wine, the translators, the DirectX layers and the app's own libraries read when a game starts. */
     fun environment(): Map<String, String> = buildMap {
         putAll(
             when (translation) {
@@ -109,24 +116,30 @@ data class PlayOptions(
             }.environment(),
         )
         put("DXVK_CONFIG", graphicsConfig())
+        put("VKD3D_FRAME_RATE", "$speedLimit")
         // Read by windows_audio.cpp.
         put("ANDROPC_VOLUME", "$volume")
         put("ANDROPC_SOUND_DELAY", "${soundDelay.milliseconds}")
         putAll(readExtra(extra))
     }
 
+    /** DXVK reads "d3d9" for DirectX 8 and 9, "d3d11" for 10 and 11, and "dxgi" for everything from 10 on. */
     private fun graphicsConfig() = buildList {
-        add("d3d9.maxFrameRate = $speedLimit")
-        if (textureFilter > 0) add("d3d9.samplerAnisotropy = $textureFilter")
-        if (textureBias != 0) add("d3d9.samplerLodBias = ${textureBias / 10.0}")
+        fun both(name: String, value: Any, newer: String = "dxgi", newerName: String = name) {
+            add("d3d9.$name = $value")
+            add("$newer.$newerName = $value")
+        }
+        both("maxFrameRate", speedLimit)
+        if (textureFilter > 0) both("samplerAnisotropy", textureFilter, "d3d11")
+        if (textureBias != 0) both("samplerLodBias", textureBias / 10.0, "d3d11")
         if (halfPrecision) add("d3d9.useFP16 = True")
         if (tiles != Tiles.AUTOMATIC) add("dxvk.tilerMode = ${tiles.value}")
-        if (quickReaction) add("d3d9.maxFrameLatency = 1")
-        if (videoMemory != 4096) add("d3d9.maxAvailableMemory = $videoMemory")
+        if (quickReaction) both("maxFrameLatency", 1)
+        if (videoMemory != 4096) both("maxAvailableMemory", videoMemory, newerName = "maxDeviceMemory")
         if (card != GraphicsCard.AUTOMATIC) {
-            add("d3d9.customVendorId = ${card.vendor}")
-            add("d3d9.customDeviceId = ${card.device}")
-            add("d3d9.customDeviceDesc = \"${card.label}\"")
+            both("customVendorId", card.vendor)
+            both("customDeviceId", card.device)
+            both("customDeviceDesc", "\"${card.label}\"")
         }
     }.joinToString("; ")
 

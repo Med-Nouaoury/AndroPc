@@ -17,7 +17,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Runs Windows programs through Wine. Its 32-bit parts translate the processor with Box64. */
+/** Runs Windows programs through Wine. Inside it, Box64 translates 32-bit programs and FEX translates 64-bit ones. */
 class Windows(private val context: Context, private val options: PlayOptions = PlayOptions()) {
     // Wine's files name these two folders, see PATHS in engine/wine.py.
     private val wine = File(context.filesDir, "wine")
@@ -31,6 +31,9 @@ class Windows(private val context: Context, private val options: PlayOptions = P
     /** Holds 1 when 32-bit programs work with errors for division by zero, otherwise 0. */
     private val division = File(drive, "andropc-division")
 
+    /** Holds the version of the app that filled [drive] with its DirectX and controller libraries. */
+    private val libraries = File(drive, "andropc-libraries")
+
     /** The names under which Wine looks for Vulkan and for PulseAudio, and what the app has for them. */
     private val playLibraries = mapOf(
         File(wine, "lib/libvulkan.so.1") to "libwindowsvulkan.so",
@@ -41,14 +44,15 @@ class Windows(private val context: Context, private val options: PlayOptions = P
     private val programs = File(context.applicationInfo.nativeLibraryDir)
     private val screen = File(temp, "screen")
 
-    /** Runs a small 32-bit Windows program that checks its own results. Blocks for up to minutes the first time. */
+    /** Runs a small Windows program, for 32 and for 64 bits, that checks its own results. Blocks for up to minutes the first time. */
     fun selfTest(onProgress: (EngineTest) -> Unit): EngineTest = synchronized(oneAtATime) {
         if (!available) return@synchronized EngineTest.NotOnThisCpu
         val log = StringBuilder(describePhone())
         try {
             val last = prepare(log) { onProgress(if (it is PlayState.Installing) EngineTest.Installing(it.percent) else EngineTest.Running) }
-                ?: run(Step("64-bit program", 60, "cmd.exe", "/c", "ver"), log).takeIf { it.exitCode != 0 }
-                ?: check32Bit(log)
+                ?: run(Step("Windows itself", 60, "cmd.exe", "/c", "ver"), log).takeIf { it.exitCode != 0 }
+                ?: check32Bit(log).takeIf { it.judge() !is EngineTest.Passed }
+                ?: run(Step("64-bit program", 30, context.unpackAsset("engine/wintest64.exe", File(home, "wintest64.exe")).path), log)
             ProgramRun(last.exitCode, last.milliseconds, log.toString()).judge()
         } catch (e: IOException) {
             EngineTest.Failed("$log${e.stackTraceToString()}")
@@ -57,13 +61,19 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         }
     }
 
-    /** Runs a small program that draws with DirectX 9 and checks its own picture. */
+    /** Runs small programs that draw with DirectX 9, 11 and 12 and check their own pictures. */
     fun graphicsTest(onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
         // Apart from the graphics, so that the log tells which of the two has a problem.
         val simple = check32Bit(log)
         if (stopReport != null) return@play simple
-        val program = context.unpackAsset("engine/gfxtest.exe", File(home, "gfxtest.exe"))
-        run(Step("DirectX 9 program", 60, program.path, graphics = true, debug = GAME_DEBUG), log)
+        val old = context.unpackAsset("engine/gfxtest.exe", File(home, "gfxtest.exe"))
+        val new = context.unpackAsset("engine/gfxtest64.exe", File(home, "gfxtest64.exe"))
+        lateinit var last: ProgramRun
+        for ((version, command) in listOf(9 to arrayOf(old.path), 11 to arrayOf(new.path, "11"), 12 to arrayOf(new.path, "12"))) {
+            last = run(Step("DirectX $version program", 60, *command, graphics = true, debug = GAME_DEBUG), log)
+            if (stopReport != null || last.judge() !is EngineTest.Passed) break
+        }
+        last
     }
 
     /** Runs a game until it ends or [stop] is called. [program] is inside [folder], with / between the names. */
@@ -93,8 +103,7 @@ class Windows(private val context: Context, private val options: PlayOptions = P
                 // Windows looks for the graphics chip when it starts, so it has to start again with these libraries.
                 stopAll()
                 playLibraries.forEach { (name, library) -> link(name, File(programs, library)) }
-                for (name in listOf("d3d9.dll", "dxgi.dll")) context.unpackAsset("dxvk/$name", File(drive, "drive_c/windows/syswow64/$name"))
-                for (name in GAMEPAD_LIBRARIES) context.unpackAsset("engine/xinput.dll", File(drive, "drive_c/windows/syswow64/$name.dll"))
+                addLibraries()
                 // Named in engine/gamepad/gamepad.c.
                 Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
                 val mode = options.screenMode(context)
@@ -137,6 +146,21 @@ class Windows(private val context: Context, private val options: PlayOptions = P
 
     private val available get() = File(programs, "libwinestart.so").exists()
 
+    /** Puts the app's DirectX and controller libraries in the place of Wine's, for 64-bit and for 32-bit programs. */
+    private fun addLibraries() {
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
+        if (libraries.exists() && libraries.readText() == version) return
+        libraries.delete()
+        for ((bits, folder, gamepad) in listOf(Triple("x64", "system32", "xinput64.dll"), Triple("x86", "syswow64", "xinput.dll"))) {
+            val target = File(drive, "drive_c/windows/$folder")
+            for (name in context.assets.list("layers/$bits").orEmpty()) context.unpackAsset("layers/$bits/$name", File(target, name))
+            for (name in GAMEPAD_LIBRARIES) context.unpackAsset("engine/$gamepad", File(target, "$name.dll"))
+        }
+        // VKD3D-Proton keeps finished shaders here, see environment(). Otherwise it writes into the game's folder.
+        File(drive, "drive_c/$SHADER_FOLDER").mkdirs()
+        libraries.writeText(version)
+    }
+
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
     private fun prepare(log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
         val version = install { onProgress(PlayState.Installing(it)) }
@@ -144,6 +168,8 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         playLibraries.keys.forEach(File::delete)
         if (ready.exists() && ready.readText() == version) return null
         onProgress(PlayState.MakingWindows)
+        // Wine now writes its own libraries over them.
+        libraries.delete()
         val step = if (ready.exists()) {
             // Keeps what is in the folder, such as saved games.
             Step("update the Windows folder", FIRST_RUN_SECONDS, "wineboot.exe", "--update")
@@ -233,8 +259,9 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         "LC_ALL" to "en_US.UTF-8",
         "WINEPREFIX" to drive.path,
         "FONTCONFIG_FILE" to File(wine, "fonts.conf").path,
-        // Which translator runs 32-bit programs.
+        // Which translators run 32-bit and 64-bit programs.
         "HODLL" to "wowbox64.dll",
+        "HODLL64" to "libarm64ecfex.dll",
         // Programs expect an error when they divide by zero; ARM processors just answer 0.
         "BOX64_DYNAREC_DIV0" to if (division.exists()) division.readText() else "0",
         // Read by windows_vulkan.cpp.
@@ -243,10 +270,11 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         "MESA_SHADER_CACHE_DIR" to File(temp, "shaders").path,
         "DXVK_LOG_LEVEL" to "info",
         "DXVK_LOG_PATH" to "none",
+        "VKD3D_SHADER_CACHE_PATH" to "C:\\${SHADER_FOLDER.replace('/', '\\')}",
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // .NET, web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mscoree,mshtml,winemenubuilder.exe,winedbg.exe=d" +
-            if (graphics) ";d3d9,dxgi,${GAMEPAD_LIBRARIES.joinToString(",")}=n" else "",
+            if (graphics) (DIRECTX_LIBRARIES + GAMEPAD_LIBRARIES).joinToString(",", ";", "=n") else "",
         // The player's options are for games. The app's own checks always run the same way.
     ) + (if (graphics) options else PlayOptions()).environment() + extraSettings()
 
@@ -324,6 +352,12 @@ class Windows(private val context: Context, private val options: PlayOptions = P
 
         /** The Windows drive that holds the game's folder. */
         const val GAME_DRIVE = "g:"
+
+        /** The files in assets/layers, see engine/wine.py. */
+        val DIRECTX_LIBRARIES = listOf("d3d8", "d3d9", "d3d10core", "d3d11", "d3d12", "d3d12core", "dxgi")
+
+        /** On drive C. */
+        const val SHADER_FOLDER = "windows/playcrest-shaders"
 
         /** The names under which games know the library for Xbox controllers. */
         val GAMEPAD_LIBRARIES = listOf("xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0")

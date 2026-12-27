@@ -72,10 +72,10 @@
     <string name="engine_copy_log">نسخ السجل</string>
     <string name="engine_installing">فك ملفات Windows، لمرة واحدة فقط: %1$d%%</string>
     <string name="windows_title">برامج Windows</string>
-    <string name="windows_intro">يشغّل برنامج Windows صغيراً من 32 بت، من نوع GTA IV نفسه. أول مرة تحتاج نحو 2 جيجابايت من المساحة وقد تستغرق بضع دقائق.</string>
+    <string name="windows_intro">يشغّل برنامجي Windows صغيرين: واحد من 32 بت مثل GTA IV، وواحد من 64 بت مثل الألعاب الحديثة. أول مرة تحتاج نحو 2 جيجابايت من المساحة وقد تستغرق بضع دقائق.</string>
     <string name="windows_test">اختبار Windows</string>
-    <string name="windows_passed">برامج Windows تعمل: اشتغل برنامج من 32 بت على هذا الهاتف في %1$d مللي ثانية.</string>
-    <string name="cannot_start">هذه النسخة تشغّل فقط ألعاب 32 بت بنظام DirectX 9، على الهواتف التي فيها معالج رسوميات Adreno.</string>
+    <string name="windows_passed">برامج Windows تعمل: اشتغلت برامج 32 بت و64 بت على هذا الهاتف. استغرق آخرها %1$d مللي ثانية.</string>
+    <string name="cannot_start">هذه النسخة تشغّل الألعاب التي تستعمل DirectX من 8 إلى 12 أو Vulkan، على الهواتف التي فيها معالج رسوميات Adreno.</string>
     <string name="play_no_path">هذا المجلد ليس في ذاكرة الهاتف ولا في بطاقة ذاكرة. انقل اللعبة إليها ثم أضفها من جديد.</string>
     <string name="play_permission">برامج Windows تقرأ ملفات اللعبة مباشرة، ويسمّي Android هذا الإذن «الوصول إلى جميع الملفات». فعّله لتطبيق Playcrest ثم اضغط «تشغيل» مرة أخرى.</string>
     <string name="open_settings">فتح الإعدادات</string>
@@ -92,9 +92,9 @@
     <string name="mouse_right">يمين</string>
     <string name="mouse_wheel">عجلة\n%1$s</string>
     <string name="graphics_title">رسوميات الألعاب</string>
-    <string name="graphics_intro">يرسم مثلثاً يدور لمدة 10 ثوانٍ باستعمال DirectX 9، وهي رسوميات GTA IV.</string>
+    <string name="graphics_intro">يرسم مثلثاً يدور ثلاث مرات: باستعمال DirectX 9 و11 و12. يستغرق نحو نصف دقيقة.</string>
     <string name="graphics_test">اختبار الرسوميات</string>
-    <string name="graphics_passed">الرسوميات تعمل: رسم برنامج DirectX 9 بشكل صحيح على هذا الهاتف.</string>
+    <string name="graphics_passed">الرسوميات تعمل: رسمت DirectX 9 و11 و12 بشكل صحيح على هذا الهاتف.</string>
     <string name="tab_settings">الإعدادات</string>
     <string name="all_games">كل الألعاب (%1$d)</string>
     <string name="go_on">تابع اللعب</string>
@@ -225,7 +225,7 @@
     <string name="bar_speed">السرعة فقط</string>
     <string name="bar_none">مخفي</string>
     <string name="extra">متغيرات إضافية</string>
-    <string name="extra_about">سطر لكل متغير بالشكل ‎NAME=value، لبرامج Wine وBox64 وDXVK. لها الأولوية على بقية الإعدادات.</string>
+    <string name="extra_about">سطر لكل متغير بالشكل ‎NAME=value، لبرامج Wine وBox64 وFEX وDXVK وVKD3D-Proton. لها الأولوية على بقية الإعدادات.</string>
     <string name="extra_wrong">ليس بالشكل ‎NAME=value: ‏%1$s</string>
     <string name="extra_none">لا متغيرات إضافية</string>
     <string name="extra_count">متغيرات إضافية: %1$d</string>

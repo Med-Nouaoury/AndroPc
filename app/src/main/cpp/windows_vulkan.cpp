@@ -16,6 +16,7 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -108,10 +109,19 @@ bool contains(const std::vector<VkExtensionProperties>& all, const char* name) {
     return std::any_of(all.begin(), all.end(), [&](auto& e) { return !strcmp(e.extensionName, name); });
 }
 
+// Whether DirectX 12 is in use. VKD3D-Proton needs to hear when a picture was shown, or it ignores the
+// limit of pictures per second. DXVK has a limit of its own that works without, and was measured without.
+std::atomic<bool> tellsWhenShown{false};
+
 // Showing pictures in ways that this library does not offer.
 bool hidden(const VkExtensionProperties& extension) {
+    if (tellsWhenShown) {
+        for (const char* name : {VK_KHR_PRESENT_ID_EXTENSION_NAME, VK_KHR_PRESENT_WAIT_EXTENSION_NAME}) {
+            if (!strcmp(extension.extensionName, name)) return false;
+        }
+    }
     static const char* const parts[] = {
-        "_surface_maintenance1", "_swapchain_maintenance1", "_get_surface_capabilities2", "_surface_protected_capabilities",
+        "_surface_maintenance1", "_swapchain_maintenance1", "_surface_protected_capabilities",
         "_xcb_surface", "_xlib_surface", "_wayland_surface", "_android_surface", "_display", "_swapchain_colorspace",
         "_present_id", "_present_wait", "_present_timing", "_present_mode_fifo_latest_ready", "_incremental_present",
         "_shared_presentable_image", "_image_compression_control_swapchain", "_hdr_metadata", "_full_screen_exclusive",
@@ -135,7 +145,9 @@ VkResult VKAPI_CALL enumerateInstanceExtensions(const char* layer, uint32_t* cou
     if (layer) return driver.instanceExtensions(layer, count, out);
     auto all = list(driver.instanceExtensions, layer);
     all.erase(std::remove_if(all.begin(), all.end(), hidden), all.end());
-    for (const char* name : {VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME}) {
+    // VKD3D-Proton calls a function of the last one without looking whether it is there.
+    for (const char* name : {VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME,
+                             VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME}) {
         if (contains(all, name)) continue;
         VkExtensionProperties own{};
         strncpy(own.extensionName, name, sizeof(own.extensionName) - 1);
@@ -190,6 +202,7 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
     if (info->pApplicationInfo) about = *info->pApplicationInfo;
     about.apiVersion = std::max(about.apiVersion, VK_API_VERSION_1_1);
     changed.pApplicationInfo = &about;
+    if (about.pEngineName && !strncmp(about.pEngineName, "vkd3d", 5)) tellsWhenShown = true;
     std::lock_guard<std::mutex> guard(instancesLock);
     std::string description = describe(changed);
     if (auto idle = idleInstances.find(description); idle != idleInstances.end()) {
@@ -421,6 +434,19 @@ VkResult VKAPI_CALL surfaceFormats(VkPhysicalDevice, VkSurfaceKHR, uint32_t* cou
     return give(all, count, out);
 }
 
+// The same two questions in their newer form. More can be attached to them only for extensions that are not offered here.
+VkResult VKAPI_CALL surfaceCapabilities2(VkPhysicalDevice device, const VkPhysicalDeviceSurfaceInfo2KHR* info, VkSurfaceCapabilities2KHR* out) {
+    return surfaceCapabilities(device, info->surface, &out->surfaceCapabilities);
+}
+
+VkResult VKAPI_CALL surfaceFormats2(VkPhysicalDevice device, const VkPhysicalDeviceSurfaceInfo2KHR* info, uint32_t* count, VkSurfaceFormat2KHR* out) {
+    if (!out) return surfaceFormats(device, info->surface, count, nullptr);
+    std::vector<VkSurfaceFormatKHR> all(*count);
+    VkResult result = surfaceFormats(device, info->surface, count, all.data());
+    for (uint32_t i = 0; i < *count; i++) out[i].surfaceFormat = all[i];
+    return result;
+}
+
 VkResult VKAPI_CALL surfacePresentModes(VkPhysicalDevice, VkSurfaceKHR, uint32_t* count, VkPresentModeKHR* out) {
     static const VkPresentModeKHR all[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR};
     return give(all, count, out);
@@ -467,7 +493,9 @@ struct Swapchain {
     VkCommandPool pool = VK_NULL_HANDLE;
     std::mutex lock;
     std::condition_variable changed;
-    std::deque<uint32_t> waiting;  // given to the driver, not yet to the app
+    struct Waiting { uint32_t index; uint64_t id; };
+    std::deque<Waiting> waiting;  // given to the driver, not yet to the app
+    uint64_t shown = 0;  // the highest number that the program gave to a picture the app has now
     bool connected = true, closing = false;
     std::thread sender, listener;
 
@@ -668,7 +696,7 @@ void sendPictures(Swapchain* chain) {
     while (true) {
         chain->changed.wait(guard, [&] { return chain->closing || !chain->waiting.empty(); });
         if (chain->waiting.empty()) return;
-        uint32_t index = chain->waiting.front();
+        auto [index, id] = chain->waiting.front();
         Picture& picture = chain->pictures[index];
         guard.unlock();
         VkResult result = driver.vkWaitForFences(chain->device.handle, 1, &picture.drawn, VK_TRUE, UINT64_MAX);
@@ -678,6 +706,7 @@ void sendPictures(Swapchain* chain) {
         guard.lock();
         chain->waiting.pop_front();
         if (!sent) picture.free = true;
+        chain->shown = std::max(chain->shown, id);
         chain->changed.notify_all();
     }
 }
@@ -818,6 +847,10 @@ VkResult VKAPI_CALL queuePresent(VkQueue, const VkPresentInfoKHR* info) {
     static BusyThreads& busyThreads = *new BusyThreads;
     busyThreads.picture();
     passInputs();
+    const uint64_t* ids = nullptr;
+    for (auto next = static_cast<const VkBaseInStructure*>(info->pNext); next; next = next->pNext) {
+        if (next->sType == VK_STRUCTURE_TYPE_PRESENT_ID_KHR) ids = reinterpret_cast<const VkPresentIdKHR*>(next)->pPresentIds;
+    }
     VkResult worst = VK_SUCCESS;
     for (uint32_t i = 0; i < info->swapchainCount; i++) {
         Swapchain& chain = *from(info->pSwapchains[i]);
@@ -837,7 +870,7 @@ VkResult VKAPI_CALL queuePresent(VkQueue, const VkPresentInfoKHR* info) {
         {
             std::lock_guard<std::mutex> guard(chain.lock);
             if (result == VK_SUCCESS) {
-                chain.waiting.push_back(index);
+                chain.waiting.push_back({index, ids ? ids[i] : 0});
             } else {
                 picture.free = true;
             }
@@ -848,6 +881,14 @@ VkResult VKAPI_CALL queuePresent(VkQueue, const VkPresentInfoKHR* info) {
         if (result != VK_SUCCESS) worst = result;
     }
     return worst;
+}
+
+VkResult VKAPI_CALL waitForPresent(VkDevice, VkSwapchainKHR handle, uint64_t id, uint64_t timeout) {
+    Swapchain& chain = *from(handle);
+    std::unique_lock<std::mutex> guard(chain.lock);
+    auto limit = std::chrono::nanoseconds(std::min<uint64_t>(timeout, 600'000'000'000));
+    if (!chain.changed.wait_for(guard, limit, [&] { return chain.shown >= id || !chain.connected; })) return VK_TIMEOUT;
+    return chain.shown >= id ? VK_SUCCESS : VK_ERROR_SURFACE_LOST_KHR;
 }
 
 // ---- What Wine asks for by name
@@ -872,6 +913,8 @@ const std::unordered_map<std::string, PFN_vkVoidFunction>& ours() {
         F(vkGetPhysicalDeviceSurfaceSupportKHR, surfaceSupport)
         F(vkGetPhysicalDeviceSurfaceCapabilitiesKHR, surfaceCapabilities)
         F(vkGetPhysicalDeviceSurfaceFormatsKHR, surfaceFormats)
+        F(vkGetPhysicalDeviceSurfaceCapabilities2KHR, surfaceCapabilities2)
+        F(vkGetPhysicalDeviceSurfaceFormats2KHR, surfaceFormats2)
         F(vkGetPhysicalDeviceSurfacePresentModesKHR, surfacePresentModes)
         F(vkGetPhysicalDevicePresentRectanglesKHR, presentRectangles)
         F(vkGetDeviceGroupPresentCapabilitiesKHR, groupPresentCapabilities)
@@ -882,6 +925,7 @@ const std::unordered_map<std::string, PFN_vkVoidFunction>& ours() {
         F(vkAcquireNextImageKHR, acquireNextImage)
         F(vkAcquireNextImage2KHR, acquireNextImage2)
         F(vkQueuePresentKHR, queuePresent)
+        F(vkWaitForPresentKHR, waitForPresent)
 #undef F
     };
     return *table;
@@ -890,8 +934,7 @@ const std::unordered_map<std::string, PFN_vkVoidFunction>& ours() {
 // The driver would take our surfaces for its own here. Wine manages without these.
 bool isMissing(const char* name) {
     static const char* const names[] = {
-        "vkGetPhysicalDeviceSurfaceCapabilities2KHR", "vkGetPhysicalDeviceSurfaceFormats2KHR",
-        "vkGetPhysicalDeviceSurfaceCapabilities2EXT", "vkWaitForPresentKHR", "vkWaitForPresent2KHR",
+        "vkGetPhysicalDeviceSurfaceCapabilities2EXT", "vkWaitForPresent2KHR",
         "vkReleaseSwapchainImagesKHR", "vkReleaseSwapchainImagesEXT",
     };
     return std::any_of(std::begin(names), std::end(names), [&](auto other) { return !strcmp(name, other); });

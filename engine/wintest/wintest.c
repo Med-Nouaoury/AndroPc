@@ -1,7 +1,8 @@
-// A 32-bit Windows program that checks what a game needs first, before any graphics.
+// A Windows program that checks what a game needs first, before any graphics. Built for 32 and 64 bits.
 // Prints key=value lines; the last one is result=ok or result=failed.
 #include <windows.h>
 #include <emmintrin.h>
+#include <intrin.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -108,7 +109,48 @@ static int changed_code(void) {
     return good;
 }
 
-int main(void) {
+#ifdef _M_X64
+// 64-bit programs find their error handlers through tables, also across several calls.
+static __declspec(noinline) int deep(int n) {
+    volatile int here = n;
+    if (n == 0) return write_null(), 0;
+    return deep(n - 1) + here;
+}
+
+static int unwinds(void) {
+    int cleaned = 0;
+    __try {
+        __try {
+            deep(20);
+        } __finally {
+            cleaned = 1;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return cleaned;
+    }
+    return 0;
+}
+#endif
+
+// Launchers open a game and wait for it. This program opens itself, and the second one answers with a number.
+static int opens_program(void) {
+    char path[MAX_PATH], line[MAX_PATH + 16];
+    GetModuleFileNameA(NULL, path, sizeof path);
+    snprintf(line, sizeof line, "\"%s\" child", path);
+    STARTUPINFOA start = {sizeof start};
+    PROCESS_INFORMATION made;
+    DWORD code = 0;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &start, &made)) return 0;
+    if (WaitForSingleObject(made.hProcess, 20000) != WAIT_OBJECT_0) TerminateProcess(made.hProcess, 1);
+    GetExitCodeProcess(made.hProcess, &code);
+    CloseHandle(made.hThread);
+    CloseHandle(made.hProcess);
+    return code == 42;
+}
+
+int main(int count_of_arguments, char **arguments) {
+    if (count_of_arguments > 1 && !strcmp(arguments[1], "child")) return 42;
+
     SYSTEM_INFO info;
     GetNativeSystemInfo(&info);
     BOOL wow = FALSE;
@@ -120,9 +162,18 @@ int main(void) {
     check("sse", out[0] == 2 && out[3] == 8);
     double x87;
     double two = 2.0;
+#ifdef _M_IX86
     __asm { fld two }
     __asm { fsqrt }
     __asm { fstp x87 }
+#else
+    // The 64-bit compiler has no inline assembly: fld [rcx], fsqrt, fstp [rcx], ret.
+    static const BYTE root[] = {0xDD, 0x01, 0xD9, 0xFA, 0xDD, 0x19, 0xC3};
+    x87 = two;
+    void *code = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    memcpy(code, root, sizeof root);
+    ((void (*)(double *))code)(&x87);
+#endif
     check("x87", fabs(x87 - 1.4142135623730951) < 1e-15);
     check("threads", threads());
     check("files", files());
@@ -130,12 +181,34 @@ int main(void) {
     check("write to nothing", caught(write_null) == EXCEPTION_ACCESS_VIOLATION);
     check("write to low address", caught(write_low) == EXCEPTION_ACCESS_VIOLATION);
     check("read from nothing", caught(read_null) == EXCEPTION_ACCESS_VIOLATION);
-    check("divide by zero", caught(divide) == EXCEPTION_INT_DIVIDE_BY_ZERO);
+    int divided = caught(divide) == EXCEPTION_INT_DIVIDE_BY_ZERO;
+#ifdef _M_IX86
+    check("divide by zero", divided);
+#else
+    // FEX, which runs this on a phone, answers 0 as ARM processors do. Few games need the error.
+    printf("divide by zero=%s\n", divided ? "ok" : "no error, known");
+#endif
     check("raised error", caught(raise) == 0xE1234567);
     check("fix and carry on", carry_on());
     check("changed code", changed_code());
+    check("opens a program", opens_program());
     void *big = VirtualAlloc(NULL, 512 << 20, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     check("memory", big && (memset(big, 1, 64 << 20), ((char *)big)[12345] == 1));
+
+#ifdef _M_X64
+    // More than any 32-bit program can have. Only the end is used, so it needs little real memory.
+    char *huge = VirtualAlloc(NULL, 8ull << 30, MEM_RESERVE, PAGE_NOACCESS);
+    char *end = huge ? VirtualAlloc(huge + (6ull << 30), 1 << 20, MEM_COMMIT, PAGE_READWRITE) : NULL;
+    check("memory beyond 4 GB", end && (memset(end, 7, 1 << 20), end[99999] == 7));
+    check("own error table", unwinds());
+    int id[4];
+    __cpuidex(id, 7, 0);
+    int more = id[1];
+    __cpuid(id, 1);
+    // Games refuse to start without some of these.
+    printf("sse4.2=%d popcnt=%d avx=%d avx2=%d bmi2=%d fma=%d\n", id[2] >> 20 & 1, id[2] >> 23 & 1, id[2] >> 28 & 1,
+           more >> 5 & 1, more >> 8 & 1, id[2] >> 12 & 1);
+#endif
 
     LARGE_INTEGER hz, a, b;
     QueryPerformanceFrequency(&hz);

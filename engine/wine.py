@@ -1,14 +1,15 @@
-"""Prepares the Windows layer (Wine with 32-bit support) for AndroPC.
+"""Prepares the Windows layer (Wine for 32-bit and 64-bit programs) for Playcrest.
 
 Downloads pinned Termux packages, checks them, keeps what games need, removes debug
 data, and packs the result into the app:
   app/src/main/assets/wine/*.tar.xz   Wine and the graphics driver for Adreno chips (Mesa's Turnip),
                                       unpacked by the app on first use
-  app/src/main/assets/dxvk            DXVK, which turns DirectX 9 into Vulkan
+  app/src/main/assets/layers          DXVK and VKD3D-Proton, which turn DirectX into Vulkan
   app/src/main/jniLibs/arm64-v8a      the programs Android must be able to start
-Run: python -I engine/wine.py        (or "python -I engine/wine.py dxvk" for DXVK alone)
+Run: python -I engine/wine.py        (or "python -I engine/wine.py layers" for the DirectX layers alone)
+Needs Python 3.14 or later, which can read .zst files.
 """
-import concurrent.futures as cf, glob, hashlib, io, lzma, os, pathlib, re, shutil, subprocess, sys, tarfile, threading, urllib.request
+import compression.zstd, concurrent.futures as cf, glob, hashlib, io, lzma, os, pathlib, re, shutil, subprocess, sys, tarfile, threading, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 BUILD = HERE / "build"
@@ -30,6 +31,7 @@ SKIP_NAMES = {"icudtl.dat", "wine-preloader"}  # ICU data is 30 MB and games do 
 # path in the repository, sha256
 PACKAGES = [l.split() + [base] for base, block in ((X11, """
 pool/main/h/hangover-wine/hangover-wine_11.16_aarch64.deb 2ec9527cb71d75b9ba7cd70024e170d059ffe1c599b8760d668733b7842a8c92
+pool/main/h/hangover-libarm64ecfex/hangover-libarm64ecfex_11.16_aarch64.deb 510169665965c6133e7095b74d5ba0e6c825f4962c838b75a719d4bfb3e00159
 """), (MAIN, """
 pool/main/f/fontconfig/fontconfig_2.18.4_aarch64.deb c0e36ace6e698259bb362925f377e0c3d728079ee124d7c3655de6900da43b10
 pool/main/libe/libexpat/libexpat_2.11.0_aarch64.deb ac744cb7cd047997da4410ca11d356ca9c952aa474b14a0032414d5677e0fbf1
@@ -55,6 +57,12 @@ pool/main/libf/libffi/libffi_3.8.3_aarch64.deb b02d4d1ce52c70c621f2c550d4b79b465
 
 DXVK = ("dxvk-3.2.1.tar.gz", "18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c",
         "https://github.com/doitsujin/dxvk/releases/download/v3.2.1/")
+VKD3D = ("vkd3d-proton-3.2.tar.zst", "48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b",
+         "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/")
+
+# What games ask for by name. DirectX 12 games are all 64-bit. Wine's own dxgi needs OpenGL.
+DXVK_FILES = ("d3d8.dll", "d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll")
+VKD3D_FILES = ("d3d12.dll", "d3d12core.dll")
 
 # Libraries that Wine and the app open by name; others are kept only when one of these needs them.
 OPENED = ("libfreetype.so", "libfontconfig.so", "libvulkan_freedreno.so")
@@ -247,13 +255,19 @@ def keep_needed_libraries():
             file.unlink()
 
 
-def unpack_dxvk(archive):
-    """DirectX 9, and dxgi, which games ask about the graphics chip. Wine's own dxgi needs OpenGL."""
-    folder = ASSETS.parent / "dxvk"
-    folder.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(archive) as tar:
-        for name in ("d3d9.dll", "dxgi.dll"):
-            (folder / name).write_bytes(tar.extractfile(f"dxvk-3.2.1/x32/{name}").read())
+def unpack_layers(dxvk, vkd3d):
+    """The app puts x64 into Windows' system32 and x86 into syswow64."""
+    folder = ASSETS.parent / "layers"
+    shutil.rmtree(folder, ignore_errors=True)
+    for bits in ("x86", "x64"):
+        (folder / bits).mkdir(parents=True)
+    with tarfile.open(dxvk) as tar:
+        for name in DXVK_FILES:
+            for source, bits in (("x32", "x86"), ("x64", "x64")):
+                (folder / bits / name).write_bytes(tar.extractfile(f"dxvk-3.2.1/{source}/{name}").read())
+    with compression.zstd.open(vkd3d) as data, tarfile.open(fileobj=io.BytesIO(data.read())) as tar:
+        for name in VKD3D_FILES:
+            (folder / "x64" / name).write_bytes(tar.extractfile(f"vkd3d-proton-3.2/x64/{name}").read())
 
 
 def main():
@@ -261,7 +275,7 @@ def main():
     shutil.rmtree(OUT, ignore_errors=True)
     strip = tool("llvm-strip*")
     with cf.ThreadPoolExecutor(6) as pool:
-        dxvk = pool.submit(fetch, DXVK)
+        layers = [pool.submit(fetch, layer) for layer in (DXVK, VKD3D)]
         debs = list(pool.map(fetch, PACKAGES))
     room = threading.Semaphore(32)
 
@@ -316,7 +330,7 @@ def main():
     empty.write_text("")
     build([str(empty), "-shared", "-Wl,-soname,libandroid-spawn.so"], OUT / "lib/libandroid-spawn.so")
     keep_needed_libraries()
-    unpack_dxvk(dxvk.result())
+    unpack_layers(*(layer.result() for layer in layers))
     print("\n".join(problems[:10]), f"{len(problems)} files not stripped")
     for d in sorted(p for p in OUT.rglob("*") if p.is_dir()):
         files = [f for f in d.iterdir() if f.is_file()]
@@ -329,7 +343,8 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["dxvk"]:
-        unpack_dxvk(fetch(DXVK))
+    if sys.argv[1:] == ["layers"]:
+        DEBS.mkdir(parents=True, exist_ok=True)
+        unpack_layers(fetch(DXVK), fetch(VKD3D))
     else:
         main()

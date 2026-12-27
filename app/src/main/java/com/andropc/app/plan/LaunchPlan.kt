@@ -31,6 +31,9 @@ data class LaunchPlan(
 
 /** Chooses the components a game needs on this phone, so the user has nothing to configure. */
 object LaunchPlanner {
+    /** What the app has libraries for, see engine/wine.py. */
+    private val started = setOf(GraphicsApi.VULKAN, GraphicsApi.D3D8, GraphicsApi.D3D9, GraphicsApi.D3D10, GraphicsApi.D3D11, GraphicsApi.D3D12)
+
     /** From lightest to heaviest to translate; a game that offers several gets the first. */
     private val preference = listOf(
         GraphicsApi.VULKAN,
@@ -59,7 +62,8 @@ object LaunchPlanner {
             // The graphics driver that comes with the app is for Adreno chips.
             // Programs that only open the game do not show which graphics it uses.
             canStart = device.verdict != DeviceVerdict.UNSUPPORTED && gpu?.family == GpuFamily.ADRENO &&
-                game.arch == CpuArch.X86 && (api == GraphicsApi.D3D9 || api == null),
+                (api == null || api in started) &&
+                (game.arch == CpuArch.X86_64 || game.arch == CpuArch.X86 && api != GraphicsApi.D3D12),
             translatesCpu = game.arch != CpuArch.ARM64,
             api = api,
             layer = layer,

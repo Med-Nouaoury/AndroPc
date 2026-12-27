@@ -41,7 +41,11 @@ class PlayOptionsTest {
     @Test
     fun usuallyRunsAsMeasured() {
         val environment = PlayOptions().environment()
-        assertEquals("d3d9.maxFrameRate = 60; d3d9.samplerAnisotropy = 16", environment["DXVK_CONFIG"])
+        assertEquals(
+            "d3d9.maxFrameRate = 60; dxgi.maxFrameRate = 60; d3d9.samplerAnisotropy = 16; d3d11.samplerAnisotropy = 16",
+            environment["DXVK_CONFIG"],
+        )
+        assertEquals("60", environment["VKD3D_FRAME_RATE"])
         val box64 = mapOf("CALLRET" to "1", "STRONGMEM" to "0", "SAFEFLAGS" to "1", "BIGBLOCK" to "2", "FASTNAN" to "1", "FASTROUND" to "1", "X87DOUBLE" to "0")
         assertEquals(box64, environment.filterKeys { it.startsWith("BOX64_") }.mapKeys { it.key.removePrefix("BOX64_DYNAREC_") })
     }
@@ -50,9 +54,11 @@ class PlayOptionsTest {
     fun passesEveryChangeOn() {
         val environment = changed.environment()
         assertEquals(
-            "d3d9.maxFrameRate = 40; d3d9.samplerLodBias = -0.5; d3d9.useFP16 = True; dxvk.tilerMode = False; d3d9.maxFrameLatency = 1; " +
-                "d3d9.maxAvailableMemory = 1024; d3d9.customVendorId = 10de; d3d9.customDeviceId = 1c03; " +
-                "d3d9.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"",
+            "d3d9.maxFrameRate = 40; dxgi.maxFrameRate = 40; d3d9.samplerLodBias = -0.5; d3d11.samplerLodBias = -0.5; " +
+                "d3d9.useFP16 = True; dxvk.tilerMode = False; d3d9.maxFrameLatency = 1; dxgi.maxFrameLatency = 1; " +
+                "d3d9.maxAvailableMemory = 1024; dxgi.maxDeviceMemory = 1024; d3d9.customVendorId = 10de; dxgi.customVendorId = 10de; " +
+                "d3d9.customDeviceId = 1c03; dxgi.customDeviceId = 1c03; " +
+                "d3d9.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"; dxgi.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"",
             environment["DXVK_CONFIG"],
         )
         assertEquals("3", environment["BOX64_DYNAREC_STRONGMEM"])
@@ -62,6 +68,20 @@ class PlayOptionsTest {
         assertEquals("60", environment["ANDROPC_SOUND_DELAY"])
         assertEquals("1", environment["BOX64_LOG"])
         assertEquals("b = c", environment["A"])
+    }
+
+    /** The translator of 64-bit programs has other names for the same choices. */
+    @Test
+    fun setsBothTranslators() {
+        fun fex(translation: Translation) = PlayOptions(translation = translation).environment()
+            .filterKeys { it.startsWith("FEX_") }.mapKeys { it.key.removePrefix("FEX_") }
+        fun expected(order: Int, largeOrder: Int, blocks: Int, shortNumbers: Int) = mapOf(
+            "TSOENABLED" to "$order", "VECTORTSOENABLED" to "$largeOrder", "MEMCPYSETTSOENABLED" to "$largeOrder",
+            "MULTIBLOCK" to "$blocks", "X87REDUCEDPRECISION" to "$shortNumbers",
+        )
+        assertEquals(expected(1, 1, 0, 0), fex(Translation.SAFE))
+        assertEquals(expected(1, 0, 1, 1), fex(Translation.BALANCED))
+        assertEquals(expected(0, 0, 1, 1), fex(Translation.FAST))
     }
 
     @Test

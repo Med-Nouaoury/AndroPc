@@ -76,8 +76,14 @@ class LaunchPlannerTest {
     fun startsOnlyWhatIsComplete() {
         val game = game(GraphicsApi.D3D9).copy(arch = CpuArch.X86)
         assertTrue(LaunchPlanner.plan(game, phone).canStart)
-        assertFalse(LaunchPlanner.plan(game.copy(arch = CpuArch.X86_64), phone).canStart)
-        assertFalse(LaunchPlanner.plan(game.copy(apis = setOf(GraphicsApi.D3D11)), phone).canStart)
+        assertTrue(LaunchPlanner.plan(game.copy(arch = CpuArch.X86_64), phone).canStart)
+        assertTrue(LaunchPlanner.plan(game.copy(apis = setOf(GraphicsApi.D3D11)), phone).canStart)
+        assertTrue(LaunchPlanner.plan(game(GraphicsApi.D3D12), phone).canStart)
+        assertTrue(LaunchPlanner.plan(game(GraphicsApi.D3D12, GraphicsApi.VULKAN), phone).canStart)
+        // The DirectX 12 library is only there for 64-bit games, and nothing draws OpenGL yet.
+        assertFalse(LaunchPlanner.plan(game.copy(apis = setOf(GraphicsApi.D3D12)), phone).canStart)
+        assertFalse(LaunchPlanner.plan(game(GraphicsApi.OPENGL), phone).canStart)
+        assertFalse(LaunchPlanner.plan(game.copy(arch = CpuArch.ARM64), phone).canStart)
         // A program that only opens the game shows no graphics.
         val opener = LaunchPlanner.plan(game.copy(apis = emptySet(), isDotNet = true), phone)
         assertTrue(opener.canStart)

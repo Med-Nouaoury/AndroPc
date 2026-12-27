@@ -12,4 +12,4 @@ local.properties
 # Made by engine/build.sh and engine/wine.py, too large to keep here
 app/src/main/jniLibs/
 app/src/main/assets/wine/
-app/src/main/assets/dxvk/
+app/src/main/assets/layers/

@@ -479,7 +479,9 @@ private fun AboutPage() {
     Panel(title = stringResource(R.string.about_parts)) {
         FactRow("Wine", "LGPL 2.1")
         FactRow("Box64", "MIT")
+        FactRow("FEX", "MIT")
         FactRow("DXVK", "zlib")
+        FactRow("VKD3D-Proton", "LGPL 2.1")
         FactRow("Mesa Turnip", "MIT")
         FactRow("XZ for Java", "0BSD")
     }
