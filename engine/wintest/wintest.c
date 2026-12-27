@@ -109,6 +109,39 @@ static int changed_code(void) {
     return good;
 }
 
+// The same with code that fills two blocks of memory next to each other, as .NET and other engines that
+// make their code while running do.
+static int changed_blocks(void) {
+    enum { BLOCK = 65536, AROUND = 8192, STEP = 16 };
+    BYTE *room = VirtualAlloc(NULL, 2 * BLOCK, MEM_RESERVE, PAGE_NOACCESS);
+    VirtualFree(room, 0, MEM_RELEASE);
+    BYTE *first = VirtualAlloc(room, BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    BYTE *second = VirtualAlloc(room + BLOCK, BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    if (!first || second != first + BLOCK) return 0;
+    BYTE *from = second - AROUND, *to = second + AROUND;
+    __try {
+        for (int round = 1; round <= 6; round++) {
+            for (BYTE *at = from; at < to; at += STEP) {
+                int number = round * 100000 + (int)(at - from);
+                at[0] = 0xB8;
+                memcpy(at + 1, &number, 4);
+                at[5] = 0xC3;
+            }
+            // Every second time in one request for both blocks.
+            if (round % 2) FlushInstructionCache(GetCurrentProcess(), from, to - from);
+            else for (BYTE *at = from; at < to; at += STEP) FlushInstructionCache(GetCurrentProcess(), at, STEP);
+            for (int again = 0; again < 3; again++) {
+                for (BYTE *at = from; at < to; at += STEP) {
+                    if (((int (*)(void))at)() != round * 100000 + (int)(at - from)) return 0;
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    return 1;
+}
+
 #ifdef _M_X64
 // 64-bit programs find their error handlers through tables, also across several calls.
 static __declspec(noinline) int deep(int n) {
@@ -191,6 +224,7 @@ int main(int count_of_arguments, char **arguments) {
     check("raised error", caught(raise) == 0xE1234567);
     check("fix and carry on", carry_on());
     check("changed code", changed_code());
+    check("changed code in two blocks", changed_blocks());
     check("opens a program", opens_program());
     void *big = VirtualAlloc(NULL, 512 << 20, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     check("memory", big && (memset(big, 1, 64 << 20), ((char *)big)[12345] == 1));

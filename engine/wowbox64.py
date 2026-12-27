@@ -80,6 +80,60 @@ def adapt(headers):
         assert text.count(old) == 1, "the division by zero code has changed"
         path.write_text(text.replace(old, new), encoding="utf-8")
 
+    # One request may cover neighbouring blocks of memory, which Windows refuses. Box64 did not look at the
+    # answer when it made translated pages writable again, so .NET crashed while writing its next function.
+    path = SOURCE / "src/os/os_wine.c"
+    text = path.read_text(encoding="utf-8")
+    old = """    if (ntstatus != STATUS_SUCCESS) {
+        return -1;
+    }
+    return 0;
+}
+
+void* mmap("""
+    new = """    if (ntstatus != STATUS_SUCCESS) {
+        return protect_blocks((ULONG_PTR)start, (ULONG_PTR)start + len, prot_unix_to_win32(prot));
+    }
+    return 0;
+}
+
+void* mmap("""
+    if "protect_blocks" not in text:
+        for a, b in ((old, new), ("int mprotect(void* addr, size_t len, int prot)\n{\n", PROTECT_BLOCKS)):
+            assert text.count(a) == 1, "the memory protection code has changed"
+            text = text.replace(a, b)
+        path.write_text(text, encoding="utf-8")
+
+
+PROTECT_BLOCKS = """// Changes every block between two addresses by itself. Fails when a part of them has no memory.
+static int protect_blocks(ULONG_PTR at, ULONG_PTR end, ULONG win32_prot)
+{
+    int result = 0;
+    while (at < end) {
+        MEMORY_BASIC_INFORMATION info;
+        if (NtQueryVirtualMemory(NtCurrentProcess(), (void*)at, MemoryBasicInformation, &info, sizeof(info), NULL) != STATUS_SUCCESS)
+            return -1;
+        ULONG_PTR next = (ULONG_PTR)info.BaseAddress + info.RegionSize;
+        if (next <= at)
+            return -1;
+        if (next > end)
+            next = end;
+        void* start = (void*)at;
+        SIZE_T size = next - at;
+        ULONG old_prot;
+        if (info.State != MEM_COMMIT
+            || NtProtectVirtualMemory(NtCurrentProcess(), &start, &size, win32_prot, &old_prot) != STATUS_SUCCESS)
+            result = -1;
+        at = next;
+    }
+    return result;
+}
+
+int mprotect(void* addr, size_t len, int prot)
+{
+    void* start = addr;
+"""
+
 
 def main(headers):
     fetch()
