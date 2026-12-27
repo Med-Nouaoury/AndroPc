@@ -13,7 +13,7 @@ A player picks the folder of a PC game, presses **Play**, and plays. No settings
 - *Speed is a separate number*: the share of those games that also hold 30 pictures per second.
 - *The phone* has an Adreno 7xx chip or newer and about 12 GB of memory.
 
-A sample gives a range, not a point. If 90% truly work, 50 random games will usually show between 82 and 98%, and 100 games between 84 and 96%. So a claim of 90% needs a sample, its size and its date next to it. **No such sample has been measured yet.** Two games have been played: GTA IV and Red Dead Redemption.
+A sample gives a range, not a point. If 90% truly work, 50 random games will usually show between 82 and 98%, and 100 games between 84 and 96%. So a claim of 90% needs a sample, its size and its date next to it. **No such sample has been measured yet.** Two games have been played, GTA IV and Red Dead Redemption, and a third, God of War, was seen in its first scene.
 
 ## What stays out of reach
 
@@ -90,7 +90,7 @@ Sorted by how many games each step opens, and what it depends on.
 
 | | Step | Opens |
 |---|---|---|
-| 0 | Check on the phone what is built but not tried: OpenGL, DirectDraw, ordinary windows, 32-bit .NET, automatic settings, this repair | Everything below stands on it |
+| 0 | Check on the phone what is built but not tried. Done for OpenGL, DirectDraw, .NET and video. Left: a launcher's windows, and automatic settings and the repair with real games | Everything below stands on it |
 | 1 | A start that repairs itself | Games that miss a library or crash with the fast translation. Built, tried so far only with sample programs |
 | 2 | Typing into Windows programs, and installers (`setup.exe`) | Games that come as an installer, and sign-in windows |
 | 3 | Store clients inside Playcrest, with the player's own account, Steam first | The largest group: owned games that need their store running |

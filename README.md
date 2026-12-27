@@ -6,7 +6,7 @@
 
 An Android app for running Windows PC games. The app is written from scratch; the engine underneath is built on open-source parts such as Wine and Box64.
 
-> **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. The first 64-bit game with DirectX 12, Red Dead Redemption, starts and can be played on that phone since 0.6.2.
+> **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. The first 64-bit game with DirectX 12, Red Dead Redemption, starts and can be played on that phone since 0.6.2. God of War, the first with DirectX 11, opens since 0.7.0.
 
 The goal is an app that runs PC games in general, not a list of them. [Architecture and goal](docs/ARCHITECTURE.md) says how, in which order, and what stays out of reach.
 
@@ -27,10 +27,11 @@ The goal is an app that runs PC games in general, not a list of them. [Architect
 | Wine with 64-bit programs, translated by FEX | The app's test program works on a Galaxy S24 Ultra. FEX does not report a division by zero, which Windows would. Since 0.6.1 it also starts programs with long names at the top of a game's folder, see `closeTranslatorSettings` in `Windows.kt`. It cannot yet run code from shared memory (`MapViewOfFile` with `FILE_MAP_EXECUTE`) |
 | GTA IV | On a Galaxy S24 Ultra it opens, loads saved games, and can be played. At 1950x900 its menus reach 120 pictures per second, and a room in the first flat about 90 on a cool phone. In seven minutes of real play with a limit of 60, a cooler on the phone and Medium shadows, it averaged 52: most of the time 50 to 60, at worst 37. A hot phone slows its graphics chip, and the game with it |
 | Red Dead Redemption (64-bit, DirectX 12) | On a Galaxy S24 Ultra it opens and its first mission can be played. At 1950x900 it averaged 37 pictures per second in the first four minutes, with the graphics chip as the limit. Longer play has not been checked |
+| God of War (64-bit, DirectX 11) | On a Galaxy S24 Ultra it opens and shows its first scene. At 1950x900 it averaged 24 pictures per second in two minutes, with both processor and graphics chip above 80%. Its first minutes were much slower, because the game nearly fills the memory of a phone with 12 GB. Nothing was made for this game |
 | Display, touch controls and DirectX 9 for games | Work in GTA IV on a Galaxy S24 Ultra. The picture fills the screen |
-| DirectX 11 and 12 | The app's test program draws, calculates and checks its own picture on a Galaxy S24 Ultra. Red Dead Redemption runs with DirectX 12. God of War, the first game with DirectX 11, opens and shows its picture, but at 3 to 12 pictures per second in the first minute and a half. The phone's memory was almost full |
+| DirectX 11 and 12 | The app's test program draws, calculates and checks its own picture on a Galaxy S24 Ultra. Red Dead Redemption runs with DirectX 12. God of War runs with DirectX 11 |
 | DirectX 7 (DirectDraw), 8 and 10, OpenGL | The app's test programs draw on a Galaxy S24 Ultra. No game has been played |
-| Ordinary windows, such as messages and launchers | Shown on the screen: a tap clicks, a long press is the right button. Typing into them does not work yet |
+| Ordinary windows, such as messages and launchers | Shown on the screen: a tap clicks, a long press is the right button. Tried with a sample program on the Android emulator, not yet with a real launcher on a phone. Typing into them does not work yet |
 | Videos in games, .NET, secure connections | The app's test programs pass on a Galaxy S24 Ultra, in 32 and 64 bits |
 | Sound | Plays on a Galaxy S24 Ultra; how it sounds during a game has not been checked |
 | Xbox controller on the screen | Works in GTA IV: both sticks, the cross, A, B, Y and Menu were tried. Aiming and shooting with the triggers has not been checked |
