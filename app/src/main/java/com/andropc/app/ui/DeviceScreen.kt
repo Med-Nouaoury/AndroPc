@@ -37,6 +37,8 @@ import com.andropc.app.R
 import com.andropc.app.device.DeviceReport
 import com.andropc.app.device.DeviceVerdict
 import com.andropc.app.engine.EngineTest
+import com.andropc.app.plan.GameKind
+import com.andropc.app.plan.NeedsReport
 
 @Composable
 fun DeviceScreen(
@@ -45,13 +47,15 @@ fun DeviceScreen(
     onTestEngine: () -> Unit,
     windowsTest: EngineTest?,
     onTestWindows: () -> Unit,
-    onTestGraphics: () -> Unit,
+    needs: NeedsReport?,
+    onCheckNeeds: () -> Unit,
 ) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
     PageTitle(stringResource(R.string.tab_device))
     if (device == null) return@Column
     Column(Modifier.widthIn(max = 760.dp).padding(horizontal = 16.dp).padding(bottom = 24.dp), Arrangement.spacedBy(14.dp)) {
         Verdict(device)
         Specs(device)
+        Kinds(needs, enabled = windowsTest?.inProgress != true, onCheckNeeds)
         Panel(title = stringResource(R.string.tests)) {
             TestRow(
                 engineTest, onTestEngine, R.drawable.ic_processor,
@@ -62,11 +66,6 @@ fun DeviceScreen(
                 windowsTest, onTestWindows, R.drawable.ic_library,
                 R.string.windows_title, R.string.windows_intro, R.string.windows_test, R.string.windows_passed,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Test(R.drawable.ic_graphics, stringResource(R.string.graphics_title), stringResource(R.string.graphics_intro)) {
-                // The tests share one Windows folder, so they run one at a time.
-                SideButton(stringResource(R.string.graphics_test), enabled = windowsTest?.inProgress != true, onClick = onTestGraphics)
-            }
         }
     }
 }
@@ -104,6 +103,31 @@ private fun Specs(device: DeviceReport) = Panel(title = stringResource(R.string.
     device.gpu?.let { gpu ->
         FactRow(stringResource(R.string.spec_vulkan), "${gpu.apiMajor}.${gpu.apiMinor}")
         gpu.driver?.let { FactRow(stringResource(R.string.spec_driver), it) }
+    }
+}
+
+/** The kinds of PC games, and what each still lacks on this phone. The checks share one Windows folder, so they run one at a time. */
+@Composable
+private fun Kinds(needs: NeedsReport?, enabled: Boolean, onCheck: () -> Unit) = Panel(title = stringResource(R.string.kinds)) {
+    Test(R.drawable.ic_controller, stringResource(R.string.needs_title), stringResource(R.string.needs_intro)) {
+        SideButton(stringResource(R.string.needs_test), enabled = enabled, onClick = onCheck)
+    }
+    if (needs == null) return@Panel
+    val comma = stringResource(R.string.comma)
+    GameKind.entries.forEach { kind ->
+        val missing = needs.missing(kind).map { it.text() }
+        val color = if (missing.isEmpty()) Brand.good else Brand.fair
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            Icon(painterResource(if (missing.isEmpty()) R.drawable.ic_check else R.drawable.ic_warning), null, Modifier.size(24.dp), tint = color)
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(kind.label), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (missing.isEmpty()) stringResource(R.string.kind_ready) else stringResource(R.string.kind_missing, missing.joinToString(comma)),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

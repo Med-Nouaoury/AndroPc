@@ -74,7 +74,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** With no [title] it is the graphics test. */
+/** With no [title] it is the check of what games need. */
 @Composable
 fun PlayScreen(model: PlayViewModel, title: String?, onClose: () -> Unit, gameView: (Context) -> View) = AndroPcTheme {
     val state by model.state.collectAsStateWithLifecycle()
@@ -159,7 +159,7 @@ private fun GameMenu(title: String?, options: PlayOptions, onChange: (PlayOption
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
-                Text(title ?: stringResource(R.string.graphics_title), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title ?: stringResource(R.string.needs_title), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (stopping) {
                     Text(stringResource(R.string.stop_body), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -188,7 +188,7 @@ private fun GameMenu(title: String?, options: PlayOptions, onChange: (PlayOption
 /** The game's icon and name while Windows starts. */
 @Composable
 private fun Loading(state: PlayState, title: String?, cover: Cover?) = Box(Modifier.fillMaxSize()) {
-    val name = title ?: stringResource(R.string.graphics_title)
+    val name = title ?: stringResource(R.string.needs_title)
     if (title != null) GameArt(cover, title, Modifier.fillMaxSize(), 0.dp)
     Box(Modifier.fillMaxSize().background(Color(0xB30A0E18)))
     Column(Modifier.align(Alignment.Center).padding(24.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
@@ -232,11 +232,11 @@ private fun Ended(end: PlayState.Ended, title: String?, cover: Cover?, speed: Se
                     stringResource(
                         when {
                             title != null -> R.string.game_ended
-                            end.passed -> R.string.graphics_passed
-                            else -> R.string.engine_failed
+                            end.passed -> R.string.needs_passed
+                            else -> R.string.needs_some
                         },
                     ),
-                    color = if (title == null && !end.passed) scheme.error else scheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                 )
             }
         }

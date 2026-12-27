@@ -18,6 +18,8 @@ import com.andropc.app.library.DocumentNode
 import com.andropc.app.library.Game
 import com.andropc.app.library.GameLibrary
 import com.andropc.app.library.GameScanner
+import com.andropc.app.plan.NeedsReport
+import com.andropc.app.play.NeedsStore
 import com.andropc.app.play.OptionStore
 import com.andropc.app.play.PlayHistory
 import com.andropc.app.play.PlayOptions
@@ -47,6 +49,8 @@ data class AppState(
     val busy: Boolean = false,
     val engineTest: EngineTest? = null,
     val windowsTest: EngineTest? = null,
+    /** Null until this version of the app has checked them. */
+    val needs: NeedsReport? = null,
     @StringRes val message: Int? = null,
 )
 
@@ -58,6 +62,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val covers = Covers(app)
     private val history = PlayHistory(app)
     private val optionStore = OptionStore(app)
+    private val needsStore = NeedsStore(app)
     private val resolver = app.contentResolver
     private val lock = Mutex()
     private val mutableState = MutableStateFlow(AppState())
@@ -91,6 +96,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             options = optionStore.general,
             ownOptions = ids.mapNotNull { id -> optionStore.own(id)?.let { id to it } }.toMap(),
             played = ids.mapNotNull { id -> history.of(id)?.let { id to it } }.toMap(),
+            needs = needsStore.read(),
         )
     }
 

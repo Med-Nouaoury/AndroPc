@@ -1,12 +1,16 @@
 package com.andropc.app.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import com.andropc.app.R
 import com.andropc.app.device.DeviceProblem
 import com.andropc.app.device.DeviceVerdict
 import com.andropc.app.library.GameEngine
 import com.andropc.app.library.GraphicsApi
 import com.andropc.app.pe.CpuArch
+import com.andropc.app.plan.GameKind
+import com.andropc.app.plan.Need
 import com.andropc.app.plan.PlanWarning
 
 val CpuArch.label: Int
@@ -66,3 +70,37 @@ val DeviceProblem.label: Int
         DeviceProblem.LOW_RAM -> R.string.problem_ram
         DeviceProblem.LOW_STORAGE -> R.string.problem_storage
     }
+
+val GameKind.label: Int
+    @StringRes get() = when (this) {
+        GameKind.UNITY -> R.string.kind_unity
+        GameKind.UNREAL -> R.string.kind_unreal
+        GameKind.GAME_MAKER -> R.string.kind_game_maker
+        GameKind.NOVELS -> R.string.kind_novels
+        GameKind.GODOT -> R.string.kind_godot
+        GameKind.DOTNET -> R.string.kind_dotnet
+        GameKind.STUDIO -> R.string.kind_studio
+        GameKind.OLD -> R.string.kind_old
+        GameKind.STORES -> R.string.kind_stores
+    }
+
+@Composable
+fun Need.text(): String = when (this) {
+    Need.WINDOWS_32 -> stringResource(R.string.need_32)
+    Need.WINDOWS_64 -> stringResource(R.string.need_64)
+    Need.DIRECTX_7 -> "DirectX 7"
+    Need.DIRECTX_8 -> "DirectX 8"
+    Need.DIRECTX_9 -> "DirectX 9"
+    Need.DIRECTX_10 -> "DirectX 10"
+    Need.DIRECTX_11 -> "DirectX 11"
+    Need.DIRECTX_12 -> "DirectX 12"
+    Need.OPENGL -> "OpenGL"
+    Need.VULKAN -> "Vulkan"
+    Need.SOUND -> stringResource(R.string.need_sound)
+    Need.VIDEO -> stringResource(R.string.need_video)
+    Need.TEXT -> stringResource(R.string.need_text)
+    Need.LIBRARIES -> stringResource(R.string.need_libraries)
+    Need.CONTROLLERS -> stringResource(R.string.need_controllers)
+    Need.DOTNET -> ".NET"
+    Need.SECURE -> stringResource(R.string.need_secure)
+}

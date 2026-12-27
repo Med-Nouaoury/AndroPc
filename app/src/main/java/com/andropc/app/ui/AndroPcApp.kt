@@ -152,7 +152,7 @@ private fun TabPage(tab: Tab, state: AppState, model: AppViewModel, onAdd: () ->
         )
         Tab.DEVICE -> DeviceScreen(
             state.device, state.engineTest, model::testEngine, state.windowsTest, model::testWindows,
-            onTestGraphics = { context.startActivity(PlayActivity.forTest(context)) },
+            state.needs, onCheckNeeds = { context.startActivity(PlayActivity.forTest(context)) },
         )
     }
 }

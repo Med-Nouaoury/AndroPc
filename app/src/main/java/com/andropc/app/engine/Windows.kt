@@ -5,6 +5,8 @@ import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import com.andropc.app.plan.Need
+import com.andropc.app.plan.NeedsReport
 import com.andropc.app.play.Gamepad
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
@@ -61,19 +63,45 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         }
     }
 
-    /** Runs small programs that draw with DirectX 9, 11 and 12 and check their own pictures. */
-    fun graphicsTest(onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
-        // Apart from the graphics, so that the log tells which of the two has a problem.
-        val simple = check32Bit(log)
-        if (stopReport != null) return@play simple
-        val old = context.unpackAsset("engine/gfxtest.exe", File(home, "gfxtest.exe"))
-        val new = context.unpackAsset("engine/gfxtest64.exe", File(home, "gfxtest64.exe"))
-        lateinit var last: ProgramRun
-        for ((version, command) in listOf(9 to arrayOf(old.path), 11 to arrayOf(new.path, "11"), 12 to arrayOf(new.path, "12"))) {
-            last = run(Step("DirectX $version program", 60, *command, graphics = true, debug = GAME_DEBUG), log)
-            if (stopReport != null || last.judge() !is EngineTest.Passed) break
+    /**
+     * Runs small programs that check one by one what games need from Windows, see engine/needs. A need that
+     * does not work yet does not stop the others. [onReport] gets the outcome unless the player stops the check.
+     */
+    fun needsTest(onProgress: (PlayState) -> Unit, onReport: (NeedsReport) -> Unit) = play(onProgress) { log ->
+        var report = NeedsReport(emptyMap())
+        fun add(need: Need, run: ProgramRun) {
+            report += NeedsReport(mapOf(need to (run.judge() is EngineTest.Passed)))
         }
-        last
+        // Called by name, so that each program is run only when the player has not stopped the check.
+        val programs = listOf<() -> ProgramRun>(
+            { check32Bit(log).also { add(Need.WINDOWS_32, it) } },
+            { check64Bit(log).also { add(Need.WINDOWS_64, it) } },
+            { graphics(Need.DIRECTX_9, log, "gfxtest.exe").also { add(Need.DIRECTX_9, it) } },
+            { graphics(Need.DIRECTX_11, log, "gfxtest64.exe", "11").also { add(Need.DIRECTX_11, it) } },
+            { graphics(Need.DIRECTX_12, log, "gfxtest64.exe", "12").also { add(Need.DIRECTX_12, it) } },
+            { needs(32, log).also { report += NeedsReport.ofProgram(it.output) } },
+            { needs(64, log).also { report += NeedsReport.ofProgram(it.output) } },
+        )
+        lateinit var last: ProgramRun
+        for (program in programs) {
+            last = program()
+            if (stopReport != null) return@play last
+        }
+        log.append(report.write())
+        onReport(report)
+        if (report.passed) last else ProgramRun(1, last.milliseconds, "")
+    }
+
+    private fun graphics(need: Need, log: StringBuilder, program: String, vararg arguments: String): ProgramRun {
+        val file = context.unpackAsset("engine/$program", File(home, program))
+        return run(Step("$need", 60, file.path, *arguments, graphics = true, debug = GAME_DEBUG), log)
+    }
+
+    private fun needs(bits: Int, log: StringBuilder): ProgramRun {
+        val end = if (bits == 64) "64.exe" else ".exe"
+        context.unpackAsset("engine/needsnet$end", File(home, "needsnet$end"))
+        val program = context.unpackAsset("engine/needs$end", File(home, "needs$end"))
+        return run(Step("needs of games, $bits bits", NEEDS_SECONDS, program.path, graphics = true), log)
     }
 
     /** Runs a game until it ends or [stop] is called. [program] is inside [folder], with / between the names. */
@@ -384,6 +412,9 @@ class Windows(private val context: Context, private val options: PlayOptions = P
         const val DAY_SECONDS = 86_400L
 
         const val WINDOWS_SECONDS = 8L
+
+        /** The program gives each need 25 seconds at most, and nearly all end much sooner. */
+        const val NEEDS_SECONDS = 240L
 
         /** Also logs which libraries a game loads, and the messages it shows or writes for its makers. */
         const val GAME_DEBUG = ",+loaddll,+msgbox,+debugstr"

@@ -32,7 +32,7 @@ import kotlinx.coroutines.runInterruptible
 import java.io.File
 import kotlin.concurrent.thread
 
-/** Shows a running Windows program, or the graphics test when no program is given. */
+/** Shows a running Windows program, or the check of what games need when no program is given. */
 class PlayActivity : ComponentActivity() {
     private val model: PlayViewModel by viewModels()
 
@@ -101,7 +101,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val show = { state: PlayState -> mutableState.update { if (it is PlayState.Stopping) it else state } }
             val end = runInterruptible {
-                if (folder != null && program != null) windows.play(File(folder), program, show) else windows.graphicsTest(show)
+                if (folder != null && program != null) windows.play(File(folder), program, show) else windows.needsTest(show, NeedsStore(getApplication())::write)
             }
             Log.i("AndroPC", "ended: ${end.passed}\n${end.log}")
             saveTime()
