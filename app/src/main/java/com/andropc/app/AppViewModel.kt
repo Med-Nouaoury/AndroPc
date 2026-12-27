@@ -21,6 +21,7 @@ import com.andropc.app.library.GameScanner
 import com.andropc.app.plan.NeedsReport
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.NeedsStore
+import com.andropc.app.play.LearnedStore
 import com.andropc.app.play.OptionStore
 import com.andropc.app.play.PlayHistory
 import com.andropc.app.play.PlayOptions
@@ -43,6 +44,7 @@ data class AppState(
     val games: List<Game> = emptyList(),
     val covers: Map<String, Cover> = emptyMap(),
     val played: Map<String, Played> = emptyMap(),
+    val learned: Map<String, Set<AutoSetting>> = emptyMap(),
     /** For all games without [ownOptions]. */
     val options: PlayOptions = PlayOptions(),
     val ownOptions: Map<String, PlayOptions> = emptyMap(),
@@ -55,7 +57,10 @@ data class AppState(
     val needs: NeedsReport? = null,
     @StringRes val message: Int? = null,
 ) {
-    fun optionsOf(game: Game) = ownOptions[game.id] ?: options.suitedTo(AutoSetting.of(game.scan))
+    fun optionsOf(game: Game) = ownOptions[game.id] ?: options.suitedTo(autoOf(game))
+
+    /** For its engine, and what it turned out to need. */
+    fun autoOf(game: Game) = AutoSetting.of(game.scan) + learned[game.id].orEmpty()
 }
 
 /** What the app's own files take, in bytes. */
@@ -66,6 +71,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val covers = Covers(app)
     private val history = PlayHistory(app)
     private val optionStore = OptionStore(app)
+    private val learnedStore = LearnedStore(app)
     private val needsStore = NeedsStore(app)
     private val resolver = app.contentResolver
     private val lock = Mutex()
@@ -99,6 +105,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         state.copy(
             options = optionStore.general,
             ownOptions = ids.mapNotNull { id -> optionStore.own(id)?.let { id to it } }.toMap(),
+            learned = ids.associateWith(learnedStore::of),
             played = ids.mapNotNull { id -> history.of(id)?.let { id to it } }.toMap(),
             needs = needsStore.read(),
         )
@@ -239,6 +246,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             covers.forget(game.id)
             history.forget(game.id)
             optionStore.forget(game.id)
+            learnedStore.forget(game.id)
             refreshPlayed()
         }
     }

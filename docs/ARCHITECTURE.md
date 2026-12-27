@@ -1,0 +1,102 @@
+# Architecture and goal
+
+This page says what Playcrest is trying to become, how its parts fit together, and in which order they are built. It is written for the people who work on it. What works today is in the [README](../README.md).
+
+## Goal
+
+A player picks the folder of a PC game, presses **Play**, and plays. No settings to look up, and no work in Playcrest for that one game.
+
+**At least 90% of PC games** is the target. To make that a number that can be measured:
+
+- *PC games* are games for Windows as sold on Steam and GOG, chosen at random. Not a list of games known to work.
+- *Works* means: it starts with the usual settings, reaches the point where the player is in control, and does so for ten minutes with picture, sound and controls.
+- *Speed is a separate number*: the share of those games that also hold 30 pictures per second.
+- *The phone* has an Adreno 7xx chip or newer and about 12 GB of memory.
+
+A sample gives a range, not a point. If 90% truly work, 50 random games will usually show between 82 and 98%, and 100 games between 84 and 96%. So a claim of 90% needs a sample, its size and its date next to it. **No such sample has been measured yet.** Two games have been played: GTA IV and Red Dead Redemption.
+
+## What stays out of reach
+
+| Limit | Why |
+|---|---|
+| Online games with anti-cheat in the Windows kernel | It needs a real Windows kernel, and its makers decide who may play. The app says so before the start |
+| VR games | No headset |
+| Some copy protection | It checks for a real PC. Playcrest does not work around protection, and nothing in it is made for altered copies |
+| The heaviest recent games | A phone has a small part of the power and memory bandwidth of the PCs they are made for. Some will start and be too slow |
+| Phones without an Adreno chip | The Vulkan driver used here is only for Adreno. Others need another way, see the order below |
+
+The first three are left out of the sample. The last two are not: they count as they turn out.
+
+## Rules
+
+1. **Fix the category, not the game.** A fault seen in one game is described by what the game asked Windows for. The fix goes where that request is answered, so that every game asking the same gets the same answer.
+2. **No list of games in the code.** The app may decide by what it finds in a game's files (engine, processor type, libraries) or by what happened in a run. It may not decide by a game's name.
+3. **Games check the design, they do not make it.** A test program for the behaviour comes first. It must pass on real Windows, then in Playcrest. The game is the last check.
+4. **Every automatic choice can be seen and undone.** The game's page lists what the app set and why. The player's own choice always wins.
+5. **Say what was measured.** "Works" is written only for what ran on a phone.
+
+## Layers
+
+```
+ Library        finds the program, engine, libraries, DirectX version        library, pe
+ Plan           says what can start, and what to warn about                  plan
+ Preparation    installs what the game lacks, from the game's own folder     plan/LibraryCheck, engine/Windows
+ Settings       player's choice > learned for this game > engine > usual     play/PlayOptions, play/AutoSetting
+ Run            Wine, with the pictures, sound and controls of the phone     engine, cpp
+ Diagnosis      reads the log and names the reason for a failure             plan/Problem
+ Recovery       picks the next way, starts again, remembers what worked      play/Recovery
+```
+
+Below **Run** are the parts from other projects, each of which can be replaced without touching the others:
+
+| Task | 32-bit programs | 64-bit programs |
+|---|---|---|
+| Processor | Box64 inside Wine | FEX inside Wine |
+| Windows | Wine | Wine |
+| DirectX 8 to 11 | DXVK, or else Wine's own on top of OpenGL | the same |
+| DirectX 12 | not possible, as on a PC | VKD3D-Proton |
+| DirectDraw, DirectX 1 to 7 | Wine's own on top of OpenGL | the same |
+| OpenGL | Mesa's Zink | the same |
+| Vulkan | Mesa's Turnip | the same |
+| .NET | Wine Mono | the same |
+| Video | FFmpeg | the same |
+
+### A start that repairs itself
+
+On a PC, the store installs what a game needs, and the player searches the web when it still fails. Here the app has to do both.
+
+1. **Before the start**, `LibraryCheck` follows the libraries that the program cannot start without, through the ones the game brings along. For those that neither the game nor Wine has, `Redistributable` looks in the game's folder for the installers that games usually ship: Visual C++, PhysX, OpenAL and DirectX. They run once, quietly.
+2. **After an early end**, `LogReader` names the reason: missing libraries, a function Wine lacks, no way to draw, or a crash. Helper programs that watch the game do not count.
+3. **`Recovery`** has one answer for each reason: run the installer, use the other DirectX layer, or translate more carefully. None is used without its reason, and none twice, so it always comes to an end.
+4. **What helped is kept** for that game once it has shown pictures for 20 seconds. After an update of the app it starts again with the usual way, because the reason may be gone.
+5. **If nothing helped**, the end page gives the reason in plain words, with the last message of the game itself.
+
+A game that the player stops, or that ran for 20 seconds, is never started again by itself.
+
+## Measuring without playing every game
+
+| Level | What it shows | State |
+|---|---|---|
+| Unit tests | The app's decisions, with real log lines and sample folders | Runs with every build |
+| **Check everything** in the app | One yes or no for each thing games need: DirectX, video, sound, .NET, secure connections and more | Built. Its newest parts still have to run on a phone |
+| Wine's own tests | Thousands of checks of how Windows behaves, compared with a run on real Windows | Next |
+| Library coverage | Which functions that games ask for are missing in Wine, from the files alone | Next |
+| One game for each engine | That the layers work together | After those |
+| Random sample | The number for the goal | Before each larger version |
+
+## Order
+
+Sorted by how many games each step opens, and what it depends on.
+
+| | Step | Opens |
+|---|---|---|
+| 0 | Check on the phone what is built but not tried: OpenGL, DirectDraw, ordinary windows, 32-bit .NET, automatic settings, this repair | Everything below stands on it |
+| 1 | A start that repairs itself | Games that miss a library or crash with the fast translation. Built, tried so far only with sample programs |
+| 2 | Typing into Windows programs, and installers (`setup.exe`) | Games that come as an installer, and sign-in windows |
+| 3 | Store clients inside Playcrest, with the player's own account, Steam first | The largest group: owned games that need their store running |
+| 4 | Wine's own tests on the phone, and fixes by how many games ask for each part | Faults nobody has reported yet |
+| 5 | Controllers for games without XInput, and real Bluetooth and USB ones | Older and Japanese games |
+| 6 | Speed for all: shaders prepared ahead, picture size that follows the load, heat | The second number, 30 pictures per second |
+| 7 | Phones without Adreno | More phones, not more games |
+
+Step 3 is the least certain one. Steam's client is a large program with a browser inside, and it changes often.

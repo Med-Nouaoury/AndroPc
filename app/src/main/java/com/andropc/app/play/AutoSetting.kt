@@ -19,15 +19,22 @@ enum class AutoSetting {
     TOUCH,
 
     /** They take OpenGL first, but offer DirectX, which has the shorter way to the phone's screen. */
-    DIRECTX;
+    DIRECTX,
+
+    /** Only after a crash: like [Translation.SAFE]. See [Recovery]. */
+    CAREFUL,
+
+    /** Only when DXVK cannot draw: Wine's own DirectX, on top of OpenGL. See [Recovery]. */
+    OTHER_LAYER;
 
     /** Whether a game with these [options] really runs with it. The player's own choices come first. */
     fun worksWith(options: PlayOptions) = when (this) {
-        MADE_CODE -> options.translation == Translation.BALANCED
+        MADE_CODE, CAREFUL -> options.translation == Translation.BALANCED
         FLAT_PICTURES -> options.textureFilter == 0
         KEYBOARD -> options.controls == Controls.KEYBOARD
         TOUCH -> options.controls == Controls.TOUCH
         DIRECTX -> options.environment(setOf(this)).let { it == options.environment() + ("RENPY_RENDERER" to "angle2") }
+        OTHER_LAYER -> true
     }
 
     companion object {

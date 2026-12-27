@@ -115,8 +115,7 @@ fun SettingsScreen(
 
 /** The same settings for one game, which can follow those for all games or have its own. */
 @Composable
-fun GameSettingsScreen(game: Game, options: PlayOptions, own: Boolean, onOwn: (Boolean) -> Unit, onChange: (PlayOptions) -> Unit, onBack: () -> Unit) {
-    val auto = AutoSetting.of(game.scan)
+fun GameSettingsScreen(game: Game, options: PlayOptions, own: Boolean, auto: Set<AutoSetting>, onOwn: (Boolean) -> Unit, onChange: (PlayOptions) -> Unit, onBack: () -> Unit) {
     val atWork = auto.filter { it.worksWith(options) }
     Pages(
         game.title, onBack, SettingsPage.entries.filter { it.forGames },
@@ -126,7 +125,7 @@ fun GameSettingsScreen(game: Game, options: PlayOptions, own: Boolean, onOwn: (B
         top = {
             Panel { SwitchRow(stringResource(R.string.own_title), stringResource(if (own) R.string.own_on else if (atWork.isEmpty()) R.string.own_off else R.string.own_off_auto), own, onOwn) }
             if (atWork.isNotEmpty()) {
-                Panel(title = stringResource(R.string.auto_title, game.scan.engine!!.label)) {
+                Panel(title = autoTitle(game)) {
                     atWork.forEach { Text(stringResource(it.label), Modifier.padding(horizontal = 18.dp, vertical = 7.dp), style = MaterialTheme.typography.bodyMedium) }
                 }
             }

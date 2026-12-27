@@ -68,6 +68,7 @@ import com.andropc.app.play.Meters
 import com.andropc.app.play.Numbers
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.PlayViewModel
+import com.andropc.app.play.Recovery
 import com.andropc.app.play.Screen
 import com.andropc.app.play.SessionSpeed
 import kotlinx.coroutines.Dispatchers
@@ -81,7 +82,7 @@ fun PlayScreen(model: PlayViewModel, title: String?, onClose: () -> Unit, gameVi
     val options by model.options.collectAsStateWithLifecycle()
     val cover by model.cover.collectAsStateWithLifecycle()
     var menu by rememberSaveable { mutableStateOf(false) }
-    val before = rememberSaveable { Screen.frames() }
+    val before by model.framesBefore.collectAsStateWithLifecycle()
     var frames by remember { mutableIntStateOf(Screen.frames()) }
     var numbers by remember { mutableStateOf<Numbers?>(null) }
     var windows by remember { mutableStateOf(false) }
@@ -96,7 +97,8 @@ fun PlayScreen(model: PlayViewModel, title: String?, onClose: () -> Unit, gameVi
             Log.d("AndroPC", "$now")
             numbers = now
             frames = Screen.frames()
-            if (frames != before) model.count(now)
+            // The pictures of ordinary windows say nothing about the game.
+            if (frames != before && !windows) model.count(now)
         }
     }
 
@@ -224,8 +226,32 @@ private fun Loading(state: PlayState, title: String?, cover: Cover?) = Box(Modif
 private fun startText(state: PlayState) = when (state) {
     is PlayState.Installing -> stringResource(R.string.engine_installing, state.percent)
     PlayState.MakingWindows -> stringResource(R.string.making_windows)
+    is PlayState.Adding -> stringResource(R.string.adding, state.part.label)
+    PlayState.Retrying -> stringResource(R.string.retrying)
     PlayState.Stopping -> stringResource(R.string.stopping)
     else -> stringResource(R.string.starting)
+}
+
+/** Why a game ended before it could be played, in the player's words as far as possible. */
+@Composable
+private fun Reason(end: PlayState.Ended) {
+    val problem = end.findings?.problem
+    val message = end.findings?.message
+    if (problem == null && message == null) return
+    Column(
+        Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium).padding(14.dp),
+        Arrangement.spacedBy(6.dp),
+    ) {
+        if (problem != null) Text(problem.text(), style = MaterialTheme.typography.bodyLarge)
+        if (message != null) {
+            Text(
+                stringResource(R.string.last_message, message), style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (end.retried) Text(stringResource(R.string.retried), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable
@@ -253,6 +279,7 @@ private fun Ended(end: PlayState.Ended, title: String?, cover: Cover?, speed: Se
                 )
             }
         }
+        if (title != null && !showLog && speed.seconds < Recovery.WORKS_SECONDS) Reason(end)
         if (title != null && !showLog) {
             Row(Modifier.widthIn(max = 640.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
                 Fact(stringResource(R.string.stat_time), duration(speed.seconds.toLong()), Modifier.weight(1f))

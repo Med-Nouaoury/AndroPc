@@ -162,13 +162,13 @@ private fun OpenGame(state: AppState, game: Game, model: AppViewModel, settings:
     val own = state.ownOptions[game.id]
     if (settings) {
         GameSettingsScreen(
-            game, state.optionsOf(game), own != null,
+            game, state.optionsOf(game), own != null, state.autoOf(game),
             onOwn = { model.setOwnOptions(game, it) }, onChange = { model.setOptions(game.id, it) }, onBack = { onSettings(false) },
         )
         return
     }
     GameScreen(
-        game, state.covers[game.id], state.played[game.id], state.optionsOf(game), own != null, state.device, state.busy,
+        game, state.covers[game.id], state.played[game.id], state.optionsOf(game), own != null, state.autoOf(game), state.device, state.busy,
         GameActions(
             onBack = onBack,
             onSettings = { onSettings(true) },

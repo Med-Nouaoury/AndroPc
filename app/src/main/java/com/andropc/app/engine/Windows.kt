@@ -5,10 +5,15 @@ import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import com.andropc.app.pe.CpuArch
+import com.andropc.app.plan.LibraryCheck
+import com.andropc.app.plan.LogFindings
+import com.andropc.app.plan.LogReader
 import com.andropc.app.plan.Need
 import com.andropc.app.plan.NeedsReport
-import com.andropc.app.play.Gamepad
+import com.andropc.app.plan.Redistributable
 import com.andropc.app.play.AutoSetting
+import com.andropc.app.play.Gamepad
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
 import com.andropc.app.play.screenMode
@@ -40,6 +45,9 @@ class Windows(
 
     /** Holds the version of the app that filled [drive] with its DirectX and controller libraries. */
     private val libraries = File(drive, "andropc-libraries")
+
+    /** Holds the installers from games' folders that have run in [drive]. */
+    private val installed = File(drive, "andropc-installed")
 
     /** The names under which Wine looks for Vulkan and for PulseAudio, and what the app has for them. */
     private val playLibraries = mapOf(
@@ -110,8 +118,11 @@ class Windows(
         return run(Step("needs of games, $bits bits", NEEDS_SECONDS, program.path, graphics = true), log)
     }
 
-    /** Runs a game until it ends or [stop] is called. [program] is inside [folder], with / between the names. */
-    fun play(folder: File, program: String, onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
+    /**
+     * Runs a game until it ends or [stop] is called. [program] is inside [folder], with / between the names. What it needs
+     * besides Windows, and any of [libraries], is first installed from the folder if that has the installers.
+     */
+    fun play(folder: File, program: String, libraries: Set<String> = emptySet(), onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
         // On a PC a game is never at the start of a drive, and some games then do not find their own files.
         val games = File(context.filesDir, "games")
         link(File(drive, "dosdevices/$GAME_DRIVE"), games)
@@ -123,10 +134,46 @@ class Windows(
             val simple = check32Bit(log)
             if (stopReport != null) return@play simple
         }
+        val added = addRedistributables(folder, file, libraries, log, onProgress)
+        // Looking through a large game takes a while, and the player may have stopped it meanwhile.
+        if (stopReport != null) return@play added ?: ProgramRun(null, 0, "")
         // Some games start through a small program that hands over to the real one.
         run(Step("game", DAY_SECONDS, path, folder = File(games, "$GAME_FOLDER/$program").parentFile!!, graphics = true, debug = GAME_DEBUG), log) {
             runningPrograms().any(::isPlayersProgram)
         }
+    }
+
+    /** Returns the last installer that ran. One that has run stays noted in the Windows folder and does not run again. */
+    private fun addRedistributables(folder: File, file: File, libraries: Set<String>, log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
+        val arch = LibraryCheck.read(file)?.arch ?: return null
+        fun missing() = LibraryCheck.missing(file, ::librariesOf) + (libraries - librariesOf(arch))
+        val missing = missing()
+        if (missing.isEmpty()) return null
+        log.append("not in Windows or beside the game: ${missing.joinToString()}\n")
+        val done = if (installed.exists()) installed.readLines().toSet() else emptySet()
+        var last: ProgramRun? = null
+        for ((kind, installer) in Redistributable.find(folder, missing, arch)) {
+            val note = "${installer.length()} ${installer.path}"
+            if (note in done || stopReport != null) continue
+            onProgress(PlayState.Adding(kind))
+            val path = "$GAME_DRIVE\\$GAME_FOLDER\\${installer.relativeTo(folder).path.replace('/', '\\')}"
+            val command = if (installer.extension.equals("msi", ignoreCase = true)) arrayOf("msiexec.exe", "/i", path, "/qn") else arrayOf(path, *kind.quiet)
+            last = run(Step("$kind for the game", REDISTRIBUTABLE_SECONDS, *command), log)
+            if (last.exitCode == null) stopAll()
+            if (stopReport == null) installed.appendText("$note\n")
+        }
+        if (last != null) log.append("still missing: ${missing().joinToString().ifEmpty { "nothing" }}\n")
+        onProgress(PlayState.Starting)
+        return last
+    }
+
+    /** The names of the libraries that programs for [arch] find in Windows, in small letters. */
+    private fun librariesOf(arch: CpuArch): Set<String> {
+        val is32 = arch == CpuArch.X86
+        val places = listOf(File(wine, if (is32) "lib/wine/i386-windows" else "lib/wine/aarch64-windows"), File(drive, "drive_c/windows/${if (is32) "syswow64" else "system32"}"))
+        // Here lie those that programs ask for together with a version.
+        val versioned = File(drive, "drive_c/windows/winsxs").listFiles().orEmpty().filter { it.name.startsWith(if (is32) "x86" else "amd64", ignoreCase = true) }
+        return (places + versioned).flatMapTo(mutableSetOf()) { it.list().orEmpty().map(String::lowercase) }
     }
 
     private fun play(onProgress: (PlayState) -> Unit, program: (StringBuilder) -> ProgramRun): PlayState.Ended = synchronized(oneAtATime) {
@@ -146,14 +193,16 @@ class Windows(
                 val mode = options.screenMode(context)
                 log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${options.speedLimit} pictures per second\n")
                 if (options != PlayOptions()) log.append("options: ${options.toJson()}\n")
-                if (auto.isNotEmpty()) log.append("set for its engine: ${auto.joinToString()}\n")
+                if (auto.isNotEmpty()) log.append("set by the app: ${auto.joinToString()}\n")
                 onProgress(PlayState.Starting)
                 val before = Screen.frames()
                 last = program(log)
                 log.append("pictures shown: ${Screen.frames() - before}\n")
             }
             stopReport?.let { log.append("stopped by the player, before that:\n").append(it) }
-            PlayState.Ended(ProgramRun(last.exitCode, last.milliseconds, log.toString()).judge() is EngineTest.Passed, log.toString())
+            PlayState.Ended(
+                ProgramRun(last.exitCode, last.milliseconds, log.toString()).judge() is EngineTest.Passed, log.toString(), LogReader.read(last.output),
+            )
         } catch (e: IOException) {
             PlayState.Ended(false, "$log${e.stackTraceToString()}")
         } finally {
@@ -368,9 +417,15 @@ class Windows(
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // Web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +
-            if (graphics) (DIRECTX_LIBRARIES + GAMEPAD_LIBRARIES).joinToString(",", ";", "=n") else "",
+            if (graphics) layers() else "",
         // The player's options are for games. The app's own checks always run the same way.
     ) + (if (graphics) options.environment(auto) else PlayOptions().environment()) + extraSettings()
+
+    /** Which libraries for graphics and controllers are the app's own ones, and which are Wine's. */
+    private fun layers(): String {
+        val (own, wines) = DIRECTX_LIBRARIES.partition { AutoSetting.OTHER_LAYER !in auto || it.startsWith("d3d12") }
+        return (own + GAMEPAD_LIBRARIES).joinToString(",", ";", "=n") + if (wines.isEmpty()) "" else wines.joinToString(",", ";", "=b")
+    }
 
     /** For finding faults: lines like WINEDEBUG=+seh in this file are added to, or replace, the ones above. */
     private fun extraSettings(): Map<String, String> {
@@ -454,6 +509,9 @@ class Windows(
 
         const val WINDOWS_SECONDS = 8L
 
+        /** For one installer that came with a game. */
+        const val REDISTRIBUTABLE_SECONDS = 180L
+
         /** The program gives each need 25 seconds at most, and nearly all end much sooner. */
         const val NEEDS_SECONDS = 240L
 
@@ -509,11 +567,17 @@ sealed interface PlayState {
 
     data object MakingWindows : PlayState
 
+    /** Runs an installer that came with the game. */
+    data class Adding(val part: Redistributable) : PlayState
+
     data object Starting : PlayState
+
+    /** The game ended too early, and starts again in another way. */
+    data object Retrying : PlayState
 
     /** Takes some seconds, because the log then says what the program was doing. */
     data object Stopping : PlayState
 
     /** [passed] is only true for the app's own test programs. */
-    data class Ended(val passed: Boolean, val log: String) : PlayState
+    data class Ended(val passed: Boolean, val log: String, val findings: LogFindings? = null, val retried: Boolean = false) : PlayState
 }

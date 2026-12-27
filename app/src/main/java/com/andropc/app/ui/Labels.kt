@@ -6,12 +6,15 @@ import androidx.compose.ui.res.stringResource
 import com.andropc.app.R
 import com.andropc.app.device.DeviceProblem
 import com.andropc.app.device.DeviceVerdict
+import com.andropc.app.library.Game
 import com.andropc.app.library.GameEngine
 import com.andropc.app.library.GraphicsApi
 import com.andropc.app.pe.CpuArch
 import com.andropc.app.plan.GameKind
 import com.andropc.app.plan.Need
 import com.andropc.app.plan.PlanWarning
+import com.andropc.app.plan.Problem
+import com.andropc.app.plan.Redistributable
 import com.andropc.app.play.AutoSetting
 
 val CpuArch.label: Int
@@ -54,7 +57,30 @@ val AutoSetting.label: Int
         AutoSetting.KEYBOARD -> R.string.auto_keyboard
         AutoSetting.TOUCH -> R.string.auto_touch
         AutoSetting.DIRECTX -> R.string.auto_directx
+        AutoSetting.CAREFUL -> R.string.auto_careful
+        AutoSetting.OTHER_LAYER -> R.string.auto_layer
     }
+
+/** Product names, the same in every language. */
+val Redistributable.label: String
+    get() = when (this) {
+        Redistributable.VISUAL_CPP -> "Visual C++"
+        Redistributable.PHYSX -> "PhysX"
+        Redistributable.OPENAL -> "OpenAL"
+        Redistributable.DIRECTX -> "DirectX"
+    }
+
+@Composable
+fun Problem.text(): String = when (this) {
+    is Problem.MissingLibraries -> stringResource(R.string.problem_libraries, names.joinToString())
+    is Problem.MissingFunction -> stringResource(R.string.problem_function, name)
+    is Problem.NoGraphics -> stringResource(R.string.problem_graphics)
+    is Problem.Crash -> program?.let { stringResource(R.string.problem_crash, it) } ?: stringResource(R.string.problem_crash_unknown)
+}
+
+/** Above what [AutoSetting]s do for a game. */
+@Composable
+fun autoTitle(game: Game) = game.scan.engine?.let { stringResource(R.string.auto_title, it.label) } ?: stringResource(R.string.auto_title_unknown)
 
 val PlanWarning.label: Int
     @StringRes get() = when (this) {

@@ -92,7 +92,7 @@ private enum class GameDialog { PROGRAM, RENAME, REMOVE }
 
 @Composable
 fun GameScreen(
-    game: Game, cover: Cover?, played: Played?, options: PlayOptions, ownOptions: Boolean,
+    game: Game, cover: Cover?, played: Played?, options: PlayOptions, ownOptions: Boolean, auto: Set<AutoSetting>,
     device: DeviceReport?, busy: Boolean, actions: GameActions,
 ) {
     var dialog by rememberSaveable { mutableStateOf<GameDialog?>(null) }
@@ -105,14 +105,14 @@ fun GameScreen(
                     Art(game, cover, plan, busy, actions, { dialog = it }, Modifier.fillMaxSize())
                 }
                 Column(Modifier.weight(0.56f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp), Arrangement.spacedBy(14.dp)) {
-                    Details(game, played, options, ownOptions, plan, busy, { play(game) }, actions) { dialog = GameDialog.PROGRAM }
+                    Details(game, played, options, ownOptions, auto, plan, busy, { play(game) }, actions) { dialog = GameDialog.PROGRAM }
                 }
             }
         } else {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 Art(game, cover, plan, busy, actions, { dialog = it }, Modifier.fillMaxWidth().height(300.dp))
                 Column(Modifier.padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 24.dp), Arrangement.spacedBy(14.dp)) {
-                    Details(game, played, options, ownOptions, plan, busy, { play(game) }, actions) { dialog = GameDialog.PROGRAM }
+                    Details(game, played, options, ownOptions, auto, plan, busy, { play(game) }, actions) { dialog = GameDialog.PROGRAM }
                 }
             }
         }
@@ -174,7 +174,7 @@ private fun RoundButton(icon: Int, name: String, enabled: Boolean = true, onClic
 
 @Composable
 private fun Details(
-    game: Game, played: Played?, options: PlayOptions, ownOptions: Boolean, plan: LaunchPlan?, busy: Boolean,
+    game: Game, played: Played?, options: PlayOptions, ownOptions: Boolean, auto: Set<AutoSetting>, plan: LaunchPlan?, busy: Boolean,
     onPlay: () -> Unit, actions: GameActions, onProgram: () -> Unit,
 ) {
     MainButton(stringResource(R.string.play), Modifier.fillMaxWidth(), R.drawable.ic_play, plan?.canStart == true, onPlay)
@@ -191,8 +191,8 @@ private fun Details(
     }
     val source = when {
         ownOptions -> stringResource(R.string.own_short)
-        AutoSetting.of(game.scan).none { it.worksWith(options) } -> stringResource(R.string.general_short)
-        else -> stringResource(R.string.auto_title, game.scan.engine!!.label)
+        auto.none { it.worksWith(options) } -> stringResource(R.string.general_short)
+        else -> autoTitle(game)
     }
     Panel {
         LinkRow(

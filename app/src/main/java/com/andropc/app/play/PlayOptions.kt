@@ -113,9 +113,12 @@ data class PlayOptions(
     fun environment(auto: Set<AutoSetting> = emptySet()): Map<String, String> = buildMap {
         putAll(
             when (translation) {
-                Translation.SAFE -> TranslationDetails(2, 2, 0, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true)
-                Translation.BALANCED ->
-                    if (AutoSetting.MADE_CODE in auto) TranslationDetails(memoryOrder = 1, blocks = 0) else TranslationDetails()
+                Translation.SAFE -> safeDetails
+                Translation.BALANCED -> when {
+                    AutoSetting.CAREFUL in auto -> safeDetails
+                    AutoSetting.MADE_CODE in auto -> TranslationDetails(memoryOrder = 1, blocks = 0)
+                    else -> TranslationDetails()
+                }
                 Translation.FAST -> TranslationDetails(flags = 0)
                 Translation.OWN -> details
             }.environment(),
@@ -218,6 +221,8 @@ data class PlayOptions(
 
         private inline fun <reified T : Enum<T>> JSONObject.choice(key: String, usual: T): T =
             enumValues<T>().find { it.name == optString(key) } ?: usual
+
+        private val safeDetails = TranslationDetails(2, 2, 0, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true)
 
         private val extraLine = Regex("""\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)""")
 

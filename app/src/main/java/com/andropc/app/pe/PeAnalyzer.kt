@@ -15,6 +15,8 @@ data class PeInfo(
     val isDotNet: Boolean,
     /** Lower-case names of the DLLs the file imports, delay-loaded ones included. */
     val imports: Set<String>,
+    /** Those of [imports] that the file only loads when it uses them, so it starts without them. */
+    val delayed: Set<String> = emptySet(),
 )
 
 /** Reads the headers and import tables of a Windows EXE or DLL. */
@@ -31,20 +33,21 @@ object PeAnalyzer {
         val program = open(channel)
         val image = program.image
         val imports = linkedSetOf<String>()
+        val delayed = linkedSetOf<String>()
         // Packed or protected games can have broken import tables; keep what was readable.
         try {
             image.readNames(program.directory(DIR_IMPORT), 20, imports) { it.uint(12) }
         } catch (_: IOException) {
         }
         try {
-            image.readNames(program.directory(DIR_DELAY_IMPORT), 32, imports) {
+            image.readNames(program.directory(DIR_DELAY_IMPORT), 32, delayed) {
                 val name = it.uint(4)
                 val usesRva = it.getInt(0) and 1 == 1
                 if (usesRva || name == 0L) name else name - program.imageBase
             }
         } catch (_: IOException) {
         }
-        return PeInfo(program.arch, isDotNet = program.directory(DIR_CLR) != 0L, imports = imports)
+        return PeInfo(program.arch, isDotNet = program.directory(DIR_CLR) != 0L, imports = imports + delayed, delayed = delayed - imports)
     }
 
     /** The program's icon as an .ico file, or null when it has none. */

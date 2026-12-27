@@ -22,6 +22,8 @@ import com.andropc.app.engine.Windows
 import com.andropc.app.library.Cover
 import com.andropc.app.library.Covers
 import com.andropc.app.library.Game
+import com.andropc.app.plan.LibraryCheck
+import com.andropc.app.plan.Redistributable
 import com.andropc.app.ui.PlayScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,7 +82,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private val history = PlayHistory(app)
     private var gameId: String? = null
     private var auto = emptySet<AutoSetting>()
-    private lateinit var windows: Windows
+    private val learned = LearnedStore(app)
+    @Volatile private lateinit var windows: Windows
     private val mutableState = MutableStateFlow<PlayState>(PlayState.Starting)
     val state: StateFlow<PlayState> = mutableState
     private val mutableOptions = MutableStateFlow(PlayOptions())
@@ -92,6 +95,10 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 
     /** How fast this session was so far. */
     val speed = SessionSpeed()
+
+    /** How many pictures the app had shown when the game was started. */
+    private val mutableBefore = MutableStateFlow(Screen.frames())
+    val framesBefore: StateFlow<Int> = mutableBefore
     private var savedSeconds = 0
     private var started = false
 
@@ -106,11 +113,42 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val show = { state: PlayState -> mutableState.update { if (it is PlayState.Stopping) it else state } }
             val end = runInterruptible {
-                if (folder != null && program != null) windows.play(File(folder), program, show) else windows.needsTest(show, NeedsStore(getApplication())::write)
+                if (folder != null && program != null) play(File(folder), program, show) else windows.needsTest(show, NeedsStore(getApplication())::write)
             }
             Log.i("AndroPC", "ended: ${end.passed}\n${end.log}")
             saveTime()
             mutableState.value = end
+        }
+    }
+
+    /** Starts the game, and again in other ways while it ends too early for a reason that the app knows an answer to. */
+    private fun play(folder: File, program: String, show: (PlayState) -> Unit): PlayState.Ended {
+        var attempt = Attempt(gameId?.let(learned::of).orEmpty())
+        val earlier = StringBuilder()
+        windows = Windows(getApplication(), options.value, auto + attempt.auto)
+        while (true) {
+            mutableBefore.value = Screen.frames()
+            val secondsBefore = speed.seconds
+            val end = windows.play(folder, program, attempt.libraries, show)
+            val result = end.copy(log = "$earlier${end.log}", retried = earlier.isNotEmpty())
+            val works = speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS
+            if (works) gameId?.let { learned.save(it, attempt.auto) }
+            if (works || state.value is PlayState.Stopping) return result
+            val next = Recovery.next(end.findings?.problem, attempt, options.value) { names ->
+                val arch = LibraryCheck.read(File(folder, program))?.arch
+                arch != null && Redistributable.find(folder, names, arch).isNotEmpty()
+            }
+            if (next == null) {
+                // What was learned does not help any more, or never did. A short game without a problem says nothing about that.
+                if (end.findings?.problem != null) gameId?.let(learned::forget)
+                return result
+            }
+            earlier.append(end.log).append("== it ended too early: ${end.findings?.problem}. Next try: $next\n")
+            attempt = next
+            windows = Windows(getApplication(), options.value, auto + attempt.auto)
+            // From here on, [stop] reaches the new one.
+            if (state.value is PlayState.Stopping) return result
+            show(PlayState.Retrying)
         }
     }
 

@@ -8,6 +8,8 @@ An Android app for running Windows PC games. The app is written from scratch; th
 
 > **Early development.** The first game, GTA IV (32-bit, DirectX 9), starts and can be played on a Galaxy S24 Ultra. The first 64-bit game with DirectX 12, Red Dead Redemption, starts and can be played on that phone since 0.6.2.
 
+The goal is an app that runs PC games in general, not a list of them. [Architecture and goal](docs/ARCHITECTURE.md) says how, in which order, and what stays out of reach.
+
 ## Status: 0.6.2
 
 | Part | State |

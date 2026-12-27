@@ -54,7 +54,8 @@ class AutoSettingTest {
         assertEquals("gl2", chosen.environment(everything)["RENPY_RENDERER"])
         assertEquals("angle2", PlayOptions().environment(everything)["RENPY_RENDERER"])
         assertFalse("RENPY_RENDERER" in PlayOptions().environment())
-        assertEquals(listOf(AutoSetting.MADE_CODE, AutoSetting.KEYBOARD), everything.filter { it.worksWith(chosen) })
+        val replaced = listOf(AutoSetting.FLAT_PICTURES, AutoSetting.TOUCH, AutoSetting.DIRECTX)
+        assertEquals(replaced, AutoSetting.entries.filterNot { it.worksWith(chosen) })
         val suited = PlayOptions().suitedTo(of(GameEngine.RENPY))
         assertEquals(of(GameEngine.RENPY), of(GameEngine.RENPY).filter { it.worksWith(suited) }.toSet())
         for (translation in listOf(Translation.SAFE, Translation.FAST, Translation.OWN)) {
