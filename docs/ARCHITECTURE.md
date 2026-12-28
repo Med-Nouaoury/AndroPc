@@ -124,7 +124,12 @@ The options of the DirectX layers go through a file, `C:\windows\playcrest-dxvk.
 | Library coverage | Which functions that games ask for are missing in Wine, from the files alone | Next |
 | **Measure** in the app | How fast the engine is without a game: translated code, drawing commands, the graphics chip and memory, for 32 and 64 bits. Work on speed is judged by these numbers first | Built. Not yet run on a phone |
 | One game for each engine | That the layers work together | After those |
+| New heavy games, one at a time | That a game nobody prepared for runs well. God of War is the first | Now |
 | Random sample | The number for the goal | Before each larger version |
+
+**The first public version** comes after three new heavy games in a row that run well on the first try: started with Play and no settings, at least 30 real pictures per second in nine of ten seconds, the right picture and sound, working controls, and no crash. A game that needed a fix does not count, and the next one has to be new again. Three games show that the version is ready for others to try. They do not show the 90%, which still needs the random sample.
+
+One gap stands in the way: the app learns the speed of a game while it is played, but changes the picture only at the next start. For a first try it has to do that during the first session.
 
 ## Order
 
