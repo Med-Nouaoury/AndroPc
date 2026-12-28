@@ -14,7 +14,7 @@ import java.io.IOException
  * judged from real sessions, without a cable, which would charge the phone and warm it.
  */
 class SessionRecorder(private val context: Context) {
-    private val folder = File(context.filesDir, "sessions")
+    private val folder = File(context.filesDir, FOLDER)
     private val start = System.currentTimeMillis()
     private val lines = StringBuilder()
     private var seconds = 0
@@ -22,6 +22,9 @@ class SessionRecorder(private val context: Context) {
     private var unpluggedPictures = 0L
     private var energy = 0.0
     private var headroom = Float.NaN
+
+    /** What this session was played with, for the first line of its file. */
+    var about = ""
 
     @Synchronized
     fun add(numbers: Numbers, orders: Orders) {
@@ -53,13 +56,17 @@ class SessionRecorder(private val context: Context) {
         try {
             folder.mkdirs()
             val file = File(folder, "$start-$gameId.csv")
-            if (!file.exists()) file.writeText("$COLUMNS\n")
+            if (!file.exists()) file.writeText("# ${about.replace('\n', ' ')}\n$COLUMNS\n")
             file.appendText(lines.toString())
             lines.clear()
             folder.listFiles().orEmpty().sortedByDescending { it.name }.drop(KEPT).forEach { it.delete() }
         } catch (e: IOException) {
             Log.w("AndroPC", "the session was not written down", e)
         }
+    }
+
+    @Synchronized
+    fun logPower() {
         if (unplugged >= 60) Log.i("AndroPC", "power: %.1f W, %.0f mJ for a picture".format(java.util.Locale.ROOT, energy / unplugged, 1000 * energy / unpluggedPictures))
     }
 
@@ -79,9 +86,10 @@ class SessionRecorder(private val context: Context) {
         return amperes * volts / 1000
     }
 
-    private companion object {
-        const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics,fetched"
-        const val KEPT = 30
+    companion object {
+        const val FOLDER = "sessions"
+        private const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics,fetched"
+        private const val KEPT = 30
     }
 }
 

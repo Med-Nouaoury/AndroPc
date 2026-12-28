@@ -69,6 +69,7 @@ import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.PlayActivity
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Played
+import com.andropc.app.play.SessionReport
 import java.io.File
 
 /** File paths read left to right in every language, but line up with the rest of the page. */
@@ -199,6 +200,12 @@ private fun Details(
             R.drawable.ic_settings, stringResource(R.string.game_settings),
             "$source · ${optionsSummary(options)}", onClick = actions.onSettings,
         )
+        val context = LocalContext.current
+        if (remember(game.id, played) { SessionReport.exists(context, game.id) }) {
+            LinkRow(R.drawable.ic_share, stringResource(R.string.share_last), stringResource(R.string.share_last_about)) {
+                SessionReport.share(context, game.id, game.title)
+            }
+        }
     }
     if (!plan?.warnings.isNullOrEmpty()) {
         Panel(title = stringResource(R.string.section_warnings)) {

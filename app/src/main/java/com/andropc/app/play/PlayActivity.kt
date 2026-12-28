@@ -187,6 +187,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         this.auto = auto
         val options = store.forGame(game, auto)
         mutableOptions.value = if (setup) options.forSetup() else options
+        val app = getApplication<Application>()
+        val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName
+        recorder.about = "app $version, ${mutableOptions.value}, automatic $auto, learned ${game?.let(learned::of).orEmpty()}"
         windows = Windows(getApplication(), mutableOptions.value, auto)
         if (game != null) viewModelScope.launch(Dispatchers.IO) { mutableCover.value = Covers(getApplication()).load(game) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -304,7 +307,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     fun count(numbers: Numbers) {
         speed.add(numbers.pictures, numbers.gpu)
         recorder.add(numbers, Live.orders)
-        // Now and then, because Android may end the app without asking.
+        // Often, because Android may end the app without asking, and the last seconds then tell why.
+        if (speed.seconds % 10 == 0) gameId?.let(recorder::save)
         if (speed.seconds - savedSeconds >= 60) {
             saveTime()
             learn()
@@ -317,8 +321,16 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         if (seconds > 0) gameId?.let {
             history.add(it, seconds.toLong(), speed.average)
             recorder.save(it)
+            recorder.logPower()
         }
         savedSeconds += seconds
+    }
+
+    /** Lets the player send how this session went. Null when there is nothing to tell. */
+    fun sharing(title: String?): ((Context) -> Unit)? {
+        val id = gameId ?: return null
+        if (title == null || speed.seconds == 0) return null
+        return { SessionReport.share(it, id, title) }
     }
 
     /** The program ends, and [start] then reports it. */

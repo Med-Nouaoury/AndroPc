@@ -132,7 +132,7 @@ fun PlayScreen(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (end != null) {
             BackHandler(onBack = onClose)
-            Ended(end, title, measures, cover, model.speed, onClose)
+            Ended(end, title, measures, cover, model.speed, model.sharing(title), onClose)
             return@Box
         }
         BackHandler { model.menu.value = !menu }
@@ -322,7 +322,8 @@ private fun Reason(end: PlayState.Ended) {
 }
 
 @Composable
-private fun Ended(end: PlayState.Ended, title: String?, measures: Boolean, cover: Cover?, speed: SessionSpeed, onClose: () -> Unit) {
+private fun Ended(end: PlayState.Ended, title: String?, measures: Boolean, cover: Cover?, speed: SessionSpeed, onShare: ((Context) -> Unit)?, onClose: () -> Unit) {
+    val context = LocalContext.current
     val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
     // The measured numbers are nowhere else.
     var showLog by rememberSaveable { mutableStateOf(measures) }
@@ -378,7 +379,8 @@ private fun Ended(end: PlayState.Ended, title: String?, measures: Boolean, cover
         }
         Row(Modifier.widthIn(max = 640.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
             MainButton(stringResource(R.string.close), Modifier.weight(1f), onClick = onClose)
-            SideButton(stringResource(R.string.engine_copy_log)) { clipboard.setPrimaryClip(ClipData.newPlainText("Playcrest", end.log)) }
+            if (onShare != null && !showLog) SideButton(stringResource(R.string.share_result), icon = R.drawable.ic_share) { onShare(context) }
+            else SideButton(stringResource(R.string.engine_copy_log)) { clipboard.setPrimaryClip(ClipData.newPlainText("Playcrest", end.log)) }
             SideButton(stringResource(if (showLog) R.string.hide_log else R.string.show_log)) { showLog = !showLog }
         }
     }

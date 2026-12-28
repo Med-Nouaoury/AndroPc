@@ -230,6 +230,8 @@ Playcrest is only better than another emulator where this says so, whoever wins:
 | New heavy games, one at a time | That a game nobody prepared for runs well. God of War is the first | Now |
 | Random sample | The number for the goal | Before each larger version |
 
+**Measuring belongs to play, not before it.** Trying one change after the other on a phone takes most of the time of development, and repeated starts fill the phone's memory, which falsifies the next one. So changes are made and tested on the computer, several go into one build, and the app itself records every session. Its page for a game can send the last one as a short text (`play/SessionReport.kt`): speed, heat, power and memory for every minute, the last seconds, and why Android ended the app if it did. That needs no cable, and nothing leaves the phone unless the player sends it.
+
 **The first public version** comes after three new heavy games in a row that run well on the first try: started with Play and no settings, at least 30 real pictures per second in nine of ten seconds, the right picture and sound, working controls, and no crash. A game that needed a fix does not count, and the next one has to be new again. Three games show that the version is ready for others to try. They do not show the 90%, which still needs the random sample.
 
 For a first try the app has to react during the first session. The conductor does that for the speed limit and the shading. The size of the picture still changes only at the next start.

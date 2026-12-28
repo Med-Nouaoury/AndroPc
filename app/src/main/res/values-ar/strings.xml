@@ -85,6 +85,9 @@
     <string name="engine_passed">المحرك يعمل: اشتغل برنامج حاسوب على هذا الهاتف في %1$d مللي ثانية.</string>
     <string name="engine_failed">لم يكتمل البرنامج بشكل صحيح. انسخ السجل لمعرفة السبب.</string>
     <string name="engine_copy_log">نسخ السجل</string>
+    <string name="share_result">إرسال النتيجة</string>
+    <string name="share_last">إرسال نتيجة آخر لعب</string>
+    <string name="share_last_about">السرعة والحرارة والذاكرة في آخر مرة لعبت، كنص. أنت تختار أين ترسله.</string>
     <string name="engine_installing">فك ملفات Windows، لمرة واحدة فقط: %1$d%%</string>
     <string name="windows_title">برامج Windows</string>
     <string name="windows_intro">يشغّل برنامجي Windows صغيرين: واحد من 32 بت مثل GTA IV، وواحد من 64 بت مثل الألعاب الحديثة. أول مرة تحتاج نحو 2 جيجابايت من المساحة وقد تستغرق بضع دقائق.</string>
