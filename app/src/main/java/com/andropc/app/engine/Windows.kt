@@ -49,6 +49,9 @@ class Windows(
     /** Holds 1 when 32-bit programs work with errors for division by zero, otherwise 0. */
     private val division = File(drive, "andropc-division")
 
+    /** Only there when the newer translator for 64-bit programs did not work on this phone. See [chooseTranslator]. */
+    private val needsOlder = File(drive, "playcrest-older-translator")
+
     /** Holds the version of the app that filled [drive] with its DirectX and controller libraries. */
     private val libraries = File(drive, "andropc-libraries")
 
@@ -119,7 +122,21 @@ class Windows(
             if (stopReport != null) return@play ProgramRun(null, 0, "")
             run(Step("speed, $bits bits", SPEED_SECONDS, context.unpackAsset("engine/$name", File(home, name)).path, graphics = true), log)
         }
-        runs.find { it.judge() !is EngineTest.Passed } ?: runs.last()
+        runs.find { it.judge() !is EngineTest.Passed } ?: keepsCode(log)
+    }
+
+    /** How fast new code of a game gets to run: without the kept one, while it is kept, and at the start after that. */
+    private fun keepsCode(log: StringBuilder): ProgramRun {
+        val program = File(home, "speedtest64.exe").path
+        val kept = File(drive, "drive_c/$CODE_FOLDER-test")
+        kept.deleteRecursively()
+        val keep = mapOf("FEX_DISKCACHE" to "1", "FEX_APP_CACHE_LOCATION" to windowsPath("$CODE_FOLDER-test") + "\\")
+        val runs = listOf("not kept" to mapOf("FEX_DISKCACHE" to "0"), "kept" to keep, "started again" to keep).map { (name, extra) ->
+            if (stopReport != null) return ProgramRun(null, 0, "")
+            run(Step("speed of new code, $name", 30, program, "code", extra = extra), log)
+        }
+        kept.deleteRecursively()
+        return runs.find { it.judge() !is EngineTest.Passed } ?: runs.last()
     }
 
     private fun graphics(need: Need, log: StringBuilder, program: String, vararg arguments: String): ProgramRun {
@@ -252,6 +269,7 @@ class Windows(
                 stopAll()
                 playLibraries.forEach { (name, library) -> link(name, File(programs, library)) }
                 addLibraries(log, onProgress)
+                trimCode()
                 // Named in engine/gamepad/gamepad.c.
                 Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
                 Live.connect(live)
@@ -332,6 +350,7 @@ class Windows(
             for (name in context.assets.list("layers/$bits").orEmpty()) context.unpackAsset("layers/$bits/$name", File(target, name))
             for (name in GAMEPAD_LIBRARIES) context.unpackAsset("engine/$gamepad", File(target, "$name.dll"))
         }
+        chooseTranslator(log)
         // VKD3D-Proton keeps finished shaders here, see environment(). Otherwise it writes into the game's folder.
         File(drive, "drive_c/$SHADER_FOLDER").mkdirs()
         link(File(drive, DOTNET_FOLDER), dotnet)
@@ -343,6 +362,26 @@ class Windows(
         }
         // Otherwise it is tried again the next time. Many games need neither videos nor .NET.
         if (added) libraries.writeText(version)
+    }
+
+    /**
+     * FEX has a newer version, which keeps translated code for the next start, and an older one that has run on more phones.
+     * The newer one is used wherever it runs a small program, also with the code that it kept from the first time.
+     */
+    private fun chooseTranslator(log: StringBuilder) {
+        needsOlder.delete()
+        for (name in listOf(TRANSLATOR, OLDER_TRANSLATOR)) File(wine, "lib/wine/aarch64-windows/$name").copyTo(File(drive, "drive_c/windows/system32/$name"), true)
+        if ((1..2).all { check64Bit(log).judge() is EngineTest.Passed } || stopReport != null) return
+        needsOlder.writeText("")
+        log.append("the newer translator for 64-bit programs does not work here, so the older one is used\n")
+        check64Bit(log)
+    }
+
+    /** FEX keeps nothing new once a file is full. So all is removed then, and the games played now fill it again. */
+    private fun trimCode() {
+        val folder = keptCode(context)
+        if (folder.walk().sumOf { if (it.isFile) it.length() else 0 } > CODE_BYTES * 9 / 10) folder.deleteRecursively()
+        folder.mkdirs()
     }
 
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
@@ -382,6 +421,7 @@ class Windows(
         val graphics: Boolean = false,
         val debug: String = "",
         val dotnet: Boolean = true,
+        val extra: Map<String, String> = emptyMap(),
     )
 
     private fun run(step: Step, log: StringBuilder, othersRun: () -> Boolean = { false }): ProgramRun {
@@ -390,7 +430,7 @@ class Windows(
         val run = ProgramRun.start(
             listOf(File(unix, "wine").path) + step.command, step.folder,
             // Wine turns PWD into the program's folder. Without it, links on the way there are lost.
-            environment(step.graphics, step.debug, step.dotnet) + ("PWD" to step.folder.path), step.timeoutSeconds,
+            environment(step.graphics, step.debug, step.dotnet) + step.extra + ("PWD" to step.folder.path), step.timeoutSeconds,
             newPipe(), othersRun,
         )
         log.append("== ${step.name}: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n")
@@ -469,7 +509,11 @@ class Windows(
         "FONTCONFIG_FILE" to File(wine, "fonts.conf").path,
         // Which translators run 32-bit and 64-bit programs.
         "HODLL" to "wowbox64.dll",
-        "HODLL64" to "libarm64ecfex.dll",
+        "HODLL64" to if (needsOlder.exists() || AutoSetting.OTHER_TRANSLATOR in auto) OLDER_TRANSLATOR else TRANSLATOR,
+        // The older one does not know these. The newer one checks every piece of kept code against the program.
+        "FEX_DISKCACHE" to if (drive.usableSpace > 2 * CODE_BYTES) "1" else "0",
+        "FEX_DISKCACHEMAXFILESIZE" to "$CODE_BYTES",
+        "FEX_APP_CACHE_LOCATION" to windowsPath(CODE_FOLDER) + "\\",
         // Programs expect an error when they divide by zero; ARM processors just answer 0.
         "BOX64_DYNAREC_DIV0" to if (division.exists()) division.readText() else "0",
         // Read by engine/win32u/screen.c. All programs have to agree on it.
@@ -490,7 +534,7 @@ class Windows(
         "DRAW_USE_LLVM" to "false",
         "DXVK_LOG_LEVEL" to "info",
         "DXVK_LOG_PATH" to "none",
-        "VKD3D_SHADER_CACHE_PATH" to "C:\\${SHADER_FOLDER.replace('/', '\\')}",
+        "VKD3D_SHADER_CACHE_PATH" to windowsPath(SHADER_FOLDER),
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // Web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +
@@ -498,11 +542,14 @@ class Windows(
         // The player's options are for games. The app's own checks always run the same way.
     ) + (if (graphics) options.environment(auto) + ("DXVK_CONFIG_FILE" to graphicsConfig()) else PlayOptions().environment()) + extraSettings()
 
+    /** [path] is on drive C. */
+    private fun windowsPath(path: String) = "C:\\" + path.replace('/', '\\')
+
     /** Writes the options of the DirectX layers down, and returns where programs find them. */
     private fun graphicsConfig(): String {
         val lines = options.graphicsConfig(phoneMemory, Runtime.getRuntime().availableProcessors())
         File(drive, "drive_c/$GRAPHICS_CONFIG").writeText(lines.joinToString("\n", postfix = "\n"))
-        return "C:\\${GRAPHICS_CONFIG.replace('/', '\\')}"
+        return windowsPath(GRAPHICS_CONFIG)
     }
 
     /** Which libraries for graphics and controllers are the app's own ones, and which are Wine's. */
@@ -585,6 +632,9 @@ class Windows(
     companion object {
         fun driveC(context: Context) = File(context.filesDir, "windows/drive_c")
 
+        /** What FEX has translated of 64-bit programs. */
+        fun keptCode(context: Context) = File(driveC(context), CODE_FOLDER)
+
         /** All programs share one Windows folder and end together. */
         private val oneAtATime = Any()
 
@@ -633,6 +683,12 @@ class Windows(
 
         /** On drive C. */
         private const val SHADER_FOLDER = "windows/playcrest-shaders"
+        private const val CODE_FOLDER = "windows/playcrest-code"
+        private const val CODE_BYTES = 1L shl 30
+
+        /** See engine/fex.py. */
+        private const val TRANSLATOR = "libarm64ecfex.dll"
+        private const val OLDER_TRANSLATOR = "libarm64ecfex-2608.dll"
 
         /** On drive C. */
         private const val GRAPHICS_CONFIG = "windows/playcrest-dxvk.conf"

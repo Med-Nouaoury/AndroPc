@@ -14,15 +14,15 @@ object Recovery {
     /** A game that has shown pictures for this long works. If it ends then, the player or the game wanted that. */
     const val WORKS_SECONDS = 20
 
-    /** Null when nothing is left. [canInstall] tells whether the game's folder has an installer for one of the libraries. */
-    fun next(problem: Problem?, last: Attempt, options: PlayOptions, canInstall: (Set<String>) -> Boolean): Attempt? = when (problem) {
+    /** Null when nothing is left. [is64Bit]: what crashed was a 64-bit program, for which there are two translators. [canInstall] tells whether the game's folder has an installer for one of the libraries. */
+    fun next(problem: Problem?, last: Attempt, options: PlayOptions, is64Bit: Boolean, canInstall: (Set<String>) -> Boolean): Attempt? = when (problem) {
         is Problem.MissingLibraries -> {
             val new = problem.names - last.libraries
             if (new.isNotEmpty() && canInstall(new)) last.copy(libraries = last.libraries + new) else null
         }
         // DirectX 12 has no second layer.
         is Problem.NoGraphics -> if (problem.directX12) null else last.with(AutoSetting.OTHER_LAYER, options)
-        is Problem.Crash -> last.with(AutoSetting.CAREFUL, options)
+        is Problem.Crash -> last.with(AutoSetting.CAREFUL, options) ?: if (is64Bit) last.with(AutoSetting.OTHER_TRANSLATOR, options) else null
         is Problem.MissingFunction, null -> null
     }
 

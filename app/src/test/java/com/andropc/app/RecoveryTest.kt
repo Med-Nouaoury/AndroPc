@@ -15,8 +15,8 @@ import org.junit.Test
 
 class RecoveryTest {
     private val usual = Attempt()
-    private fun next(problem: Problem?, last: Attempt = usual, options: PlayOptions = PlayOptions(), canInstall: Boolean = true) =
-        Recovery.next(problem, last, options) { canInstall }
+    private fun next(problem: Problem?, last: Attempt = usual, options: PlayOptions = PlayOptions(), is64Bit: Boolean = false, canInstall: Boolean = true) =
+        Recovery.next(problem, last, options, is64Bit) { canInstall }
 
     @Test
     fun hasOneAnswerForEachReason() {
@@ -25,6 +25,18 @@ class RecoveryTest {
         assertEquals(Attempt(libraries = setOf("openal32.dll")), next(Problem.MissingLibraries(setOf("openal32.dll"))))
         for (problem in listOf(null, Problem.NoGraphics(true), Problem.MissingFunction("a.dll.B"))) assertNull(next(problem))
         assertNull(next(Problem.MissingLibraries(setOf("own.dll")), canInstall = false))
+    }
+
+    /** Only 64-bit programs have a second translator, and only after the careful way did not help or was not possible. */
+    @Test
+    fun changesTheTranslatorLast() {
+        val careful = next(Problem.Crash("a.exe"), is64Bit = true)!!
+        assertEquals(setOf(AutoSetting.CAREFUL), careful.auto)
+        val other = next(Problem.Crash("a.exe"), careful, is64Bit = true)!!
+        assertEquals(setOf(AutoSetting.CAREFUL, AutoSetting.OTHER_TRANSLATOR), other.auto)
+        assertNull(next(Problem.Crash("a.exe"), other, is64Bit = true))
+        assertNull(next(Problem.Crash("a.exe"), careful))
+        assertEquals(setOf(AutoSetting.OTHER_TRANSLATOR), next(Problem.Crash("a.exe"), options = PlayOptions(translation = Translation.FAST), is64Bit = true)!!.auto)
     }
 
     /** Whatever goes wrong, a game does not start again and again. */

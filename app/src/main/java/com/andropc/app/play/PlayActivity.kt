@@ -27,6 +27,8 @@ import com.andropc.app.library.Cover
 import com.andropc.app.library.Covers
 import com.andropc.app.library.Game
 import com.andropc.app.library.installedStore
+import com.andropc.app.pe.CpuArch
+import com.andropc.app.plan.Problem
 import com.andropc.app.plan.LibraryCheck
 import com.andropc.app.plan.Redistributable
 import com.andropc.app.ui.PlayScreen
@@ -231,7 +233,11 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures - AutoSetting.conducted + setOfNotNull(picture) + conducted) }
             }
             if (works || state.value is PlayState.Stopping) return result
-            val next = Recovery.next(end.findings?.problem, attempt, options.value) { names ->
+            val crashed = (end.findings?.problem as? Problem.Crash)?.let { it.program ?: program.substringAfterLast('/') }
+            // The game may have been started by a small program of another kind.
+            val is64Bit = crashed != null && folder.walkTopDown().maxDepth(4).find { it.name.equals(crashed, ignoreCase = true) }
+                ?.let(LibraryCheck::read)?.arch == CpuArch.X86_64
+            val next = Recovery.next(end.findings?.problem, attempt, options.value, is64Bit) { names ->
                 val arch = LibraryCheck.read(File(folder, program))?.arch
                 arch != null && Redistributable.find(folder, names, arch).isNotEmpty()
             }

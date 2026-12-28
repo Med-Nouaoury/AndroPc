@@ -66,6 +66,7 @@ val AutoSetting.label: Int
         AutoSetting.FULL_SHADING -> R.string.auto_full
         AutoSetting.MORE_PIXELS, AutoSetting.MOST_PIXELS -> R.string.auto_more
         AutoSetting.CAREFUL -> R.string.auto_careful
+        AutoSetting.OTHER_TRANSLATOR -> R.string.auto_translator
         AutoSetting.OTHER_LAYER -> R.string.auto_layer
     }
 

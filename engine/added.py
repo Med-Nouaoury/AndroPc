@@ -1,7 +1,7 @@
 """Packs what the other scripts put into build/added, which the app unpacks over the packaged Wine:
 
   app/src/main/assets/wine/added.tar.xz, and added.txt with its version
-Run: python -I engine/added.py       (after video.py, secure.py, opengl.py, win32u.py and winebus.py; wine.py calls them all)
+Run: python -I engine/added.py       (after fex.py, video.py, secure.py, opengl.py, win32u.py and winebus.py; wine.py calls them all)
 """
 import hashlib, lzma, pathlib, tarfile
 

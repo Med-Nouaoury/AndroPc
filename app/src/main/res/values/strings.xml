@@ -145,6 +145,7 @@
     <string name="auto_sizes">A short list of picture sizes in the game\'s own settings, so that it finds the right one again.</string>
     <string name="auto_careful">The slower, safer translation, because the game crashed without it.</string>
     <string name="auto_layer">Another DirectX layer, because the usual one could not draw.</string>
+    <string name="auto_translator">The older translator for 64-bit programs, because the game crashed with the newer one.</string>
     <string name="auto_pixels">Fewer pixels, drawn larger with clear edges, because the graphics chip could not keep up. Choose a resolution to change this.</string>
     <string name="auto_heavy">A smaller picture, drawn larger with clear edges, because this is a heavy game.</string>
     <string name="auto_chip">A smaller picture, drawn larger with clear edges, to suit this phone\'s graphics chip.</string>
@@ -289,9 +290,9 @@
     <string name="storage_summary">What Playcrest uses</string>
     <string name="storage_engine">Engine (Wine)</string>
     <string name="storage_windows">Windows folder, with saved games</string>
-    <string name="storage_shaders">Prepared graphics</string>
-    <string name="clear_shaders">Clear prepared graphics</string>
-    <string name="clear_shaders_about">Helps when a game shows wrong graphics after an update. Games prepare them again, and stutter a little until then. Saved games are not touched.</string>
+    <string name="storage_shaders">Prepared graphics and code</string>
+    <string name="clear_shaders">Clear prepared files</string>
+    <string name="clear_shaders_about">Helps when a game shows wrong graphics or crashes after an update. Games prepare them again, and stutter a little until then. Saved games are not touched.</string>
     <string name="language_phone">Same as the phone</string>
     <string name="about_version">Version %1$s</string>
     <string name="about_text">Plays Windows PC games on this phone. The app is written from scratch and stands on the open projects below.</string>

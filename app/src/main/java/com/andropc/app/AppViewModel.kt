@@ -190,20 +190,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun countStorage() {
         viewModelScope.launch(Dispatchers.IO) {
             val files = getApplication<Application>().filesDir
-            val use = StorageUse(sizeOf(File(files, "wine")), sizeOf(File(files, "windows")), sizeOf(shaders))
+            val use = StorageUse(sizeOf(File(files, "wine")), sizeOf(File(files, "windows")) - sizeOf(code), sizeOf(shaders) + sizeOf(code))
             mutableState.update { it.copy(storage = use) }
         }
     }
 
-    /** Games make these again while they run, and are less smooth until then. */
+    /** Both what the graphics driver and what the translator of 64-bit programs prepared. Games make it again while they run, and are less smooth until then. */
     fun clearShaders() {
         viewModelScope.launch(Dispatchers.IO) {
             shaders.deleteRecursively()
+            code.deleteRecursively()
             countStorage()
         }
     }
 
     private val shaders get() = preparedShaders(getApplication())
+    private val code get() = Windows.keptCode(getApplication())
 
     private fun sizeOf(folder: File): Long =
         folder.walkTopDown().onEnter { it == folder || !Files.isSymbolicLink(it.toPath()) }

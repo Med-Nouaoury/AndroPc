@@ -11,6 +11,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "vertex.h"
@@ -115,10 +116,37 @@ void writing12() {
 #endif
 }
 
+// Functions that differ from each other and have not run yet, as when a game reaches a new place. Translating them takes far
+// longer than running them once.
+template <unsigned N>
+__declspec(noinline) unsigned fresh(unsigned x) {
+    x = x * (2 * N + 2654435761u) + N;
+    if (x & (N % 29 + 1)) x ^= x >> (N % 13 + 3);
+    else x += N * 77;
+    for (unsigned i = 0; i < 2; i++) x = (x << (N % 7 + 1)) - (x >> (N % 11 + 9)) + i * N;
+    return x % (N + 3) ? x : ~x;
+}
+
+template <unsigned... N>
+unsigned runFresh(unsigned x, std::integer_sequence<unsigned, N...>) {
+    static unsigned (*const all[])(unsigned) = {fresh<N>...};
+    for (auto one : all) x = one(x);
+    return x;
+}
+
 volatile unsigned keepWhole;
 volatile float keepReal;
 
+void newCode() {
+    constexpr unsigned COUNT = 6000;
+    double start = now();
+    keepWhole = runFresh(unsigned(GetTickCount()), std::make_integer_sequence<unsigned, COUNT>());
+    printf("newcode=%.0f\n", COUNT / (now() - start));
+    fflush(stdout);
+}
+
 void processor() {
+    newCode();
     printf("logic=%.1f\n", rate([] { keepWhole = logic(7); }));
     printf("vectors=%.1f\n", rate([] { keepReal = vectors(0.9f); }));
     // Games hand work to threads all the time and wait for it.
@@ -262,8 +290,14 @@ private:
 
 }  // namespace
 
-int main() {
+// With an argument it only runs new code: once for each start, so that several starts can be compared.
+int main(int count, char**) {
     printf("bits=%d\n", int(sizeof(void*) * 8));
+    if (count > 1) {
+        newCode();
+        printf("result=ok\n");
+        return 0;
+    }
     processor();
     Drawing drawing;
     if (drawing.prepare()) drawing.measure();

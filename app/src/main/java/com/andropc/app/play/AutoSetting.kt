@@ -56,6 +56,9 @@ enum class AutoSetting(val steps: Int = 0) {
     /** Only after a crash: like [Translation.SAFE]. See [Recovery]. */
     CAREFUL,
 
+    /** Only after a crash that [CAREFUL] did not end: the older version of FEX, for 64-bit games. See [Recovery]. */
+    OTHER_TRANSLATOR,
+
     /** Only when DXVK cannot draw: Wine's own DirectX, on top of OpenGL. See [Recovery]. */
     OTHER_LAYER;
 
@@ -68,7 +71,7 @@ enum class AutoSetting(val steps: Int = 0) {
         DIRECTX -> options.environment(setOf(this)).let { it == options.environment() + ("RENPY_RENDERER" to "angle2") }
         HEAVY_GAME, SMALL_CHIP, FEWER_PIXELS, FEWEST_PIXELS, MORE_PIXELS, MOST_PIXELS -> options.rows == 0
         STEADY, LIGHTER, LIGHTEST, FULL_SHADING -> options.steady
-        FEW_SIZES, OTHER_LAYER -> true
+        FEW_SIZES, OTHER_TRANSLATOR, OTHER_LAYER -> true
     }
 
     companion object {
