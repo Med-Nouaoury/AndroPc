@@ -78,6 +78,14 @@ What is left is the graphics chip. During play it was 97 to 99% busy, and after 
 
 A game's threads wait for each other thousands of times per second. Wine asks a separate process, its server, each time. Newer PC kernels have a device for this (`/dev/ntsync`), but Android does not. Playcrest changes Wine so that these objects live in memory shared by all programs, and a thread calls the kernel only when it really has to sleep (`engine/quickwait.h`). On a Galaxy S24 Ultra, the same room in GTA IV went from about 31 to about 60 pictures per second, and over a run of several minutes the server's use of the processor fell from about 40% to about 2% of one core. To compare, put `ANDROPC_SLOW_WAIT=1` in the settings file described under Building.
 
+### How files are found
+
+Windows does not tell large and small letters apart in file names, but Android does. So for every name that is not there exactly as written, Wine reads the whole folder. God of War, set to an NVIDIA card, asked 570 times per second for a library that does not exist, and each time Wine read the 800 names of Windows' own folder twice. Playcrest keeps a folder's names after reading them once and reads them again only when the folder has changed (`engine/quicknames.h`). In one view of the game that took about 14% off the processor's work for a picture.
+
+### How pictures reach the screen
+
+The panel of a phone stands upright, so Android turns every picture of a game by a quarter. The display hardware cannot do that for ordinary pictures, and Android then has the graphics chip draw the whole screen once more, up to 60 times per second. Playcrest draws the picture turned already, and the display hardware does the rest, including stretching it. In the main menu of God of War that took 3 to 5% off the graphics chip's work with smooth motion on, and about 2% with it off.
+
 ## Requirements
 
 - An ARM64 phone with Android 11 or later, and an Adreno graphics chip for games. The app's phone check tells you if yours is suitable.
@@ -148,7 +156,7 @@ python -I engine/wine.py
 
 | Script | What it prepares |
 |---|---|
-| `quickwait.py` | Wine's quick waiting, from `quickwait.h`. `quickwait_test.c` checks it with many threads; run it on a phone |
+| `quickwait.py` | Wine's quick waiting, from `quickwait.h`, and its quick search for file names, from `quicknames.h`. `quickwait_test.c` and `quicknames_test.c` check them with many threads; run them on a phone |
 | `win32u.py` | Wine's screen, windows and OpenGL, from `win32u` |
 | `opengl.py`, `video.py`, `secure.py` | OpenGL, video playback and secure connections |
 | `winebus.py` | Wine's controller driver, from `winebus`. `bustest.py` builds a test of it that needs no Wine |

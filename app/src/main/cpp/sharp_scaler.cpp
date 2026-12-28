@@ -16,9 +16,10 @@ namespace {
 // One triangle that covers the whole picture.
 constexpr const char* kCorners = R"glsl(#version 310 es
 layout(location=0) out highp vec4 place;
+uniform int turn;  // quarters to the right
 void main() {
     vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;
-    place = vec4(corner, 0.0, 0.0);
+    place = vec4(turn == 1 ? vec2(corner.y, 1.0 - corner.x) : turn == 3 ? vec2(1.0 - corner.y, corner.x) : corner, 0.0, 0.0);
     gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
 }
 )glsl";
@@ -27,8 +28,14 @@ void main() {
 constexpr const char* kPlain = R"glsl(#version 300 es
 precision highp float;
 uniform sampler2D picture;
+uniform int turn;
 out vec4 color;
-void main() { color = vec4(texelFetch(picture, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }
+void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy), last = textureSize(picture, 0) - 1;
+    if (turn == 1) at = ivec2(at.y, last.y - at.x);
+    if (turn == 3) at = ivec2(last.x - at.y, at.x);
+    color = vec4(texelFetch(picture, at, 0).rgb, 1.0);
+}
 )glsl";
 
 template <typename Function>
@@ -111,8 +118,10 @@ bool SharpScaler::start() {
     glUseProgram(program_);
     glUniform1i(glGetUniformLocation(program_, "ps0"), 0);
     size_ = glGetUniformLocation(program_, "ViewportInfo");
+    turn_ = glGetUniformLocation(program_, "turn");
     plain_ = linkProgram(kPlain);
     if (!plain_) return false;
+    plainTurn_ = glGetUniformLocation(plain_, "turn");
     GLuint corner = 0;
     glGenVertexArrays(1, &corner);
     glBindVertexArray(corner);
@@ -208,8 +217,9 @@ int SharpScaler::finish() {
     return fence;
 }
 
-SharpScaler::Target* SharpScaler::paint(GLuint texture, int width, int height, int toWidth, int toHeight, int* fence) {
-    if (!texture || !prepare(toWidth, toHeight)) return nullptr;
+SharpScaler::Target* SharpScaler::paint(GLuint texture, int width, int height, int toWidth, int toHeight, int turn, int* fence) {
+    const int across = turn & 1 ? toHeight : toWidth, down = turn & 1 ? toWidth : toHeight;
+    if (!texture || !prepare(across, down)) return nullptr;
     Target* target = nullptr;
     {
         std::unique_lock<std::mutex> guard(targets_->lock);
@@ -230,11 +240,12 @@ SharpScaler::Target* SharpScaler::paint(GLuint texture, int width, int height, i
     }
     const bool larger = toWidth != width || toHeight != height;
     glUseProgram(larger ? program_ : plain_);
+    glUniform1i(larger ? turn_ : plainTurn_, turn);
     glBindFramebuffer(GL_FRAMEBUFFER, target->frame);
     // Everything is drawn anew, so the chip does not have to load what was there.
     const GLenum all = GL_COLOR_ATTACHMENT0;
     glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &all);
-    glViewport(0, 0, toWidth, toHeight);
+    glViewport(0, 0, across, down);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture);
     if (larger) glUniform4f(size_, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height), static_cast<float>(width), static_cast<float>(height));
@@ -249,8 +260,8 @@ SharpScaler::Target* SharpScaler::paint(GLuint texture, int width, int height, i
     return target;
 }
 
-SharpScaler::Target* SharpScaler::draw(AHardwareBuffer* picture, int width, int height, int toWidth, int toHeight, int* fence) {
-    return paint(textureOf(picture), width, height, toWidth, toHeight, fence);
+SharpScaler::Target* SharpScaler::draw(AHardwareBuffer* picture, int width, int height, int toWidth, int toHeight, int turn, int* fence) {
+    return paint(textureOf(picture), width, height, toWidth, toHeight, turn, fence);
 }
 
 bool SharpScaler::keep(AHardwareBuffer* picture, int width, int height, int* fence) {
@@ -263,7 +274,7 @@ bool SharpScaler::keep(AHardwareBuffer* picture, int width, int height, int* fen
     return glGetError() == GL_NO_ERROR;
 }
 
-SharpScaler::Target* SharpScaler::drawKept(bool halfway, int toWidth, int toHeight, int* fence) {
+SharpScaler::Target* SharpScaler::drawKept(bool halfway, int toWidth, int toHeight, int turn, int* fence) {
     if (!between_) return nullptr;
-    return paint(halfway ? between_->halfway() : kept_, between_->width, between_->height, toWidth, toHeight, fence);
+    return paint(halfway ? between_->halfway() : kept_, between_->width, between_->height, toWidth, toHeight, turn, fence);
 }

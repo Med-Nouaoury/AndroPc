@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.util.Log
 import android.view.InputDevice
@@ -321,10 +322,32 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 /** The layer that the pictures of Windows programs go to. */
-class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
+class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback, DisplayManager.DisplayListener {
+    private val displays = context.getSystemService(DisplayManager::class.java)
+
     init {
         holder.addCallback(this)
     }
+
+    /** Turning the phone around changes nothing else that Android would tell. */
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        displays.registerDisplayListener(this, handler)
+        Screen.turn(display.rotation)
+    }
+
+    override fun onDetachedFromWindow() {
+        displays.unregisterDisplayListener(this)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDisplayChanged(id: Int) {
+        display?.let { if (it.displayId == id) Screen.turn(it.rotation) }
+    }
+
+    override fun onDisplayAdded(id: Int) = Unit
+
+    override fun onDisplayRemoved(id: Int) = Unit
 
     override fun surfaceCreated(holder: SurfaceHolder) = Unit
 

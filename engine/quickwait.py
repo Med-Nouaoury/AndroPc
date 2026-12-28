@@ -1,7 +1,8 @@
 """Builds the two parts of Wine that make threads wait for each other, changed for Android.
 
 Wine's server and ntdll.so come from the source that the packaged Wine 11.16 was built from.
-quickwait.h explains the change. Everything else in Wine stays as packaged.
+quickwait.h explains the change. quicknames.h is a second one, which finds files faster.
+Everything else in Wine stays as packaged.
 
 Creates app/src/main/jniLibs/arm64-v8a/{libwineserver,libwinentdll}.so. The app puts the second one
 in the place of the packaged ntdll.so. wine.py runs this too.
@@ -368,8 +369,41 @@ static NTSTATUS linux_wait_objs( int device, DWORD count, const int *objs, WAIT_
 """
 
 
+NAMES = r"""
+/* AndroPC: the names of a folder are kept after they were read, see quicknames.h */
+#define quick_fold ntdll_towupper
+#define quick_wide(text, size, wide, most) ntdll_umbstowcs( text, size, wide, most )
+#include "quicknames.h"
+
+static pthread_mutex_t names_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+"""
+
+FIND = """
+    /* AndroPC: names that could be short ones, like PROGRA~1, are left to the search below */
+    if (length < 5 || name[4] != '~')
+    {
+        enum quick_answer answer;
+
+        mutex_lock( &names_mutex );
+        answer = quick_find( root_fd, unix_name, name, length, unix_name + pos );
+        mutex_unlock( &names_mutex );
+        if (answer == QUICK_ABSENT) goto not_found;
+        if (answer == QUICK_PRESENT)
+        {
+            unix_name[pos - 1] = '/';
+            return STATUS_SUCCESS;
+        }
+    }
+"""
+
+
 def edit(wine):
-    shutil.copyfile(HERE / "quickwait.h", wine.path / "include/quickwait.h")
+    for name in ("quickwait.h", "quicknames.h"):
+        shutil.copyfile(HERE / name, wine.path / "include" / name)
+    find = "/***********************************************************************\n *           find_file_in_dir\n"
+    slash = "    else unix_name[1] = 0;  /* keep the initial slash */\n"
+    wine.change("dlls/ntdll/unix/file.c", (find, NAMES + find), (slash, slash + FIND))
     header = "#else /* NTSYNC_IOC_EVENT_READ */"
     footer = "#endif /* NTSYNC_IOC_EVENT_READ */"
     wine.between("server/inproc_sync.c", header, footer, SERVER)

@@ -39,6 +39,9 @@ object Screen {
     /** Where to show pictures, or null while the app has no window. */
     external fun setSurface(surface: Surface?, width: Int, height: Int)
 
+    /** Which way the phone is held, from Display.getRotation(). Pictures turned that way cost the graphics chip less. */
+    external fun turn(rotation: Int)
+
     /** Whether games that draw fewer pixels than the phone has are drawn larger with clear edges. */
     external fun scaleSharply(on: Boolean)
 

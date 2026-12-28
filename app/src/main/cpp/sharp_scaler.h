@@ -39,13 +39,14 @@ public:
     ~SharpScaler();
 
     // Returns null when it does not work out. *fence tells when the graphics chip is done, and belongs to the caller.
-    Target* draw(AHardwareBuffer* picture, int width, int height, int toWidth, int toHeight, int* fence);
+    // [turn] is how many quarters to the right the picture is turned. What comes out is then toHeight wide.
+    Target* draw(AHardwareBuffer* picture, int width, int height, int toWidth, int toHeight, int turn, int* fence);
 
     // For one more picture between every two. After keep(), and once its fence is done, the game may use its picture again.
     bool keep(AHardwareBuffer* picture, int width, int height, int* fence);
     void forget() { if (between_) between_->forget(); }
     // Draws the kept picture, or the one halfway between the last two. Null also when there is only one yet.
-    Target* drawKept(bool halfway, int toWidth, int toHeight, int* fence);
+    Target* drawKept(bool halfway, int toWidth, int toHeight, int turn, int* fence);
     std::shared_ptr<Targets> targets() const { return targets_; }
 
 private:
@@ -54,7 +55,7 @@ private:
     bool prepare(int width, int height);
     bool allocate(Target* target);
     GLuint textureOf(AHardwareBuffer* picture);
-    Target* paint(GLuint texture, int width, int height, int toWidth, int toHeight, int* fence);
+    Target* paint(GLuint texture, int width, int height, int toWidth, int toHeight, int turn, int* fence);
     int finish();
     bool import(AHardwareBuffer* buffer, EGLImageKHR* image, GLuint* texture);
     void dropTargets();
@@ -63,7 +64,7 @@ private:
     EGLContext context_ = EGL_NO_CONTEXT;
     EGLSurface nothing_ = EGL_NO_SURFACE;
     GLuint program_ = 0, plain_ = 0;
-    GLint size_ = -1;
+    GLint size_ = -1, turn_ = -1, plainTurn_ = -1;
     std::unique_ptr<Between> between_;
     GLuint kept_ = 0;
     int width_ = 0, height_ = 0;

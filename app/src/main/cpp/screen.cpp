@@ -116,6 +116,9 @@ struct Display {
     int listener = -1;
     std::atomic<uint32_t> frames{0}, between{0};  // the game's own pictures, and those made between them
     std::atomic<bool> sharp{false};  // draw small pictures larger with clear edges
+    // How many quarters to the right Android turns pictures for the phone's panel. The display hardware puts pictures
+    // together that are turned already. For others Android asks the graphics chip, which takes it from the game.
+    std::atomic<int> turn{0};
     std::atomic<int> smoothHertz{0};  // the screen's rate when there should be one more picture between every two, or 0
 } display;
 
@@ -126,6 +129,7 @@ struct Ready {
     int width, height;  // of what is in the buffer
     int fence;          // of the graphics chip, or -1
     std::function<void()> free;
+    int turn = 0;       // how many quarters to the right it was turned already
 };
 
 // Pictures that wait for their time, in order.
@@ -373,7 +377,9 @@ bool present(Ready& ready) {
     ASurfaceTransaction_setBuffer(change, display.control, ready.buffer, ready.fence);  // takes the fence
     ready.fence = -1;
     ASurfaceTransaction_setBufferTransparency(change, display.control, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
-    ASurfaceTransaction_setGeometry(change, display.control, from, to, 0);
+    // Android turns it back and then as the panel needs it, which together is nothing.
+    const int32_t back = ready.turn == 1 ? ANATIVEWINDOW_TRANSFORM_ROTATE_270 : ready.turn == 3 ? ANATIVEWINDOW_TRANSFORM_ROTATE_90 : 0;
+    ASurfaceTransaction_setGeometry(change, display.control, from, to, back);
     ASurfaceTransaction_setOnComplete(change, new Replaced{std::move(display.freeShown), display.control}, onReplaced);
     display.freeShown = std::move(ready.free);
     ASurfaceTransaction_apply(change);
@@ -425,7 +431,7 @@ void clearTimetable() {
 }
 
 // Shows the game's picture a little later, and one between it and the last before that. False when that does not work.
-bool showDoubled(const std::shared_ptr<Client>& client, int index, int toWidth, int toHeight, Clock::time_point now) {
+bool showDoubled(const std::shared_ptr<Client>& client, int index, int toWidth, int toHeight, int turn, Clock::time_point now) {
     if (!client->scaler) client->scaler = SharpScaler::create();
     SharpScaler* scaler = client->scaler.get();
     if (!scaler) return false;
@@ -437,14 +443,15 @@ bool showDoubled(const std::shared_ptr<Client>& client, int index, int toWidth, 
     for (bool halfway : {true, false}) {
         if (halfway && (!times.halfway || !client->doubled)) continue;
         int fence = -1;
-        SharpScaler::Target* target = scaler->drawKept(halfway, toWidth, toHeight, &fence);
+        SharpScaler::Target* target = scaler->drawKept(halfway, toWidth, toHeight, turn, &fence);
         if (!target) {
             good = halfway;  // The game's own picture has to be shown.
             continue;
         }
         if (halfway) display.between++;
         showAt(halfway ? times.halfwayAt : times.pictureAt,
-               {client, target->buffer, toWidth, toHeight, fence, [targets = scaler->targets(), target] { targets->give(target); }});
+               {client, target->buffer, turn ? toHeight : toWidth, turn ? toWidth : toHeight, fence,
+                [targets = scaler->targets(), target] { targets->give(target); }, turn});
     }
     client->doubled = good;
     waitFor(kept);
@@ -479,10 +486,11 @@ void show(const std::shared_ptr<Client>& client, int index, bool toFront) {
         toWidth = static_cast<int>(w * sharp);
         toHeight = static_cast<int>(h * sharp);
     }
+    const int turn = client->scales && !client->windows && scale > 0 ? display.turn.load() : 0;
 
     const int hertz = display.smoothHertz;
     if (hertz > 0 && client->doubles && client->scales && !client->windows && scale > 0 && client->pace.doubles(hertz)) {
-        if (showDoubled(client, index, toWidth, toHeight, now)) return;
+        if (showDoubled(client, index, toWidth, toHeight, turn, now)) return;
         LOG("screen: no pictures between the game's own");
         client->doubles = false;
         clearTimetable();
@@ -492,18 +500,19 @@ void show(const std::shared_ptr<Client>& client, int index, bool toFront) {
 
     Ready ready{client, picture.buffer, w, h, -1, [client, index] { client->release(index); }};
     bool scaled = false;
-    if (larger) {
+    if (larger || turn) {
         if (!client->scaler) client->scaler = SharpScaler::create();
         SharpScaler::Target* target = nullptr;
-        if (client->scaler) target = client->scaler->draw(picture.buffer, w, h, toWidth, toHeight, &ready.fence);
+        if (client->scaler) target = client->scaler->draw(picture.buffer, w, h, toWidth, toHeight, turn, &ready.fence);
         if (target) {
             scaled = true;
             ready.buffer = target->buffer;
-            ready.width = toWidth;
-            ready.height = toHeight;
+            ready.width = turn ? toHeight : toWidth;
+            ready.height = turn ? toWidth : toHeight;
+            ready.turn = turn;
             ready.free = [targets = client->scaler->targets(), target] { targets->give(target); };
         } else {
-            LOG("screen: pictures are not drawn larger");
+            LOG("screen: pictures are shown as they come");
             client->scaler.reset();
             client->scales = false;
         }
@@ -655,6 +664,11 @@ Java_com_andropc_app_play_Screen_setSurface(JNIEnv* env, jobject, jobject surfac
         }
     }
     if (free) free();
+}
+
+// Which way the phone is held, as Display.getRotation() says it. Upside down needs no other drawing.
+extern "C" JNIEXPORT void JNICALL Java_com_andropc_app_play_Screen_turn(JNIEnv*, jobject, jint rotation) {
+    display.turn = rotation == 1 || rotation == 3 ? rotation : 0;
 }
 
 // Whether games that draw fewer pixels than the phone has are drawn larger with clear edges.

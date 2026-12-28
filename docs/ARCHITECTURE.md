@@ -146,6 +146,31 @@ A recording of GTA IV on a Galaxy S24 Ultra shows it. The graphics chip ran at 8
 
 That is why `SessionRecorder` writes down every second of play on the phone: pictures, load, clock, heat, and, without a cable, the power from the battery. The numbers never leave the phone.
 
+### Where the power goes
+
+Measured on a Galaxy S24 Ultra with God of War, from the battery's current. The uncertainty is about 0.6 watts.
+
+| | |
+|---|---|
+| The game running, compared with the same picture standing still | 5.5 to 10.4 watts, usually 8.3 to 9 |
+| One middle core at 3 GHz, fully busy | 2.1 watts |
+| The largest core, fully busy | 4.8 watts |
+
+From these, the processor takes about 3.5 to 4 watts and the graphics chip 5 to 5.5. That split is an estimate, not a measurement.
+
+| Tried | Result |
+|---|---|
+| Keep a folder's names (`quicknames.h`) | 14% less processor work for a picture. Kept |
+| Draw pictures turned for the panel | 2 to 5% less work for the graphics chip. Kept |
+| Lower clocks from the app | Android refuses |
+| Hint sessions that ask for less power | Accepted, but neither clocks nor power changed |
+| Keep the game off the largest core | No clear effect |
+| Keep the game off the fast middle cores | 27 pictures became 20 |
+| Other ways for the game's threads to wait for work: a longer pause, or sleeping after a while | The same or more work |
+| Not keeping FEX's translated code | About 3% less work, within what differs between runs, and slower starts |
+
+Smooth motion takes about 4% of the graphics chip's work.
+
 Ideas are kept only with a result. Each has a test, and a point at which it is dropped:
 
 | Idea | Why it could work | Test | Dropped if |
@@ -154,7 +179,6 @@ Ideas are kept only with a result. Each has a test, and a point at which it is d
 | Keep translated code between starts | FEX translates a 64-bit game anew at every start. [Since version 2609](https://fex-emu.com/FEX-2609/) it can keep the result. Built in, with the older version as the way back | **Measure** (`newcode`: not kept, kept, started again), then slow pictures in the first five minutes, second start against first | No fewer of them, or a crash that the older version does not have |
 | Shade by what the eye sees | A map made from the last picture: full detail only where there is some. On four pictures from play, 58% less shading with an error of 38 dB. The same step everywhere saved 50% with 35 dB | Only after lighter shading has shown a gain at all: work for a picture with both | Less than 3 points better than the same step everywhere |
 | Picture size that follows the load | In many games pixels are the largest part of the work, though not in God of War, and today their number changes only between starts | First on a PC: DXVK draws into a part of its pictures, compared pixel by pixel | Any game of the engine samples draws wrongly |
-| Tell Android what is needed | [Hint sessions](https://developer.android.com/games/optimize/adpf) let the phone choose clocks for a goal instead of a guess | Power for one picture at a held 30 | Less than 3% |
 | Shaders before the first start | They are in the game's files, and the app looks through those anyway | Share of shaders found that a session really used | Under half |
 | Order of memory only where threads meet | Keeping x86's strict order costs every translated program | **Measure** first, then the tests of Wine | A single wrong result |
 
