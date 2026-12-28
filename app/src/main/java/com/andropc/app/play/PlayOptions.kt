@@ -10,6 +10,9 @@ enum class PictureShape { FULL, WIDE, CLASSIC }
 /** Whether the graphics chip finishes a picture square by square. [drawing] is Turnip's name for it, null for its own choice. */
 enum class Tiles(val drawing: String?) { AUTOMATIC(null), ALWAYS("prefer_gmem"), NEVER("prefer_sysmem") }
 
+/** How many [pixels] of solid things share one color, which saves the graphics chip work. See lighter_shading.h. */
+enum class Shading(val pixels: String?) { FULL(null), HALF("2x1"), QUARTER("2x2") }
+
 /** The graphics card that games are told about. Some choose their settings by its name. */
 enum class GraphicsCard(val vendor: String, val device: String, val label: String) {
     AUTOMATIC("", "", ""),
@@ -74,6 +77,7 @@ data class PlayOptions(
     val textureBias: Int = 0,
     val halfPrecision: Boolean = false,
     val tiles: Tiles = Tiles.AUTOMATIC,
+    val shading: Shading = Shading.FULL,
     val quickReaction: Boolean = false,
     val card: GraphicsCard = GraphicsCard.AUTOMATIC,
     /** What games are told, in megabytes. 0 leaves it to the app: see [videoMemoryOn]. */
@@ -138,6 +142,7 @@ data class PlayOptions(
         )
         put("VKD3D_FRAME_RATE", "$speedLimit")
         tiles.drawing?.let { put("TU_AUTOTUNE_ALGO", it) }
+        shading.pixels?.let { put("ANDROPC_SHADING", it) }
         // For OpenGL. Read by windows_opengl.cpp.
         put("ANDROPC_SPEED_LIMIT", "$speedLimit")
         // Read by windows_audio.cpp.
@@ -189,7 +194,7 @@ data class PlayOptions(
     fun toJson(): String = JSONObject()
         .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit).put("smooth", smooth)
         .put("filter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
-        .put("tiles", tiles.name).put("quickReaction", quickReaction).put("card", card.name).put("toldMemory", videoMemory)
+        .put("tiles", tiles.name).put("shading", shading.name).put("quickReaction", quickReaction).put("card", card.name).put("toldMemory", videoMemory)
         .put("translation", translation.name)
         .put("memoryOrder", details.memoryOrder).put("flags", details.flags).put("blocks", details.blocks)
         .put("quickReturns", details.quickReturns).put("exactRounding", details.exactRounding)
@@ -257,6 +262,7 @@ data class PlayOptions(
                 textureBias = number("textureBias", usual.textureBias) { it in -20..10 },
                 halfPrecision = o.optBoolean("halfPrecision", usual.halfPrecision),
                 tiles = o.choice("tiles", usual.tiles),
+                shading = o.choice("shading", usual.shading),
                 quickReaction = o.optBoolean("quickReaction", usual.quickReaction),
                 card = o.choice("card", usual.card),
                 videoMemory = number("toldMemory", o.optInt("videoMemory").takeIf { it in VIDEO_MEMORY && it != MOST_VIDEO_MEMORY } ?: usual.videoMemory) {

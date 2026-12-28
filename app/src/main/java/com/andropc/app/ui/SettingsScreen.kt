@@ -59,6 +59,7 @@ import com.andropc.app.play.GraphicsCard
 import com.andropc.app.play.PictureShape
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.SoundDelay
+import com.andropc.app.play.Shading
 import com.andropc.app.play.Tiles
 import com.andropc.app.play.Translation
 import com.andropc.app.play.TranslationDetails
@@ -325,6 +326,14 @@ private fun GraphicsPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) 
     }
     Panel(title = stringResource(R.string.graphics_speed)) {
         SwitchRow(stringResource(R.string.half), stringResource(R.string.half_about), options.halfPrecision) { onChange(options.copy(halfPrecision = it)) }
+        SegmentRow(
+            stringResource(R.string.shading), stringResource(R.string.shading_about),
+            listOf(
+                Shading.FULL to stringResource(R.string.shading_full), Shading.HALF to stringResource(R.string.shading_half),
+                Shading.QUARTER to stringResource(R.string.shading_quarter),
+            ),
+            options.shading,
+        ) { onChange(options.copy(shading = it)) }
         SegmentRow(
             stringResource(R.string.tiles), stringResource(R.string.tiles_about),
             listOf(

@@ -9,6 +9,7 @@ import com.andropc.app.play.PictureShape
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.SessionSpeed
 import com.andropc.app.play.SoundDelay
+import com.andropc.app.play.Shading
 import com.andropc.app.play.Tiles
 import com.andropc.app.play.Translation
 import com.andropc.app.play.TranslationDetails
@@ -20,7 +21,7 @@ import org.junit.Test
 class PlayOptionsTest {
     private val changed = PlayOptions(
         rows = 720, sharp = true, smooth = false, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
-        tiles = Tiles.NEVER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, translation = Translation.OWN,
+        tiles = Tiles.NEVER, shading = Shading.QUARTER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, translation = Translation.OWN,
         details = TranslationDetails(3, 0, 1, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true),
         volume = 35, soundDelay = SoundDelay.LONG, controls = Controls.KEYBOARD, buttonSize = 85, buttonOpacity = 50, mouseSpeed = 150,
         vibration = false, bar = Bar.NONE, extra = "BOX64_LOG=1\nA=b = c",
@@ -130,6 +131,10 @@ class PlayOptionsTest {
         val lines = options.graphicsConfig()
         assertTrue(lines.containsAll(listOf("dxvk.tilerMode = True", "d3d9.samplerAnisotropy = 8", "d3d11.samplerAnisotropy = 8")))
     }
+
+    @Test
+    fun shadesLessOnlyWhenAsked() =
+        assertEquals(listOf(null, "2x1", "2x2"), Shading.entries.map { PlayOptions(shading = it).environment()["ANDROPC_SHADING"] })
 
     @Test
     fun saysWhichExtraLinesAreWrong() {

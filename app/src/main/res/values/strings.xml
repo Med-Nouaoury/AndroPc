@@ -201,6 +201,11 @@
     <string name="bias_sharp">Sharp</string>
     <string name="half">Half-precision effects</string>
     <string name="half_about">Less work for the graphics chip. Some games may show wrong colors.</string>
+    <string name="shading">Shading of solid things</string>
+    <string name="shading_about">Lighter shading saves the graphics chip work in heavy games. Edges and text stay sharp, but surfaces and leaves look coarser.</string>
+    <string name="shading_full">Full</string>
+    <string name="shading_half">Lighter</string>
+    <string name="shading_quarter">Lightest</string>
     <string name="tiles">Tile rendering</string>
     <string name="tiles_about">Finishes the picture square by square. Most games are faster without it, so automatic uses it only where it helps.</string>
     <string name="reaction">Quick reaction</string>

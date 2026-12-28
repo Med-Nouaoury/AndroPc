@@ -4,6 +4,7 @@
 //
 // ANDROPC_VULKAN  the driver to use
 // ANDROPC_SCREEN  the app's socket
+// ANDROPC_SHADING  see lighter_shading.h
 #define VK_NO_PROTOTYPES
 #include <dlfcn.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "lighter_shading.h"
 #include "windows_side.h"
 
 using screen::Kind;
@@ -38,6 +40,7 @@ namespace {
 #define DRIVER_FUNCTIONS(F)                                                                                          \
     F(vkGetDeviceProcAddr) F(vkCreateDevice) F(vkDestroyDevice) F(vkEnumerateDeviceExtensionProperties)              \
     F(vkGetPhysicalDeviceProperties) F(vkGetPhysicalDeviceMemoryProperties) F(vkGetDeviceQueue)                      \
+    F(vkEnumeratePhysicalDevices) F(vkGetPhysicalDeviceFeatures2)                                                    \
     F(vkQueueSubmit) F(vkQueueSubmit2) F(vkQueueSubmit2KHR) F(vkQueueBindSparse) F(vkQueueWaitIdle)                  \
     F(vkDeviceWaitIdle) F(vkCreateImage) F(vkDestroyImage) F(vkGetImageMemoryRequirements) F(vkBindImageMemory)      \
     F(vkCreateBuffer) F(vkDestroyBuffer) F(vkGetBufferMemoryRequirements) F(vkBindBufferMemory) F(vkAllocateMemory)  \
@@ -147,6 +150,9 @@ VkResult VKAPI_CALL enumerateDeviceExtensions(VkPhysicalDevice device, const cha
     if (layer) return driver.vkEnumerateDeviceExtensionProperties(device, layer, count, out);
     auto all = list(driver.vkEnumerateDeviceExtensionProperties, device, layer);
     all.erase(std::remove_if(all.begin(), all.end(), hidden), all.end());
+    // One side decides how fine to draw, and with this option it is ours.
+    auto rates = [](auto& e) { return !strcmp(e.extensionName, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME); };
+    if (lighter::wanted()) all.erase(std::remove_if(all.begin(), all.end(), rates), all.end());
     return give(all, count, out);
 }
 
@@ -158,6 +164,7 @@ VkResult VKAPI_CALL enumerateDeviceExtensions(VkPhysicalDevice device, const cha
 std::mutex instancesLock;
 std::unordered_map<VkInstance, std::string> usedInstances;
 std::unordered_multimap<std::string, VkInstance> idleInstances;
+std::vector<VkPhysicalDevice> dxvkDevices;  // the graphics chip as DXVK's connections know it
 
 // Empty when the connection must not be used again.
 std::string describe(const VkInstanceCreateInfo& info) {
@@ -206,6 +213,11 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
 #define F(name) driver.name = reinterpret_cast<PFN_##name>(driver.find(*out, #name));
     DRIVER_FUNCTIONS(F)
 #undef F
+    if (about.pEngineName && !strcmp(about.pEngineName, "DXVK")) {
+        VkPhysicalDevice chips[8];
+        uint32_t count = 8;
+        if (driver.vkEnumeratePhysicalDevices(*out, &count, chips) >= VK_SUCCESS) dxvkDevices.insert(dxvkDevices.end(), chips, chips + count);
+    }
     usedInstances[*out] = description;
     return VK_SUCCESS;
 }
@@ -226,6 +238,7 @@ struct Device {
     VkQueue queue;
     uint32_t family;
     bool shares;  // the driver can draw into memory that the app made
+    bool lighter = false, perDraw = false;  // see lighter_shading.h
 };
 
 std::mutex devicesLock;
@@ -248,6 +261,18 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
         }
     }
     VkDeviceCreateInfo changed = *info;
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR rates{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
+    if (lighter::wanted() && contains(offered, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &rates};
+        driver.vkGetPhysicalDeviceFeatures2(physical, &features);
+    }
+    const bool lighter = rates.pipelineFragmentShadingRate;
+    if (lighter) {
+        rates.primitiveFragmentShadingRate = rates.attachmentFragmentShadingRate = VK_FALSE;
+        rates.pNext = const_cast<void*>(changed.pNext);
+        changed.pNext = &rates;
+        names.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+    }
     changed.enabledExtensionCount = static_cast<uint32_t>(names.size());
     changed.ppEnabledExtensionNames = names.data();
     VkResult result = driver.vkCreateDevice(physical, &changed, allocator, out);
@@ -258,6 +283,15 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
     if (result != VK_SUCCESS) return result;
     Device device{*out, physical, VK_NULL_HANDLE, info->pQueueCreateInfos[0].queueFamilyIndex, shares};
     driver.vkGetDeviceQueue(*out, device.family, 0, &device.queue);
+    if (lighter::wanted()) say("lighter shading: %s", lighter ? "on" : "not possible on this graphics chip");
+    if (lighter) {
+#define F(name) lighter::driver.name = reinterpret_cast<PFN_##name>(driver.vkGetDeviceProcAddr(*out, #name));
+        LIGHTER_FUNCTIONS(F)
+#undef F
+        std::lock_guard<std::mutex> guard(instancesLock);
+        device.lighter = true;
+        device.perDraw = std::find(dxvkDevices.begin(), dxvkDevices.end(), physical) != dxvkDevices.end();
+    }
     std::lock_guard<std::mutex> guard(devicesLock);
     devices[*out] = device;
     return VK_SUCCESS;
@@ -843,6 +877,13 @@ EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, const 
     if (!strcmp(name, "vkGetDeviceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(vkGetDeviceProcAddr);
     auto own = ours().find(name);
     if (own != ours().end()) return own->second;
+    if (lighter::wanted()) {
+        std::lock_guard<std::mutex> guard(devicesLock);
+        auto known = devices.find(device);
+        if (known != devices.end() && known->second.lighter) {
+            if (auto function = lighter::ours(name, known->second.perDraw)) return function;
+        }
+    }
     return driver.vkGetDeviceProcAddr && !isMissing(name) ? driver.vkGetDeviceProcAddr(device, name) : nullptr;
 }
 
