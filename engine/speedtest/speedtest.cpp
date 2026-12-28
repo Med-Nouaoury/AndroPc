@@ -296,6 +296,9 @@ int main(int count, char**) {
     if (count > 1) {
         newCode();
         printf("result=ok\n");
+        fflush(stdout);
+        // The translator writes down what it keeps in a thread of low priority, and forgets the rest when the program ends.
+        if (GetEnvironmentVariableA("FEX_DISKCACHE", nullptr, 0) > 1) Sleep(2000);
         return 0;
     }
     processor();

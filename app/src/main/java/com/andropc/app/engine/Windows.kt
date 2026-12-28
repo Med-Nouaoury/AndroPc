@@ -49,6 +49,8 @@ class Windows(
     /** Holds 1 when 32-bit programs work with errors for division by zero, otherwise 0. */
     private val division = File(drive, "andropc-division")
 
+    private val keptCode = KeptCode(keptCode(context))
+
     /** Only there when the newer translator for 64-bit programs did not work on this phone. See [chooseTranslator]. */
     private val needsOlder = File(drive, "playcrest-older-translator")
 
@@ -167,7 +169,7 @@ class Windows(
         // Looking through a large game takes a while, and the player may have stopped it meanwhile.
         if (stopReport != null) return@play added ?: ProgramRun(null, 0, "")
         // Some games start through a small program that hands over to the real one.
-        run(Step("game", DAY_SECONDS, place.path(program), folder = File(place.unix, program).parentFile!!, graphics = true, debug = GAME_DEBUG), log) {
+        run(Step("game", DAY_SECONDS, place.path(program), folder = File(place.unix, program).parentFile!!, graphics = true, debug = GAME_DEBUG, extra = keepCode(keptCode.of(folder))), log) {
             runningPrograms().any(::isPlayersProgram)
         }
     }
@@ -269,7 +271,7 @@ class Windows(
                 stopAll()
                 playLibraries.forEach { (name, library) -> link(name, File(programs, library)) }
                 addLibraries(log, onProgress)
-                trimCode()
+                keptCode.trim()
                 // Named in engine/gamepad/gamepad.c.
                 Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
                 Live.connect(live)
@@ -375,13 +377,6 @@ class Windows(
         needsOlder.writeText("")
         log.append("the newer translator for 64-bit programs does not work here, so the older one is used\n")
         check64Bit(log)
-    }
-
-    /** FEX keeps nothing new once a file is full. So all is removed then, and the games played now fill it again. */
-    private fun trimCode() {
-        val folder = keptCode(context)
-        if (folder.walk().sumOf { if (it.isFile) it.length() else 0 } > CODE_BYTES * 9 / 10) folder.deleteRecursively()
-        folder.mkdirs()
     }
 
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
@@ -511,9 +506,9 @@ class Windows(
         "HODLL" to "wowbox64.dll",
         "HODLL64" to if (needsOlder.exists() || AutoSetting.OTHER_TRANSLATOR in auto) OLDER_TRANSLATOR else TRANSLATOR,
         // The older one does not know these. The newer one checks every piece of kept code against the program.
-        "FEX_DISKCACHE" to if (drive.usableSpace > 2 * CODE_BYTES) "1" else "0",
-        "FEX_DISKCACHEMAXFILESIZE" to "$CODE_BYTES",
-        "FEX_APP_CACHE_LOCATION" to windowsPath(CODE_FOLDER) + "\\",
+        "FEX_DISKCACHE" to if (drive.usableSpace > 2 * KeptCode.ONE) "1" else "0",
+        "FEX_DISKCACHEMAXFILESIZE" to "${KeptCode.ONE}",
+    ) + keepCode("other") + mapOf(
         // Programs expect an error when they divide by zero; ARM processors just answer 0.
         "BOX64_DYNAREC_DIV0" to if (division.exists()) division.readText() else "0",
         // Read by engine/win32u/screen.c. All programs have to agree on it.
@@ -541,6 +536,9 @@ class Windows(
             if (graphics) layers() else "",
         // The player's options are for games. The app's own checks always run the same way.
     ) + (if (graphics) options.environment(auto) + ("DXVK_CONFIG_FILE" to graphicsConfig()) else PlayOptions().environment()) + extraSettings()
+
+    /** [name] is a folder of [keptCode]. */
+    private fun keepCode(name: String) = mapOf("FEX_APP_CACHE_LOCATION" to windowsPath("$CODE_FOLDER/$name") + "\\")
 
     /** [path] is on drive C. */
     private fun windowsPath(path: String) = "C:\\" + path.replace('/', '\\')
@@ -684,7 +682,6 @@ class Windows(
         /** On drive C. */
         private const val SHADER_FOLDER = "windows/playcrest-shaders"
         private const val CODE_FOLDER = "windows/playcrest-code"
-        private const val CODE_BYTES = 1L shl 30
 
         /** See engine/fex.py. */
         private const val TRANSLATOR = "libarm64ecfex.dll"
