@@ -43,6 +43,7 @@ The first three are left out of the sample. The last two are not: they count as 
  Preparation    installs what the game lacks, from the game's own folder     plan/LibraryCheck, engine/Windows
  Settings       player's choice > learned for this game > engine > usual     play/PlayOptions, play/AutoSetting
  Run            Wine, with the pictures, sound and controls of the phone     engine, cpp
+ Conductor      changes a running game, and keeps what helps                 play/Conductor, cpp/live.h
  Diagnosis      reads the log and names the reason for a failure             plan/Problem
  Recovery       picks the next way, starts again, remembers what worked      play/Recovery
 ```
@@ -104,15 +105,65 @@ Three things hold a heavy game back on a phone, and each has an answer for all g
 3. **The graphics chip.** The picture has 900, 720 or 600 rows, and `sharp_scaler.cpp` draws the smaller ones larger. A modern game with more than 20 GB of files starts two sizes down, and any game on a chip slower than an Adreno 740 one size (`AutoSetting.of`). After 90 seconds of play, a busy chip with too few pictures moves the next start one or two sizes down, and one with time left moves it back up (`Recovery.pictureAfter`). It shows on the game's page, and choosing a resolution undoes it.
    Three things are not asked of the chip any more. Turnip draws for DXVK without tiles, so DXVK no longer holds work back to suit them (`dxvk.tilerMode`). A clear distance is forced only in games up to DirectX 9; newer ones have their own setting, and forcing it also reached their shadows and effects. And small pictures are drawn larger to 1080 rows or 1.5 times, whichever is more; the display stretches the rest.
 
-**The goal is 30 real pictures per second, all the time, in every game.** An average hides the moments that players notice, so the app counts the seconds in which a busy graphics chip stayed below 30. When that is more than one in ten, the next start goes one step further (`PlayOptions.stepsWith`): 900, 720 and 600 rows, then held at 30 with one color for two pixels, then with one color for four. Held at 30, the chip rests in light scenes, and stays cooler for the heavy ones. A game that has time left goes back. The results page shows the speed that nine of ten seconds reached. `speed_limit.h` holds games that use OpenGL or Vulkan themselves. What this cannot help are games that the processor or the memory holds back, and the first session of a game that turns out to be too heavy.
+**The goal is 30 real pictures per second, all the time, in every game.** An average hides the moments that players notice, so the app counts the seconds in which a busy graphics chip stayed below 30. The next section describes what it does about them while the game runs. `speed_limit.h` holds games that use OpenGL or Vulkan themselves. What none of this can help are games that the processor or the memory holds back.
 
 **Pictures in between.** `between.cpp` finds out how everything moved between the last two pictures of a game, and draws the one halfway. It works on finished pictures, so it needs nothing from the game or its DirectX version. What stands still, like text and maps, is recognized and kept. `pace.h` starts it from 16 pictures per second up to half of what the screen can show, and gives every picture its time. The game itself does not get faster by it, and its pictures come about half a picture later. So the app never counts these pictures as speed: the number bar shows both numbers, and what the app learns from play uses the real one. With a drawn street on a PC, they were 5 to 13 dB closer to the true picture than showing the last one again; very fast turns still leave marks at the sides of the screen.
 
-**Lighter shading.** `lighter_shading.h` sits in our own Vulkan library, so it reaches every game. Things that write their depth get one color for two or four pixels, while their edges keep every pixel. Only the last two steps above use it by themselves; for all other games it is an option. Its gain and its look have not been judged on a phone yet.
+**Lighter shading.** `lighter_shading.h` sits in our own Vulkan library, so it reaches every game. Things that write their depth get one color for two or four pixels, while their edges keep every pixel. It can be switched from one picture to the next without a new pipeline. The player can ask for it, and the conductor below may use it. Its gain and its look have not been judged on a phone yet.
 
 Heat ties them together: Android slows the graphics chip down when the phone's skin passes about 42 degrees, whichever part made it warm. Work saved on the processor is speed for the graphics chip a few minutes later.
 
 The options of the DirectX layers go through a file, `C:\windows\playcrest-dxvk.conf`. DXVK ignores an environment variable of 260 characters or more without a word, so up to 0.7.0 nothing in the settings reached a game for which a graphics card was chosen. A log shows what arrived under `Effective configuration`.
+
+## The conductor
+
+Settings are usually chosen before a game starts, by the player or from a list of games. Playcrest also changes a game while it runs, and finds out on the spot whether that helped. `Conductor` decides four times in a second, and `live.h` carries its orders into the game's process.
+
+1. **Watch.** When the graphics chip is busy and stays below 28 pictures in a quarter of the last 10 to 20 seconds, the game is too heavy for this phone in this place.
+2. **Hold at 30.** This costs no detail. The chip rests in light scenes and is cooler in heavy ones.
+3. **Try, do not assume.** How much lighter shading saves differs between games and chips, and it can save nothing. A `Trial` switches between the two every 1.5 seconds, in the order old, new, new, old, so that a slow change of the scene or the heat falls on both alike. It ends as soon as the rounds agree, usually after half a minute, and keeps the coarser picture only for a gain of at least 4%.
+4. **Let go.** With time left for 45 seconds it takes the last step back. If that was too early, it waits twice as long the next time.
+5. **Remember.** The next start of the game begins where this one ended, also with what did not help. Only a game that could not be kept at 30 gets a smaller picture then.
+
+What is known about it so far comes from a computer, not from a phone:
+
+| Question | How it was checked | Result |
+|---|---|---|
+| Does the switch reach the picture? | DirectX 11 and 12 test programs on a PC, one set of pipelines, six changes, pixels compared | Right after every change |
+| Does it notice a real gain in the noise of play? | Recorded seconds of GTA IV and God of War, with a made-up gain | A gain of 8% was found in more than 9 of 10 cases, no gain was taken for one in 7% or fewer |
+| Does it help in the first session? | A simulated phone that heats up like the recorded one, ten minutes, a game that is below 28 in 43% of the seconds | 41% if lighter shading saves nothing, 21% if it saves 6 and 10%, 4% if it saves 12 and 20% |
+| Does it leave others alone, and come to rest? | The same phone with light games, games held back by the processor, and one hour of a very uneven game | No change to the first two, at most 3 changes in the hour |
+
+So holding alone helps little. The conductor is worth as much as the steps it can try, and it is made to take more of them. Whether lighter shading is a good one is the first thing to find out on the phone.
+
+## What decides speed, and what follows from it
+
+A recording of GTA IV on a Galaxy S24 Ultra shows it. The graphics chip ran at 822 to 847 MHz for the first two minutes, and at 629 MHz from the fourth minute on, busy all the time. The processor had more than half of its time left. **In a long session heat decides, not the fastest moment.** So the number to improve is the energy for one picture. Work that is saved anywhere, also on the processor, comes back as speed.
+
+That is why `SessionRecorder` writes down every second of play on the phone: pictures, load, clock, heat, and, without a cable, the power from the battery. The numbers never leave the phone.
+
+Ideas are kept only with a result. Each has a test, and a point at which it is dropped:
+
+| Idea | Why it could work | Test | Dropped if |
+|---|---|---|---|
+| Hold and shade by trial (the conductor) | See above | The same place in a new heavy game, on and off, 10 minutes each | Fewer than 5 points less slow seconds, or marks that players notice |
+| Keep translated code between starts | FEX translates a 64-bit game anew at every start. [Since version 2609](https://fex-emu.com/FEX-2609/) it can keep the result. The version inside Playcrest is older | Slow pictures in the first five minutes, second start against first | No fewer of them, or a crash that the old version does not have |
+| Shade by what the eye sees | A map made from the last picture: full detail only where there is some. On four pictures from play, 58% less shading with an error of 38 dB. The same step everywhere saved 50% with 35 dB | Only after lighter shading has shown a gain at all: work for a picture with both | Less than 3 points better than the same step everywhere |
+| Picture size that follows the load | Pixels are the largest part of the work, and today their number changes only between starts | First on a PC: DXVK draws into a part of its pictures, compared pixel by pixel | Any game of the engine samples draws wrongly |
+| Tell Android what is needed | [Hint sessions](https://developer.android.com/games/optimize/adpf) let the phone choose clocks for a goal instead of a guess | Power for one picture at a held 30 | Less than 3% |
+| Shaders before the first start | They are in the game's files, and the app looks through those anyway | Share of shaders found that a session really used | Under half |
+| Order of memory only where threads meet | Keeping x86's strict order costs every translated program | **Measure** first, then the tests of Wine | A single wrong result |
+
+Looked at and left out: a direct way for DirectX calls of 32-bit programs, like the one for 64-bit ones. Windows has no such mix for them, and in the recording above the processor was not what held the game back.
+
+### Comparing fairly
+
+Playcrest is only better than another emulator where this says so, whoever wins:
+
+- the same phone, game, save, place and way through it, the same resolution and settings, and no pictures in between in either;
+- 20 minutes without a cable, after the phone has cooled to the same temperature, in turns A, B, B, A;
+- the pictures counted by Android, not by the apps;
+- reported together: pictures per second in nine of ten seconds, power for a picture, the time to the first picture, and faults in picture and sound.
 
 ## Measuring without playing every game
 
@@ -129,7 +180,7 @@ The options of the DirectX layers go through a file, `C:\windows\playcrest-dxvk.
 
 **The first public version** comes after three new heavy games in a row that run well on the first try: started with Play and no settings, at least 30 real pictures per second in nine of ten seconds, the right picture and sound, working controls, and no crash. A game that needed a fix does not count, and the next one has to be new again. Three games show that the version is ready for others to try. They do not show the 90%, which still needs the random sample.
 
-One gap stands in the way: the app learns the speed of a game while it is played, but changes the picture only at the next start. For a first try it has to do that during the first session.
+For a first try the app has to react during the first session. The conductor does that for the speed limit and the shading. The size of the picture still changes only at the next start.
 
 ## Order
 
@@ -143,7 +194,7 @@ Sorted by how many games each step opens, and what it depends on.
 | 3 | Store clients inside Playcrest, with the player's own account, Steam first | The largest group: owned games that need their store running |
 | 4 | Wine's own tests on the phone, and fixes by how many games ask for each part | Faults nobody has reported yet |
 | 5 | Controllers for games without XInput, and real Bluetooth and USB ones | Older and Japanese games. Built, tried so far only in parts on the Android emulator |
-| 6 | Speed for all: shaders prepared ahead, picture size that follows the load, heat | The second number, 30 pictures per second |
+| 6 | Speed for all: the table of ideas above, from top to bottom | The second number, 30 pictures per second |
 | 7 | Phones without Adreno | More phones, not more games |
 
 Step 3 is the least certain one. Steam's client is a large program with a browser inside, and it changes often.

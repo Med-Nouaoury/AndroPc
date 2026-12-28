@@ -33,6 +33,9 @@ import com.andropc.app.ui.PlayScreen
 import java.io.File
 import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -69,9 +72,9 @@ class PlayActivity : ComponentActivity() {
         window.decorView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK)
         lifecycleScope.launch { model.menu.collect { if (it) release() } }
         lifecycleScope.launch {
-            combine(model.options, model.settings, ::Pair).collect { (options, settings) ->
-                Screen.smoothen(options.smoothHertz(applicationContext, settings))
-                val hertz = options.screenHertz(settings).toFloat()
+            combine(model.options, model.held, ::Pair).collect { (options, held) ->
+                Screen.smoothen(options.smoothHertz(applicationContext, held))
+                val hertz = options.screenHertz(held).toFloat()
                 if (window.attributes.preferredRefreshRate != hertz) window.attributes = window.attributes.apply { preferredRefreshRate = hertz }
             }
         }
@@ -157,9 +160,11 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     /** Those for the controls and the bar also change a running game. */
     val options: StateFlow<PlayOptions> = mutableOptions
 
-    /** What the app has set by itself for this start, with what it learned from earlier ones. */
-    private val mutableSettings = MutableStateFlow(emptySet<AutoSetting>())
-    val settings: StateFlow<Set<AutoSetting>> = mutableSettings
+    /** Whether the game is held at [PlayOptions.STEADY] pictures per second now. */
+    private val mutableHeld = MutableStateFlow(false)
+    val held: StateFlow<Boolean> = mutableHeld
+    private var conductor = Conductor()
+    private val recorder = SessionRecorder(app)
     private val mutableCover = MutableStateFlow<Cover?>(null)
     val cover: StateFlow<Cover?> = mutableCover
 
@@ -179,7 +184,6 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         this.auto = auto
         val options = store.forGame(game, auto)
         mutableOptions.value = if (setup) options.forSetup() else options
-        mutableSettings.value = auto + game?.let(learned::of).orEmpty()
         windows = Windows(getApplication(), mutableOptions.value, auto)
         if (game != null) viewModelScope.launch(Dispatchers.IO) { mutableCover.value = Covers(getApplication()).load(game) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -206,14 +210,25 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         while (true) {
             mutableBefore.value = Screen.frames()
             val secondsBefore = speed.seconds
-            mutableSettings.value = auto + attempt.auto
-            Screen.scaleSharply(options.value.sharpWith(settings.value))
-            val end = windows.play(folder, program, attempt.libraries, show)
+            Screen.scaleSharply(options.value.sharpWith(auto + attempt.auto))
+            conductor = Conductor(if (options.value.steady) attempt.auto else emptySet(), options.value.shading) { Log.i("AndroPC", "conductor: $it") }
+            val end = try {
+                conduct(conductor)
+                windows.play(folder, program, attempt.libraries, show)
+            } finally {
+                synchronized(conductor) {
+                    conducting?.cancel()
+                    Live.orders = Orders()
+                }
+            }
             val result = end.copy(log = "$earlier${end.log}", retried = earlier.isNotEmpty())
             val works = speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS
             if (works) {
-                val picture = Recovery.pictureAfter(speed, options.value, auto, attempt.auto.find { it in AutoSetting.learnedPictures })
-                gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures + setOfNotNull(picture)) }
+                val before = attempt.auto.find { it in AutoSetting.learnedPictures }
+                val picture = Recovery.pictureAfter(speed, options.value, auto, before, conductor)
+                // What was found out with one size of the picture says little about another.
+                val conducted = if (picture == before) conductor.learned else emptySet()
+                gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures - AutoSetting.conducted + setOfNotNull(picture) + conducted) }
             }
             if (works || state.value is PlayState.Stopping) return result
             val next = Recovery.next(end.findings?.problem, attempt, options.value) { names ->
@@ -234,6 +249,36 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var conducting: Job? = null
+
+    /** Watches the game that starts now, and changes how it draws. */
+    private fun conduct(conductor: Conductor) {
+        Live.orders = conductor.orders
+        mutableHeld.value = conductor.holds
+        conducting = viewModelScope.launch(Dispatchers.Default) {
+            var time = System.nanoTime()
+            var frames = Screen.frames()
+            while (true) {
+                delay(250)
+                val now = System.nanoTime()
+                val shown = Screen.frames()
+                synchronized(conductor) {
+                    ensureActive()
+                    val orders = when {
+                        !options.value.steady -> Orders()
+                        // The menu over the game says nothing about it, nor do ordinary windows.
+                        menu.value || Screen.showsWindows() -> Live.orders
+                        else -> conductor.step((now - time) / 1e9, shown - frames, Meters.chipBusy(), Live.canShade)
+                    }
+                    if (orders != Live.orders) Live.orders = orders
+                    mutableHeld.value = options.value.steady && conductor.holds
+                }
+                time = now
+                frames = shown
+            }
+        }
+    }
+
     fun change(options: PlayOptions) {
         mutableOptions.value = options
         store.saveFor(gameId, options, auto)
@@ -242,6 +287,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     /** Called once every second while the game shows pictures. */
     fun count(numbers: Numbers) {
         speed.add(numbers.pictures, numbers.gpu)
+        recorder.add(numbers, Live.orders)
         // Now and then, because Android may end the app without asking.
         if (speed.seconds - savedSeconds >= 60) saveTime()
     }
@@ -249,7 +295,10 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     @Synchronized
     private fun saveTime() {
         val seconds = speed.seconds - savedSeconds
-        if (seconds > 0) gameId?.let { history.add(it, seconds.toLong(), speed.average) }
+        if (seconds > 0) gameId?.let {
+            history.add(it, seconds.toLong(), speed.average)
+            recorder.save(it)
+        }
         savedSeconds += seconds
     }
 

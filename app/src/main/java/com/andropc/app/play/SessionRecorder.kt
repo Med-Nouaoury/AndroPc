@@ -1,0 +1,79 @@
+package com.andropc.app.play
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.PowerManager
+import android.util.Log
+import java.io.File
+import java.io.IOException
+
+/**
+ * Writes down what the phone did in every second of play, in files that stay on the phone. So speed, heat and power can be
+ * judged from real sessions, without a cable, which would charge the phone and warm it.
+ */
+class SessionRecorder(private val context: Context) {
+    private val folder = File(context.filesDir, "sessions")
+    private val start = System.currentTimeMillis()
+    private val lines = StringBuilder()
+    private var seconds = 0
+    private var unplugged = 0
+    private var unpluggedPictures = 0L
+    private var energy = 0.0
+    private var headroom = Float.NaN
+
+    @Synchronized
+    fun add(numbers: Numbers, orders: Orders) {
+        if (numbers.pictures <= 0) return
+        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        val watts = if (plugged) null else watts(battery)
+        // Android answers this only now and then.
+        if (seconds % 10 == 0) headroom = context.getSystemService(PowerManager::class.java).getThermalHeadroom(0)
+        seconds++
+        if (watts != null) {
+            unplugged++
+            unpluggedPictures += numbers.pictures
+            energy += watts
+        }
+        lines.append(
+            listOf(
+                (System.currentTimeMillis() - start) / 1000, numbers.pictures, numbers.between, numbers.cpu, numbers.gpu, Meters.chipClock(),
+                headroom.takeUnless(Float::isNaN)?.let { "%.2f".format(java.util.Locale.ROOT, it) }, numbers.temperature,
+                watts?.let { "%.2f".format(java.util.Locale.ROOT, it) }, orders.limit, orders.shading.ordinal,
+            ).joinToString(",") { it?.toString() ?: "" },
+        ).append('\n')
+    }
+
+    /** Adds what is new to the file of this session, and removes the oldest files. */
+    @Synchronized
+    fun save(gameId: String) {
+        if (lines.isEmpty()) return
+        try {
+            folder.mkdirs()
+            val file = File(folder, "$start-$gameId.csv")
+            if (!file.exists()) file.writeText("$COLUMNS\n")
+            file.appendText(lines.toString())
+            lines.clear()
+            folder.listFiles().orEmpty().sortedByDescending { it.name }.drop(KEPT).forEach { it.delete() }
+        } catch (e: IOException) {
+            Log.w("AndroPC", "the session was not written down", e)
+        }
+        if (unplugged >= 60) Log.i("AndroPC", "power: %.1f W, %.0f mJ for a picture".format(java.util.Locale.ROOT, energy / unplugged, 1000 * energy / unpluggedPictures))
+    }
+
+    private fun watts(battery: Intent?): Double? {
+        val volts = battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)?.takeIf { it > 0 } ?: return null
+        val current = context.getSystemService(BatteryManager::class.java).getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+        if (current == 0L || current == Long.MIN_VALUE) return null
+        // Android wants millionths of an ampere. Some phones, Samsung's among them, give thousandths.
+        val amperes = kotlin.math.abs(current).let { if (it < 20_000) it / 1e3 else it / 1e6 }
+        return amperes * volts / 1000
+    }
+
+    private companion object {
+        const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading"
+        const val KEPT = 30
+    }
+}

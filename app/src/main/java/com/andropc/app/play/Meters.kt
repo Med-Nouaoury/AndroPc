@@ -43,7 +43,7 @@ class Meters(private val context: Context) {
             pictures = ((framesNow - frames) / seconds + 0.5).toInt(),
             // Below 0 when a program ended and took its time along.
             cpu = ((processorNow - processor) / seconds / cores * 100).takeIf { it >= 0 }?.toInt()?.coerceAtMost(100),
-            gpu = gpuFiles.firstNotNullOfOrNull { busyPercent(it) },
+            gpu = chipBusy(),
             temperature = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)?.takeIf { it > 0 }?.let { (it + 5) / 10 },
             battery = battery?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100) }
                 ?.takeIf { it >= 0 },
@@ -56,16 +56,26 @@ class Meters(private val context: Context) {
         return numbers
     }
 
-    private companion object {
+    companion object {
+        /** In percent, or null when the phone does not tell. */
+        fun chipBusy(): Int? = gpuFiles.firstNotNullOfOrNull(::busyPercent)
+
+        /** In MHz, or null when the phone does not tell. Only Adreno chips do. */
+        fun chipClock(): Int? = try {
+            File("/sys/class/kgsl/kgsl-3d0/clock_mhz").readText().trim().toIntOrNull()
+        } catch (_: IOException) {
+            null
+        }
+
         /** Where drivers for Adreno and Mali chips say how busy they are. */
-        val gpuFiles = listOf(
+        private val gpuFiles = listOf(
             "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
             "/sys/class/kgsl/kgsl-3d0/gpubusy",
             "/sys/kernel/gpu/gpu_busy",
             "/sys/class/misc/mali0/device/utilization",
         ).map(::File)
 
-        fun busyPercent(file: File): Int? = try {
+        private fun busyPercent(file: File): Int? = try {
             percentIn(file.readText())
         } catch (_: IOException) {
             null

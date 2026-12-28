@@ -5,10 +5,12 @@
 // So do shadow maps, which have no colors to save on.
 //
 // DXVK says for every draw whether depth is written, in the command buffer. Others, like VKD3D-Proton, fix it in the pipeline.
+// In both cases the size is only decided while commands are recorded, so the app can change it from one picture to the next.
 #pragma once
 
 #include <vulkan/vulkan.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -17,11 +19,13 @@
 #include <unordered_map>
 #include <vector>
 
+#include "live.h"
+
 namespace lighter {
 
 #define LIGHTER_FUNCTIONS(F)                                                                         \
     F(vkCreateGraphicsPipelines) F(vkBeginCommandBuffer) F(vkCmdBeginRendering) F(vkCmdSetDepthWriteEnable) \
-    F(vkCmdSetFragmentShadingRateKHR)
+    F(vkCmdSetFragmentShadingRateKHR) F(vkCmdBindPipeline) F(vkDestroyPipeline)
 
 // The driver's own functions.
 inline struct {
@@ -30,18 +34,24 @@ inline struct {
 #undef F
 } driver;
 
-// How many pixels get one color, from ANDROPC_SHADING, like 2x1. Every graphics chip that can do this at all can do 2x1 and 2x2.
-inline VkExtent2D asked() {
-    static const VkExtent2D size = [] {
+// The least that the player wants, from ANDROPC_SHADING: 2x1, 2x2, or live when only the app decides. -1 for not at all.
+inline int chosen() {
+    static const int size = [] {
         const char* text = getenv("ANDROPC_SHADING");
-        if (text && !strcmp(text, "2x1")) return VkExtent2D{2, 1};
-        if (text && !strcmp(text, "2x2")) return VkExtent2D{2, 2};
-        return VkExtent2D{1, 1};
+        if (!text) return -1;
+        return !strcmp(text, "2x1") ? 1 : !strcmp(text, "2x2") ? 2 : !strcmp(text, "live") ? 0 : -1;
     }();
     return size;
 }
 
-inline bool wanted() { return asked().width > 1; }
+inline bool wanted() { return chosen() >= 0; }
+
+// How many pixels get one color now. Every graphics chip that can do this at all can do 2x1 and 2x2.
+inline VkExtent2D asked() {
+    const int now = static_cast<int>(live::orders().shading.load(std::memory_order_relaxed));
+    const int size = now > chosen() ? now : chosen();
+    return {size >= 1 ? 2u : 1u, size >= 2 ? 2u : 1u};
+}
 
 constexpr VkFragmentShadingRateCombinerOpKHR kKeep[2] = {VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR,
                                                          VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR};
@@ -58,7 +68,7 @@ inline std::unordered_map<VkCommandBuffer, Recording> recordings;
 
 template <typename Change>
 void change(VkCommandBuffer commands, Change how) {
-    bool coarse;
+    int coarse;
     {
         std::lock_guard<std::mutex> guard(recordingsLock);
         Recording& now = recordings[commands];
@@ -111,17 +121,17 @@ inline bool has(const VkPipelineDynamicStateCreateInfo* states, VkDynamicState w
     return false;
 }
 
-// For DXVK: the command buffer says how fine to draw.
-inline VkResult VKAPI_CALL createChanging(VkDevice device, VkPipelineCache cache, uint32_t count, const VkGraphicsPipelineCreateInfo* infos,
-                                          const VkAllocationCallbacks* allocator, VkPipeline* out) {
-    std::vector<VkGraphicsPipelineCreateInfo> changed(infos, infos + count);
-    std::deque<VkPipelineDynamicStateCreateInfo> states;
-    std::deque<std::vector<VkDynamicState>> names;
-    for (auto& info : changed) {
-        // One that is put together from parts takes this from them.
-        if (!info.stageCount) continue;
-        auto& all = names.emplace_back();
-        auto& state = states.emplace_back(VkPipelineDynamicStateCreateInfo{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO});
+// Copies of what pipelines are made from, with the size left open.
+class Opened {
+public:
+    explicit Opened(uint32_t count, const VkGraphicsPipelineCreateInfo* infos) : infos_(infos, infos + count) {}
+
+    VkGraphicsPipelineCreateInfo& operator[](size_t i) { return infos_[i]; }
+    const VkGraphicsPipelineCreateInfo* data() const { return infos_.data(); }
+
+    void open(VkGraphicsPipelineCreateInfo& info) {
+        auto& all = names_.emplace_back();
+        auto& state = states_.emplace_back(VkPipelineDynamicStateCreateInfo{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO});
         if (info.pDynamicState) {
             state = *info.pDynamicState;
             all.assign(state.pDynamicStates, state.pDynamicStates + state.dynamicStateCount);
@@ -131,42 +141,126 @@ inline VkResult VKAPI_CALL createChanging(VkDevice device, VkPipelineCache cache
         state.pDynamicStates = all.data();
         info.pDynamicState = &state;
     }
+
+private:
+    std::vector<VkGraphicsPipelineCreateInfo> infos_;
+    std::deque<VkPipelineDynamicStateCreateInfo> states_;
+    std::deque<std::vector<VkDynamicState>> names_;
+};
+
+// For DXVK: the command buffer says how fine to draw.
+inline VkResult VKAPI_CALL createChanging(VkDevice device, VkPipelineCache cache, uint32_t count, const VkGraphicsPipelineCreateInfo* infos,
+                                          const VkAllocationCallbacks* allocator, VkPipeline* out) {
+    Opened changed(count, infos);
+    for (uint32_t i = 0; i < count; i++) {
+        // One that is put together from parts takes this from them.
+        if (infos[i].stageCount) changed.open(changed[i]);
+    }
     return driver.vkCreateGraphicsPipelines(device, cache, count, changed.data(), allocator, out);
 }
 
-// For everything else: the pipeline itself says it, when it is made for writing depth.
-inline VkResult VKAPI_CALL createFixed(VkDevice device, VkPipelineCache cache, uint32_t count, const VkGraphicsPipelineCreateInfo* infos,
-                                       const VkAllocationCallbacks* allocator, VkPipeline* out) {
-    std::vector<VkGraphicsPipelineCreateInfo> changed(infos, infos + count);
-    std::deque<VkPipelineFragmentShadingRateStateCreateInfoKHR> rates;
-    for (auto& info : changed) {
-        bool whole = !(info.flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR);
-        for (auto* more = static_cast<const VkBaseInStructure*>(info.pNext); more; more = more->pNext) {
-            whole &= more->sType != VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR &&
-                     more->sType != VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT &&
-                     more->sType != VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR;
+// The pipelines that draw solid things. Games choose one thousands of times for a picture, from several threads, so looking
+// one up takes no lock. A full table only means that further pipelines are left as they are.
+class Pipelines {
+public:
+    bool add(VkPipeline pipeline) {
+        if (count_.load(std::memory_order_relaxed) > kSize / 2) return false;
+        for (size_t at = start(pipeline);; at = (at + 1) % kSize) {
+            uint64_t seen = slots_[at].load(std::memory_order_relaxed);
+            if (seen == kEmpty || seen == kGone) {
+                if (!slots_[at].compare_exchange_strong(seen, key(pipeline), std::memory_order_release)) {
+                    at = (at + kSize - 1) % kSize;  // another thread took it, so look again
+                    continue;
+                }
+                if (seen == kEmpty) count_.fetch_add(1, std::memory_order_relaxed);
+                return true;
+            }
         }
-        const auto* depth = info.pDepthStencilState;
-        if (!whole || !depth || !depth->depthTestEnable || !depth->depthWriteEnable) continue;
-        // VKD3D-Proton can still turn writing off, for a depth buffer that is only read. The pipeline says what the game wants.
-        if (has(info.pDynamicState, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE)) continue;
-        if (!info.pColorBlendState || !info.pColorBlendState->attachmentCount) continue;
-        auto& rate = rates.emplace_back(VkPipelineFragmentShadingRateStateCreateInfoKHR{
-            VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR});
-        rate.pNext = info.pNext;
-        rate.fragmentSize = asked();
-        rate.combinerOps[0] = kKeep[0];
-        rate.combinerOps[1] = kKeep[1];
-        info.pNext = &rate;
     }
-    return driver.vkCreateGraphicsPipelines(device, cache, count, changed.data(), allocator, out);
+
+    bool has(VkPipeline pipeline) const { return find(pipeline) < kSize; }
+
+    void remove(VkPipeline pipeline) {
+        if (size_t at = find(pipeline); at < kSize) slots_[at].store(kGone, std::memory_order_release);
+    }
+
+private:
+    static constexpr size_t kSize = 1 << 16;
+    static constexpr uint64_t kEmpty = 0, kGone = 1;
+
+    static uint64_t key(VkPipeline pipeline) { return (uint64_t)pipeline; }
+    static size_t start(VkPipeline pipeline) { return (key(pipeline) * 0x9E3779B97F4A7C15ull) >> 48; }
+
+    size_t find(VkPipeline pipeline) const {
+        for (size_t at = start(pipeline);; at = (at + 1) % kSize) {
+            uint64_t seen = slots_[at].load(std::memory_order_acquire);
+            if (seen == key(pipeline)) return at;
+            if (seen == kEmpty) return kSize;
+        }
+    }
+
+    std::atomic<uint64_t> slots_[kSize] = {};
+    std::atomic<size_t> count_{0};
+};
+
+inline Pipelines solid;
+
+inline bool drawsSolid(const VkGraphicsPipelineCreateInfo& info) {
+    if (info.flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) return false;
+    for (auto* more = static_cast<const VkBaseInStructure*>(info.pNext); more; more = more->pNext) {
+        if (more->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR || more->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT ||
+            more->sType == VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR) {
+            return false;
+        }
+    }
+    const auto* depth = info.pDepthStencilState;
+    // VKD3D-Proton can still turn writing off, for a depth buffer that is only read. The pipeline says what the game wants.
+    if (!depth || !depth->depthTestEnable || !depth->depthWriteEnable || has(info.pDynamicState, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE)) return false;
+    return info.pColorBlendState && info.pColorBlendState->attachmentCount;
+}
+
+// For everything else: pipelines made for writing depth are remembered.
+inline VkResult VKAPI_CALL createKnown(VkDevice device, VkPipelineCache cache, uint32_t count, const VkGraphicsPipelineCreateInfo* infos,
+                                       const VkAllocationCallbacks* allocator, VkPipeline* out) {
+    Opened changed(count, infos);
+    std::vector<bool> open(count);
+    for (uint32_t i = 0; i < count; i++) {
+        if ((open[i] = drawsSolid(infos[i]))) changed.open(changed[i]);
+    }
+    VkResult result = driver.vkCreateGraphicsPipelines(device, cache, count, changed.data(), allocator, out);
+    for (uint32_t i = 0; i < count; i++) {
+        if (!open[i] || !out[i] || solid.add(out[i])) continue;
+        // Nobody would say how fine it draws. Leave it as the program wanted it.
+        driver.vkDestroyPipeline(device, out[i], allocator);
+        out[i] = VK_NULL_HANDLE;
+        VkResult again = driver.vkCreateGraphicsPipelines(device, cache, 1, &infos[i], allocator, &out[i]);
+        if (again != VK_SUCCESS) result = again;
+    }
+    return result;
+}
+
+inline void VKAPI_CALL bindPipeline(VkCommandBuffer commands, VkPipelineBindPoint point, VkPipeline pipeline) {
+    driver.vkCmdBindPipeline(commands, point, pipeline);
+    if (point != VK_PIPELINE_BIND_POINT_GRAPHICS || !solid.has(pipeline)) return;
+    const VkExtent2D size = asked();
+    driver.vkCmdSetFragmentShadingRateKHR(commands, &size, kKeep);
+}
+
+inline void VKAPI_CALL destroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks* allocator) {
+    // First, because the driver may give the next one the same name.
+    if (pipeline) solid.remove(pipeline);
+    driver.vkDestroyPipeline(device, pipeline, allocator);
 }
 
 // The function that takes the place of the driver's, or null. perDraw: the program is DXVK.
 inline PFN_vkVoidFunction ours(const char* name, bool perDraw) {
     auto is = [&](const char* other) { return !strcmp(name, other); };
-    if (is("vkCreateGraphicsPipelines")) return reinterpret_cast<PFN_vkVoidFunction>(perDraw ? createChanging : createFixed);
-    if (!perDraw) return nullptr;
+    if (is("vkCreateGraphicsPipelines")) return reinterpret_cast<PFN_vkVoidFunction>(perDraw ? createChanging : createKnown);
+    if (!perDraw) {
+        if (is("vkCmdBindPipeline")) return reinterpret_cast<PFN_vkVoidFunction>(bindPipeline);
+        if (is("vkDestroyPipeline")) return reinterpret_cast<PFN_vkVoidFunction>(destroyPipeline);
+        return nullptr;
+    }
     if (is("vkBeginCommandBuffer")) return reinterpret_cast<PFN_vkVoidFunction>(beginCommandBuffer);
     if (is("vkCmdBeginRendering") || is("vkCmdBeginRenderingKHR")) return reinterpret_cast<PFN_vkVoidFunction>(beginRendering);
     if (is("vkCmdSetDepthWriteEnable") || is("vkCmdSetDepthWriteEnableEXT")) return reinterpret_cast<PFN_vkVoidFunction>(setDepthWriteEnable);

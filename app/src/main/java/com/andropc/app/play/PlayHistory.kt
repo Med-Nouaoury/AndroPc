@@ -68,7 +68,7 @@ class SessionSpeed {
         seconds++
     }
 
-    private companion object {
+    companion object {
         /** A game that is held back by the chip still leaves it short pauses between two pictures. */
         const val BUSY = 80
 
@@ -76,6 +76,6 @@ class SessionSpeed {
         const val ALMOST_STEADY = PlayOptions.STEADY - 2
 
         /** Faster ones are counted together. */
-        const val MOST = 240
+        private const val MOST = 240
     }
 }

@@ -61,7 +61,9 @@ val AutoSetting.label: Int
         AutoSetting.HEAVY_GAME -> R.string.auto_heavy
         AutoSetting.SMALL_CHIP -> R.string.auto_chip
         AutoSetting.FEWER_PIXELS, AutoSetting.FEWEST_PIXELS -> R.string.auto_pixels
-        AutoSetting.STEADY, AutoSetting.STEADIEST -> R.string.auto_steady
+        AutoSetting.STEADY -> R.string.auto_steady
+        AutoSetting.LIGHTER, AutoSetting.LIGHTEST -> R.string.auto_lighter
+        AutoSetting.FULL_SHADING -> R.string.auto_full
         AutoSetting.MORE_PIXELS, AutoSetting.MOST_PIXELS -> R.string.auto_more
         AutoSetting.CAREFUL -> R.string.auto_careful
         AutoSetting.OTHER_LAYER -> R.string.auto_layer

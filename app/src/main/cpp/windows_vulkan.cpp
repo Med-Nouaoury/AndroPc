@@ -294,6 +294,7 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
         LIGHTER_FUNCTIONS(F)
 #undef F
         device.lighter = true;
+        live::orders().canShade = 1;
     }
     {
         std::lock_guard<std::mutex> guard(instancesLock);
@@ -787,10 +788,10 @@ VkResult VKAPI_CALL acquireNextImage2(VkDevice device, const VkAcquireNextImageI
 
 VkResult VKAPI_CALL queuePresent(VkQueue, const VkPresentInfoKHR* info) {
     side::busyThreads().picture();
-    if (info->swapchainCount > 0 && !from(info->pSwapchains[0])->device.limitsItself) {
+    if (info->swapchainCount > 0) {
         static std::mutex lock;
         std::lock_guard<std::mutex> guard(lock);
-        side::keepSpeedLimit();
+        side::keepSpeedLimit(from(info->pSwapchains[0])->device.limitsItself);
     }
     const uint64_t* ids = nullptr;
     for (auto next = static_cast<const VkBaseInStructure*>(info->pNext); next; next = next->pNext) {

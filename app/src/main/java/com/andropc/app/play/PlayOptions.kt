@@ -68,7 +68,7 @@ data class PlayOptions(
     val shape: PictureShape = PictureShape.FULL,
     /** The most pictures per second. A light scene that ran faster would only heat the phone for the next heavy one. */
     val speedLimit: Int = 60,
-    /** Let the app hold a heavy game at [STEADY] pictures per second and shade it less finely, when it cannot keep that up otherwise. */
+    /** Let the app hold a heavy game at [STEADY] pictures per second, or shade it less finely, while it runs. See [Conductor]. */
     val steady: Boolean = true,
     /** Show one more picture between every two of the game, made by the app, while the screen has time for them. */
     val smooth: Boolean = true,
@@ -105,25 +105,7 @@ data class PlayOptions(
     val extra: String = "",
 ) {
     /** [auto] only matters while the player has not chosen a size. */
-    fun rowsWith(auto: Set<AutoSetting>) = if (rows > 0) rows else AUTOMATIC_ROWS[minOf(stepsWith(auto), SMALLEST)]
-
-    /**
-     * How far the app goes to keep the game fluent. Up to [SMALLEST] it makes the picture smaller, unless the player chose a size.
-     * Beyond that, in two steps, it holds the game at [STEADY], where the graphics chip can rest and cool down in light scenes,
-     * and shades it less finely. Only play can show that a game needs that, so what is known before never goes so far.
-     */
-    fun stepsWith(auto: Set<AutoSetting>): Int {
-        val learned = auto.find { it in AutoSetting.learnedPictures }?.steps ?: 0
-        return when {
-            steady && learned > SMALLEST -> learned
-            rows > 0 -> 0
-            else -> (AutoSetting.knownSteps(auto) + learned).coerceIn(0, SMALLEST)
-        }
-    }
-
-    fun shadingWith(auto: Set<AutoSetting>) = maxOf(shading, Shading.entries[(stepsWith(auto) - SMALLEST).coerceAtLeast(0)])
-
-    fun limitWith(auto: Set<AutoSetting>) = if (stepsWith(auto) > SMALLEST) minOf(speedLimit, STEADY) else speedLimit
+    fun rowsWith(auto: Set<AutoSetting>) = if (rows > 0) rows else AUTOMATIC_ROWS[auto.sumOf { it.steps }.coerceIn(AUTOMATIC_ROWS.indices)]
 
     fun sharpWith(auto: Set<AutoSetting>) = sharp || (rows == 0 && rowsWith(auto) < USUAL_ROWS)
 
@@ -141,8 +123,9 @@ data class PlayOptions(
     }
 
     /** How often the phone's screen should change, so that every picture stays equally long, also with those that [smooth] adds. */
-    fun screenHertz(auto: Set<AutoSetting> = emptySet()): Int {
-        val shown = if (smooth) limitWith(auto) * 2 else limitWith(auto)
+    fun screenHertz(held: Boolean = false): Int {
+        val limit = if (held) minOf(speedLimit, STEADY) else speedLimit
+        val shown = if (smooth) limit * 2 else limit
         return listOf(60, 90, 120).firstOrNull { it % shown == 0 } ?: 120
     }
 
@@ -163,11 +146,11 @@ data class PlayOptions(
                 Translation.OWN -> details
             }.environment(),
         )
-        put("VKD3D_FRAME_RATE", "${limitWith(auto)}")
+        put("VKD3D_FRAME_RATE", "$speedLimit")
         tiles.drawing?.let { put("TU_AUTOTUNE_ALGO", it) }
-        shadingWith(auto).pixels?.let { put("ANDROPC_SHADING", it) }
+        (shading.pixels ?: "live".takeIf { steady })?.let { put("ANDROPC_SHADING", it) }
         // For games that use OpenGL or Vulkan themselves. Read by speed_limit.h.
-        put("ANDROPC_SPEED_LIMIT", "${limitWith(auto)}")
+        put("ANDROPC_SPEED_LIMIT", "$speedLimit")
         // Read by windows_audio.cpp.
         put("ANDROPC_VOLUME", "$volume")
         put("ANDROPC_SOUND_DELAY", "${soundDelay.milliseconds}")
@@ -180,12 +163,12 @@ data class PlayOptions(
      * everything from 10 on. This has to be a file: DXVK ignores a DXVK_CONFIG of 260 characters or more, without a word.
      * [phoneMemory] is in bytes, [cores] are those of the phone's processor.
      */
-    fun graphicsConfig(phoneMemory: Long = Long.MAX_VALUE, cores: Int = 8, auto: Set<AutoSetting> = emptySet()): List<String> = buildList {
+    fun graphicsConfig(phoneMemory: Long = Long.MAX_VALUE, cores: Int = 8): List<String> = buildList {
         fun both(name: String, value: Any, newer: String = "dxgi", newerName: String = name) {
             add("d3d9.$name = $value")
             add("$newer.$newerName = $value")
         }
-        both("maxFrameRate", limitWith(auto))
+        both("maxFrameRate", speedLimit)
         // Older games rarely ask for a clear distance, so they get it. In games since DirectX 10 the choice is in their own
         // settings, and forcing it also reaches shadows and effects, where it only costs the graphics chip time.
         if (textureFilter == AUTOMATIC_FILTER) add("d3d9.samplerAnisotropy = $OLD_GAMES_FILTER")
@@ -242,9 +225,6 @@ data class PlayOptions(
 
         /** What the app chooses from. Each has about two thirds of the pixels of the one before. */
         val AUTOMATIC_ROWS = listOf(USUAL_ROWS, 720, 600)
-
-        /** The last of these as a step, see [stepsWith]. */
-        const val SMALLEST = 2
 
         /** The least pictures per second that every game should keep up. */
         const val STEADY = 30

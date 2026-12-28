@@ -89,24 +89,6 @@ class PlayOptionsTest {
         assertEquals(listOf(true, false, false, true), listOf(PlayOptions().sharpWith(slow), PlayOptions().sharpWith(emptySet()), PlayOptions(rows = 900).sharpWith(slow), PlayOptions(rows = 900, sharp = true).sharpWith(slow)))
     }
 
-    /** The last two steps for a game that the graphics chip cannot keep at 30. They also reach a size that the player chose. */
-    @Test
-    fun holdsAHeavyGameAtThirty() {
-        val heavy = setOf(AutoSetting.HEAVY_GAME, AutoSetting.SMALL_CHIP)
-        for (options in listOf(PlayOptions(), PlayOptions(rows = 900))) for ((learned, pixels) in listOf(AutoSetting.STEADY to "2x1", AutoSetting.STEADIEST to "2x2")) {
-            val auto = heavy + learned
-            assertEquals(if (options.rows > 0) 900 else 600, options.rowsWith(auto))
-            assertEquals(listOf("30", "30", pixels), listOf("VKD3D_FRAME_RATE", "ANDROPC_SPEED_LIMIT", "ANDROPC_SHADING").map(options.environment(auto)::get))
-            assertTrue("dxgi.maxFrameRate = 30" in options.graphicsConfig(auto = auto))
-            val off = options.copy(steady = false)
-            assertEquals(options.rowsWith(auto), off.rowsWith(auto))
-            assertEquals(off.environment(), off.environment(auto))
-        }
-        // What is known without playing only makes the picture smaller, and nothing is less than the player asked for.
-        assertEquals(PlayOptions().environment(), PlayOptions().environment(heavy))
-        assertEquals("2x2", PlayOptions(shading = Shading.QUARTER).environment(setOf(AutoSetting.STEADY))["ANDROPC_SHADING"])
-    }
-
     @Test
     fun passesEveryChangeOn() {
         val environment = changed.environment()
@@ -151,8 +133,11 @@ class PlayOptionsTest {
     }
 
     @Test
-    fun shadesLessOnlyWhenAsked() =
-        assertEquals(listOf(null, "2x1", "2x2"), Shading.entries.map { PlayOptions(shading = it).environment()["ANDROPC_SHADING"] })
+    fun shadesLessOnlyWhenAskedOrWhileItRuns() {
+        fun shadings(steady: Boolean) = Shading.entries.map { PlayOptions(shading = it, steady = steady).environment()["ANDROPC_SHADING"] }
+        assertEquals(listOf("live", "2x1", "2x2"), shadings(steady = true))
+        assertEquals(listOf(null, "2x1", "2x2"), shadings(steady = false))
+    }
 
     @Test
     fun saysWhichExtraLinesAreWrong() {
@@ -180,7 +165,7 @@ class PlayOptionsTest {
         assertEquals(listOf(60, 120, 60, 90, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it, smooth = false).screenHertz() })
         // Room for one more picture between every two.
         assertEquals(listOf(60, 120, 120, 120, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it).screenHertz() })
-        assertEquals(60, PlayOptions().screenHertz(setOf(AutoSetting.STEADY)))
+        assertEquals(60, PlayOptions().screenHertz(held = true))
     }
 
     @Test

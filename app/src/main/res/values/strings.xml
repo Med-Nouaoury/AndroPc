@@ -149,7 +149,9 @@
     <string name="auto_heavy">A smaller picture, drawn larger with clear edges, because this is a heavy game.</string>
     <string name="auto_chip">A smaller picture, drawn larger with clear edges, to suit this phone\'s graphics chip.</string>
     <string name="auto_more">A larger picture than that after all, because the graphics chip had time left.</string>
-    <string name="auto_steady">Held at a steady 30, with lighter shading, because the graphics chip could not keep more up. Turn off Steady 30 in the settings to change this.</string>
+    <string name="auto_steady">Held at a steady 30 when it starts, because the graphics chip let it fall below that. Playcrest ends this when there is time left.</string>
+    <string name="auto_lighter">Lighter shading of solid things, because a trial during play showed that it makes this game faster.</string>
+    <string name="auto_full">No lighter shading than now, because a trial during play showed that it does not help this game.</string>
     <string name="auto_directx">DirectX instead of OpenGL, because it reaches the screen faster.</string>
     <string name="own_title">Own settings for this game</string>
     <string name="own_on">Changes here affect only this game.</string>
@@ -177,7 +179,7 @@
     <string name="smooth">Smooth motion</string>
     <string name="smooth_about">The app adds one picture between every two of the game, so movement looks smoother. The game itself does not get faster, and reacts a little later.</string>
     <string name="steady">Steady 30</string>
-    <string name="steady_about">When a game keeps falling below 30, the app holds it at 30 and shades it more lightly from the next start on.</string>
+    <string name="steady_about">When a game keeps falling below 30, the app holds it at 30 while you play. If that is not enough, it tries lighter shading for half a minute and keeps it only when it helps.</string>
     <string name="sharp">Clear edges</string>
     <string name="sharp_about">Draws a smaller picture larger with sharper edges. Best with 720 or 800 rows of pixels.</string>
     <string name="rows_600">Fastest, clearly softer</string>

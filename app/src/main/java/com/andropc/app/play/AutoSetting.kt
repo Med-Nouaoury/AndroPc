@@ -8,8 +8,7 @@ import com.andropc.app.pe.CpuArch
 
 /**
  * What the app sets by itself for a game, because its engine needs it or gains nothing from the usual value. The [steps]
- * of all that apply are added up. The first ones make the picture smaller, and the others keep a heavy game at a steady
- * speed: see [PlayOptions.stepsWith].
+ * of all that apply are added up, and each makes the picture one size smaller, see [PlayOptions.rowsWith].
  */
 enum class AutoSetting(val steps: Int = 0) {
     /** These write code while they run, from several threads. Box64's notes advise smaller blocks and stricter memory for them. */
@@ -40,13 +39,19 @@ enum class AutoSetting(val steps: Int = 0) {
     FEWER_PIXELS(1),
     FEWEST_PIXELS(2),
 
-    /** Learned from play: even the smallest picture was not steady at [PlayOptions.STEADY] pictures per second. These replace all other steps. */
-    STEADY(3),
-    STEADIEST(4),
-
     /** Learned from play: the graphics chip has time left. */
     MORE_PIXELS(-1),
     MOST_PIXELS(-2),
+
+    /** Learned from play, and where the next one begins: held at [PlayOptions.STEADY] pictures per second, see [Conductor]. */
+    STEADY,
+
+    /** The same for [Shading.HALF] and [Shading.QUARTER], which made this game's pictures faster on this phone. */
+    LIGHTER,
+    LIGHTEST,
+
+    /** Lighter shading than now did not, so it is not tried again. */
+    FULL_SHADING,
 
     /** Only after a crash: like [Translation.SAFE]. See [Recovery]. */
     CAREFUL,
@@ -62,7 +67,7 @@ enum class AutoSetting(val steps: Int = 0) {
         TOUCH -> options.controls == Controls.TOUCH
         DIRECTX -> options.environment(setOf(this)).let { it == options.environment() + ("RENPY_RENDERER" to "angle2") }
         HEAVY_GAME, SMALL_CHIP, FEWER_PIXELS, FEWEST_PIXELS, MORE_PIXELS, MOST_PIXELS -> options.rows == 0
-        STEADY, STEADIEST -> options.steady
+        STEADY, LIGHTER, LIGHTEST, FULL_SHADING -> options.steady
         FEW_SIZES, OTHER_LAYER -> true
     }
 
@@ -70,10 +75,10 @@ enum class AutoSetting(val steps: Int = 0) {
         private val newer = setOf(GraphicsApi.D3D10, GraphicsApi.D3D11, GraphicsApi.D3D12, GraphicsApi.VULKAN)
 
         /** Those that [Recovery.pictureAfter] chooses one of. */
-        val learnedPictures = setOf(MOST_PIXELS, MORE_PIXELS, FEWER_PIXELS, FEWEST_PIXELS, STEADY, STEADIEST)
+        val learnedPictures = setOf(MOST_PIXELS, MORE_PIXELS, FEWER_PIXELS, FEWEST_PIXELS)
 
-        /** How much smaller the picture is before the game was played, given [auto], which may also have learned settings. */
-        fun knownSteps(auto: Set<AutoSetting>) = minOf((auto - learnedPictures).sumOf { it.steps }, PlayOptions.SMALLEST)
+        /** Those that [Conductor] finds out. */
+        val conducted = setOf(STEADY, LIGHTER, LIGHTEST, FULL_SHADING)
 
         /** Files of this size, in bytes, are mostly pictures and models in a detail that costs the graphics chip time. */
         private const val HEAVY_BYTES = 20_000_000_000

@@ -18,6 +18,7 @@ import com.andropc.app.plan.NeedsReport
 import com.andropc.app.plan.Redistributable
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Gamepad
+import com.andropc.app.play.Live
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
 import com.andropc.app.play.screenMode
@@ -64,6 +65,7 @@ class Windows(
     private val unix = File(wine, "lib/wine/aarch64-unix")
     private val programs = File(context.applicationInfo.nativeLibraryDir)
     private val screen = File(temp, "screen")
+    private val live = File(temp, "live")
 
     /** Runs a small Windows program, for 32 and for 64 bits, that checks its own results. Blocks for up to minutes the first time. */
     fun selfTest(onProgress: (EngineTest) -> Unit): EngineTest = synchronized(oneAtATime) {
@@ -252,8 +254,9 @@ class Windows(
                 addLibraries(log, onProgress)
                 // Named in engine/gamepad/gamepad.c.
                 Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
+                Live.connect(live)
                 val mode = options.screenMode(context, auto)
-                log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${options.limitWith(auto)} pictures per second\n")
+                log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${options.speedLimit} pictures per second\n")
                 if (options != PlayOptions()) log.append("options: ${options.toJson()}\n")
                 if (auto.isNotEmpty()) log.append("set by the app: ${auto.joinToString()}\n")
                 onProgress(PlayState.Starting)
@@ -474,6 +477,7 @@ class Windows(
         "ANDROPC_SCREEN_SIZES" to if (AutoSetting.FEW_SIZES in auto) "few" else "all",
         // Read by windows_vulkan.cpp and windows_side.cpp.
         "ANDROPC_SCREEN" to screen.path,
+        "ANDROPC_LIVE" to live.path,
         "ANDROPC_VULKAN" to File(wine, "lib/libvulkan_freedreno.so").path,
         "MESA_SHADER_CACHE_DIR" to preparedShaders(context).path,
         // Games write vertices and values straight into the graphics chip's memory. Without this it is memory that the
@@ -496,7 +500,7 @@ class Windows(
 
     /** Writes the options of the DirectX layers down, and returns where programs find them. */
     private fun graphicsConfig(): String {
-        val lines = options.graphicsConfig(phoneMemory, Runtime.getRuntime().availableProcessors(), auto)
+        val lines = options.graphicsConfig(phoneMemory, Runtime.getRuntime().availableProcessors())
         File(drive, "drive_c/$GRAPHICS_CONFIG").writeText(lines.joinToString("\n", postfix = "\n"))
         return "C:\\${GRAPHICS_CONFIG.replace('/', '\\')}"
     }
