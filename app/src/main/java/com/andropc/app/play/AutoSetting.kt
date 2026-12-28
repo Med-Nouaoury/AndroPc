@@ -83,6 +83,9 @@ enum class AutoSetting(val steps: Int = 0) {
         /** Those that [Conductor] finds out. */
         val conducted = setOf(STEADY, LIGHTER, LIGHTEST, FULL_SHADING)
 
+        /** Those that go again by themselves when the graphics chip has time left. */
+        val corrected = learnedPictures + setOf(STEADY, LIGHTER, LIGHTEST)
+
         /** Files of this size, in bytes, are mostly pictures and models in a detail that costs the graphics chip time. */
         private const val HEAVY_BYTES = 20_000_000_000
 

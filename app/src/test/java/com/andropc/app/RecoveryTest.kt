@@ -4,6 +4,7 @@ import com.andropc.app.plan.Problem
 import com.andropc.app.play.Attempt
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Conductor
+import com.andropc.app.play.LearnedStore
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Recovery
 import com.andropc.app.play.SessionSpeed
@@ -108,5 +109,16 @@ class RecoveryTest {
         for (translation in Translation.entries.filter { it != Translation.BALANCED }) assertNull(next(Problem.Crash(null), again, PlayOptions(translation = translation)))
         val careful = PlayOptions().environment(setOf(AutoSetting.CAREFUL, AutoSetting.MADE_CODE))
         assertEquals(PlayOptions(translation = Translation.SAFE).environment(), careful)
+    }
+
+    @Test
+    fun `an update keeps only what the app takes back by itself`() {
+        val text = "21 STEADY LIGHTER FULL_SHADING CAREFUL OTHER_LAYER FEWER_PIXELS GONE"
+        assertEquals(
+            setOf(AutoSetting.STEADY, AutoSetting.LIGHTER, AutoSetting.FULL_SHADING, AutoSetting.CAREFUL, AutoSetting.OTHER_LAYER, AutoSetting.FEWER_PIXELS),
+            LearnedStore.read(text, "21"),
+        )
+        assertEquals(setOf(AutoSetting.STEADY, AutoSetting.LIGHTER, AutoSetting.FEWER_PIXELS), LearnedStore.read(text, "22"))
+        assertEquals(emptySet<AutoSetting>(), LearnedStore.read("21", "22"))
     }
 }

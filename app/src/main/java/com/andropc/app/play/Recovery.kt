@@ -73,18 +73,25 @@ object Recovery {
 class LearnedStore(context: Context) {
     private val store = context.getSharedPreferences("learned", Context.MODE_PRIVATE)
 
-    /** An update may have removed the reason, so what was learned before it does not count. */
     private val version = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode.toString()
 
-    fun of(gameId: String): Set<AutoSetting> {
-        val words = store.getString(gameId, null)?.split(' ') ?: return emptySet()
-        if (words.first() != version) return emptySet()
-        return words.drop(1).mapNotNullTo(mutableSetOf()) { word -> AutoSetting.entries.find { it.name == word } }
-    }
+    fun of(gameId: String): Set<AutoSetting> = store.getString(gameId, null)?.let { read(it, version) }.orEmpty()
 
     fun save(gameId: String, settings: Set<AutoSetting>) {
         if (settings.isEmpty()) forget(gameId) else store.edit().putString(gameId, (listOf(version) + settings.map { it.name }).joinToString(" ")).apply()
     }
 
     fun forget(gameId: String) = store.edit().remove(gameId).apply()
+
+    companion object {
+        /**
+         * What [text] says for this [version] of the app. An update may have removed the reason for the rest, so only what the
+         * app takes back by itself outlives one. Without it, every heavy game would first heat the phone up again.
+         */
+        fun read(text: String, version: String): Set<AutoSetting> {
+            val words = text.split(' ')
+            val learned = words.drop(1).mapNotNull { word -> AutoSetting.entries.find { it.name == word } }.toSet()
+            return if (words.first() == version) learned else learned intersect AutoSetting.corrected
+        }
+    }
 }
