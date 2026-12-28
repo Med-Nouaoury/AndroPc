@@ -22,6 +22,7 @@ The goal is an app that runs PC games in general, not a list of them. [Architect
 | **Check everything**, under This phone: one answer for each thing that games need | Passes on a Galaxy S24 Ultra |
 | Settings by themselves: the app finds out what a game was made with, and sets what that engine needs | Works on sample folders. Unity, Unreal, Godot, GameMaker, RPG Maker, Ren'Py and XNA are recognised; no game of theirs has been played yet |
 | Picture size by itself: smaller from the first start for heavy games and slower graphics chips, and one or two sizes up or down after 90 seconds of play. Smaller pictures are drawn larger with clear edges | Works in tests of the code. The smaller picture was seen with one game on a Galaxy S24 Ultra |
+| Steady 30: a game that the graphics chip lets fall below 30 again and again starts with a smaller picture the next time, and then held at 30 with lighter shading | Works in tests of the code. Not yet tried with a game |
 | Smooth motion: the app adds one picture of its own between every two of the game, while the screen has time for them. The number bar shows both, like 30 → 60 | Worked with a test picture on the Android emulator. Not yet seen in a game or on a phone |
 | Lighter shading of solid things, as an option for heavy games of every kind | Right to the pixel with DirectX 11 and 12 test programs on a PC. The effect on speed has not been measured on a phone |
 | Less work for the graphics chip in every DirectX game, and faster memory for what games write into it (see [the architecture](docs/ARCHITECTURE.md#speed-for-heavy-games)) | Built. The effect on speed has not been measured on a phone |
@@ -99,7 +100,7 @@ A game's threads wait for each other thousands of times per second. Wine asks a 
 
 | Page | What can be set |
 |---|---|
-| Picture | Resolution from 600 to 1080 rows; full screen, 16:9 or 4:3; a limit of 30, 40, 60, 90 or 120 pictures per second; smooth motion |
+| Picture | Resolution from 600 to 1080 rows; full screen, 16:9 or 4:3; a limit of 30, 40, 60, 90 or 120 pictures per second; steady 30; smooth motion |
 | Graphics | Texture filtering and sharpness, half-precision effects, lighter shading, tile rendering, quick reaction, and the graphics card and video memory that games see |
 | Processor | Safe, balanced or fast translation, or Box64's switches one by one. FEX, which translates 64-bit games, has fewer switches and gets the nearest ones |
 | Sound | Volume, and how much sound is prepared ahead |

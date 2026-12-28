@@ -31,9 +31,9 @@ class SessionSpeed {
     private var chipSeconds = 0
     private var busySeconds = 0
     private var chipSum = 0L
+    private var slowSeconds = 0
+    private val sorted = IntArray(MOST + 1)
     var seconds = 0
-        private set
-    var lowest = 0
         private set
 
     val average get() = if (seconds > 0) (sum.toDouble() / seconds + 0.5).toInt() else null
@@ -44,6 +44,16 @@ class SessionSpeed {
     /** How busy the graphics chip was on average, in percent. Null when the phone does not tell. */
     val chipLoad get() = if (chipSeconds > 0) chipSum.toDouble() / chipSeconds else null
 
+    /** The speed that nine of ten seconds reached. One slow moment does not count, but a game that is slow again and again does. */
+    val steady: Int?
+        get() {
+            var left = seconds / 10
+            return if (seconds == 0) null else sorted.indices.first { left -= sorted[it]; left < 0 }
+        }
+
+    /** In how much of the time the graphics chip alone kept the game below [PlayOptions.STEADY], from 0 to 1. Null as above. */
+    val chipTooSlow get() = if (chipSeconds > 0) slowSeconds.toDouble() / chipSeconds else null
+
     /** [chip] is how busy the graphics chip was in this second, in percent. */
     fun add(pictures: Int, chip: Int? = null) {
         if (pictures <= 0) return
@@ -51,14 +61,21 @@ class SessionSpeed {
             chipSeconds++
             chipSum += chip
             if (chip >= BUSY) busySeconds++
+            if (chip >= BUSY && pictures < ALMOST_STEADY) slowSeconds++
         }
-        lowest = if (seconds == 0) pictures else minOf(lowest, pictures)
         sum += pictures
+        sorted[minOf(pictures, MOST)]++
         seconds++
     }
 
     private companion object {
         /** A game that is held back by the chip still leaves it short pauses between two pictures. */
         const val BUSY = 80
+
+        /** The seconds of the app and those of the game do not begin together, so a picture or two may be counted in the next one. */
+        const val ALMOST_STEADY = PlayOptions.STEADY - 2
+
+        /** Faster ones are counted together. */
+        const val MOST = 240
     }
 }

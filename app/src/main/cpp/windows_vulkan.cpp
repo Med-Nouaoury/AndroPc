@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "lighter_shading.h"
+#include "speed_limit.h"
 #include "windows_side.h"
 
 using screen::Kind;
@@ -165,6 +166,7 @@ std::mutex instancesLock;
 std::unordered_map<VkInstance, std::string> usedInstances;
 std::unordered_multimap<std::string, VkInstance> idleInstances;
 std::vector<VkPhysicalDevice> dxvkDevices;  // the graphics chip as DXVK's connections know it
+std::vector<VkPhysicalDevice> vkd3dDevices;  // and as those of VKD3D-Proton do
 
 // Empty when the connection must not be used again.
 std::string describe(const VkInstanceCreateInfo& info) {
@@ -213,10 +215,12 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
 #define F(name) driver.name = reinterpret_cast<PFN_##name>(driver.find(*out, #name));
     DRIVER_FUNCTIONS(F)
 #undef F
-    if (about.pEngineName && !strcmp(about.pEngineName, "DXVK")) {
+    const bool dxvk = about.pEngineName && !strcmp(about.pEngineName, "DXVK");
+    if (dxvk || (about.pEngineName && !strncmp(about.pEngineName, "vkd3d", 5))) {
+        auto& known = dxvk ? dxvkDevices : vkd3dDevices;
         VkPhysicalDevice chips[8];
         uint32_t count = 8;
-        if (driver.vkEnumeratePhysicalDevices(*out, &count, chips) >= VK_SUCCESS) dxvkDevices.insert(dxvkDevices.end(), chips, chips + count);
+        if (driver.vkEnumeratePhysicalDevices(*out, &count, chips) >= VK_SUCCESS) known.insert(known.end(), chips, chips + count);
     }
     usedInstances[*out] = description;
     return VK_SUCCESS;
@@ -239,6 +243,7 @@ struct Device {
     uint32_t family;
     bool shares;  // the driver can draw into memory that the app made
     bool lighter = false, perDraw = false;  // see lighter_shading.h
+    bool limitsItself = false;  // DXVK and VKD3D-Proton keep the speed limit
 };
 
 std::mutex devicesLock;
@@ -288,9 +293,13 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
 #define F(name) lighter::driver.name = reinterpret_cast<PFN_##name>(driver.vkGetDeviceProcAddr(*out, #name));
         LIGHTER_FUNCTIONS(F)
 #undef F
-        std::lock_guard<std::mutex> guard(instancesLock);
         device.lighter = true;
-        device.perDraw = std::find(dxvkDevices.begin(), dxvkDevices.end(), physical) != dxvkDevices.end();
+    }
+    {
+        std::lock_guard<std::mutex> guard(instancesLock);
+        auto isOneOf = [&](const std::vector<VkPhysicalDevice>& chips) { return std::find(chips.begin(), chips.end(), physical) != chips.end(); };
+        device.perDraw = isOneOf(dxvkDevices);
+        device.limitsItself = device.perDraw || isOneOf(vkd3dDevices);
     }
     std::lock_guard<std::mutex> guard(devicesLock);
     devices[*out] = device;
@@ -778,6 +787,11 @@ VkResult VKAPI_CALL acquireNextImage2(VkDevice device, const VkAcquireNextImageI
 
 VkResult VKAPI_CALL queuePresent(VkQueue, const VkPresentInfoKHR* info) {
     side::busyThreads().picture();
+    if (info->swapchainCount > 0 && !from(info->pSwapchains[0])->device.limitsItself) {
+        static std::mutex lock;
+        std::lock_guard<std::mutex> guard(lock);
+        side::keepSpeedLimit();
+    }
     const uint64_t* ids = nullptr;
     for (auto next = static_cast<const VkBaseInStructure*>(info->pNext); next; next = next->pNext) {
         if (next->sType == VK_STRUCTURE_TYPE_PRESENT_ID_KHR) ids = reinterpret_cast<const VkPresentIdKHR*>(next)->pPresentIds;

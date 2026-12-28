@@ -27,26 +27,44 @@ object Recovery {
     }
 
     /**
-     * The learned size of the picture for the next start, judged by a session with [options], [known] about the game and phone,
-     * and [learned] before. The first minute of a game is not enough: it loads, and a menu says nothing about the game itself.
+     * The learned step for the next start, see [PlayOptions.stepsWith], judged by a session with [options], [known] about the
+     * game and phone, and [learned] before. The first minute of a game is not enough: it loads, and a menu says nothing about
+     * the game itself.
+     *
+     * A good average is not enough either. Down to the smallest picture the app goes for a fluent game. The steps after that
+     * cost more of its looks, so they are only for one that the graphics chip does not keep at [PlayOptions.STEADY].
      */
     fun pictureAfter(speed: SessionSpeed, options: PlayOptions, known: Set<AutoSetting>, learned: AutoSetting?): AutoSetting? {
         val pictures = speed.average ?: return learned
         val busy = speed.chipBusy ?: return learned
-        if (options.rows > 0 || speed.seconds < MEASURED_SECONDS) return learned
+        if (speed.seconds < MEASURED_SECONDS) return learned
+        val auto = known + setOfNotNull(learned)
+        val now = options.stepsWith(auto)
         // More than 60 is a wish, not a reason for a worse picture.
-        val goal = minOf(options.speedLimit, 60)
-        val change = when {
-            busy >= MOSTLY && pictures < goal * 0.5 -> 2
-            busy >= MOSTLY && pictures < goal * 0.75 -> 1
-            // The next size has half as many pixels again, which still leaves the chip some time.
-            speed.chipLoad!! < 50 && pictures >= goal * 0.9 -> -1
-            else -> return learned
-        }
-        val before = known.sumOf { it.steps }
-        val steps = (before + (learned?.steps ?: 0) + change).coerceIn(PlayOptions.AUTOMATIC_ROWS.indices) - before
-        return AutoSetting.learnedPictures.find { it.steps == steps.coerceAtLeast(-1) }
+        val goal = minOf(options.limitWith(auto), 60)
+        val unsteady = speed.chipTooSlow!! > 0.1
+        val smallest = PlayOptions.SMALLEST
+        val chosen = options.rows > 0
+        val next = when {
+            now >= smallest || chosen -> when {
+                unsteady && options.steady -> maxOf(now, smallest) + 1
+                // A chosen size has nothing between the first of these steps and none.
+                hasTimeLeft(speed, goal) -> if (chosen && now <= smallest + 1) 0 else now - 1
+                else -> now
+            }
+            busy >= MOSTLY && pictures < goal * 0.5 -> smallest
+            unsteady || (busy >= MOSTLY && pictures < goal * 0.75) -> now + 1
+            hasTimeLeft(speed, goal) -> now - 1
+            else -> now
+        }.coerceIn(0, smallest + 2)
+        if (next == now) return learned
+        val step = if (next > smallest || chosen) next else next - AutoSetting.knownSteps(known)
+        return AutoSetting.learnedPictures.find { it.steps == step }
     }
+
+    /** The next size has half as many pixels again, which still leaves the chip some time. */
+    private fun hasTimeLeft(speed: SessionSpeed, goal: Int) =
+        speed.chipLoad!! < 50 && speed.average!! >= goal * 0.9 && speed.chipTooSlow!! < 0.02
 
     private const val MEASURED_SECONDS = 90
 

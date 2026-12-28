@@ -35,7 +35,7 @@ class AutoSettingTest {
         }
         for (name in listOf("Adreno (TM) 740", "Turnip Adreno (TM) 750", "Adreno (TM) 830", "Adreno X1-85")) assertEquals(name, 900, rows(name))
         for (name in listOf("Adreno (TM) 730", "Adreno (TM) 660", "Adreno (TM) 810")) assertEquals(name, 720, rows(name))
-        assertEquals(720, rows("Adreno (TM) 750", 45_000_000_000))
+        assertEquals(600, rows("Adreno (TM) 750", 45_000_000_000))
         assertEquals(600, rows("Adreno (TM) 660", 45_000_000_000))
     }
 

@@ -363,7 +363,7 @@ private fun Ended(end: PlayState.Ended, title: String?, measures: Boolean, cover
             Row(Modifier.widthIn(max = 640.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
                 Fact(stringResource(R.string.stat_time), duration(speed.seconds.toLong()), Modifier.weight(1f))
                 Fact(stringResource(R.string.stat_speed), speed.average?.let { stringResource(R.string.fps, it) } ?: "–", Modifier.weight(1f))
-                Fact(stringResource(R.string.stat_lowest), if (speed.seconds == 0) "–" else stringResource(R.string.fps, speed.lowest), Modifier.weight(1f))
+                Fact(stringResource(R.string.stat_steady), speed.steady?.let { stringResource(R.string.fps, it) } ?: "–", Modifier.weight(1f))
             }
         }
         if (showLog) {

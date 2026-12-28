@@ -68,6 +68,8 @@ data class PlayOptions(
     val shape: PictureShape = PictureShape.FULL,
     /** The most pictures per second. A light scene that ran faster would only heat the phone for the next heavy one. */
     val speedLimit: Int = 60,
+    /** Let the app hold a heavy game at [STEADY] pictures per second and shade it less finely, when it cannot keep that up otherwise. */
+    val steady: Boolean = true,
     /** Show one more picture between every two of the game, made by the app, while the screen has time for them. */
     val smooth: Boolean = true,
 
@@ -103,7 +105,25 @@ data class PlayOptions(
     val extra: String = "",
 ) {
     /** [auto] only matters while the player has not chosen a size. */
-    fun rowsWith(auto: Set<AutoSetting>) = if (rows > 0) rows else AUTOMATIC_ROWS[auto.sumOf { it.steps }.coerceIn(AUTOMATIC_ROWS.indices)]
+    fun rowsWith(auto: Set<AutoSetting>) = if (rows > 0) rows else AUTOMATIC_ROWS[minOf(stepsWith(auto), SMALLEST)]
+
+    /**
+     * How far the app goes to keep the game fluent. Up to [SMALLEST] it makes the picture smaller, unless the player chose a size.
+     * Beyond that, in two steps, it holds the game at [STEADY], where the graphics chip can rest and cool down in light scenes,
+     * and shades it less finely. Only play can show that a game needs that, so what is known before never goes so far.
+     */
+    fun stepsWith(auto: Set<AutoSetting>): Int {
+        val learned = auto.find { it in AutoSetting.learnedPictures }?.steps ?: 0
+        return when {
+            steady && learned > SMALLEST -> learned
+            rows > 0 -> 0
+            else -> (AutoSetting.knownSteps(auto) + learned).coerceIn(0, SMALLEST)
+        }
+    }
+
+    fun shadingWith(auto: Set<AutoSetting>) = maxOf(shading, Shading.entries[(stepsWith(auto) - SMALLEST).coerceAtLeast(0)])
+
+    fun limitWith(auto: Set<AutoSetting>) = if (stepsWith(auto) > SMALLEST) minOf(speedLimit, STEADY) else speedLimit
 
     fun sharpWith(auto: Set<AutoSetting>) = sharp || (rows == 0 && rowsWith(auto) < USUAL_ROWS)
 
@@ -121,7 +141,10 @@ data class PlayOptions(
     }
 
     /** How often the phone's screen should change, so that every picture stays equally long, also with those that [smooth] adds. */
-    val screenHertz get() = listOf(60, 90, 120).firstOrNull { it % (if (smooth) speedLimit * 2 else speedLimit) == 0 } ?: 120
+    fun screenHertz(auto: Set<AutoSetting> = emptySet()): Int {
+        val shown = if (smooth) limitWith(auto) * 2 else limitWith(auto)
+        return listOf(60, 90, 120).firstOrNull { it % shown == 0 } ?: 120
+    }
 
     /**
      * What Wine, the translators, the DirectX layers and the app's own libraries read when a game starts.
@@ -140,11 +163,11 @@ data class PlayOptions(
                 Translation.OWN -> details
             }.environment(),
         )
-        put("VKD3D_FRAME_RATE", "$speedLimit")
+        put("VKD3D_FRAME_RATE", "${limitWith(auto)}")
         tiles.drawing?.let { put("TU_AUTOTUNE_ALGO", it) }
-        shading.pixels?.let { put("ANDROPC_SHADING", it) }
-        // For OpenGL. Read by windows_opengl.cpp.
-        put("ANDROPC_SPEED_LIMIT", "$speedLimit")
+        shadingWith(auto).pixels?.let { put("ANDROPC_SHADING", it) }
+        // For games that use OpenGL or Vulkan themselves. Read by speed_limit.h.
+        put("ANDROPC_SPEED_LIMIT", "${limitWith(auto)}")
         // Read by windows_audio.cpp.
         put("ANDROPC_VOLUME", "$volume")
         put("ANDROPC_SOUND_DELAY", "${soundDelay.milliseconds}")
@@ -157,12 +180,12 @@ data class PlayOptions(
      * everything from 10 on. This has to be a file: DXVK ignores a DXVK_CONFIG of 260 characters or more, without a word.
      * [phoneMemory] is in bytes, [cores] are those of the phone's processor.
      */
-    fun graphicsConfig(phoneMemory: Long = Long.MAX_VALUE, cores: Int = 8): List<String> = buildList {
+    fun graphicsConfig(phoneMemory: Long = Long.MAX_VALUE, cores: Int = 8, auto: Set<AutoSetting> = emptySet()): List<String> = buildList {
         fun both(name: String, value: Any, newer: String = "dxgi", newerName: String = name) {
             add("d3d9.$name = $value")
             add("$newer.$newerName = $value")
         }
-        both("maxFrameRate", speedLimit)
+        both("maxFrameRate", limitWith(auto))
         // Older games rarely ask for a clear distance, so they get it. In games since DirectX 10 the choice is in their own
         // settings, and forcing it also reaches shadows and effects, where it only costs the graphics chip time.
         if (textureFilter == AUTOMATIC_FILTER) add("d3d9.samplerAnisotropy = $OLD_GAMES_FILTER")
@@ -192,7 +215,7 @@ data class PlayOptions(
     }
 
     fun toJson(): String = JSONObject()
-        .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit).put("smooth", smooth)
+        .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit).put("smooth", smooth).put("steady", steady)
         .put("filter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
         .put("tiles", tiles.name).put("shading", shading.name).put("quickReaction", quickReaction).put("card", card.name).put("toldMemory", videoMemory)
         .put("translation", translation.name)
@@ -219,6 +242,12 @@ data class PlayOptions(
 
         /** What the app chooses from. Each has about two thirds of the pixels of the one before. */
         val AUTOMATIC_ROWS = listOf(USUAL_ROWS, 720, 600)
+
+        /** The last of these as a step, see [stepsWith]. */
+        const val SMALLEST = 2
+
+        /** The least pictures per second that every game should keep up. */
+        const val STEADY = 30
         private const val MOST_VIDEO_MEMORY = 4096
 
         /** A phone with this much memory, in bytes, has room for a heavy game and everything prepared for it. */
@@ -253,6 +282,7 @@ data class PlayOptions(
                 rows = number("pictureRows", o.optInt("rows").takeIf { it in ROWS && it != USUAL_ROWS } ?: usual.rows) { it in ROWS || it == 0 },
                 sharp = o.optBoolean("sharp", usual.sharp),
                 smooth = o.optBoolean("smooth", usual.smooth),
+                steady = o.optBoolean("steady", usual.steady),
                 shape = o.choice("shape", usual.shape),
                 speedLimit = number("speedLimit", usual.speedLimit) { it in SPEED_LIMITS },
                 // Up to 0.7.0, 16 was the usual value, and it was saved as if it had been chosen.

@@ -20,7 +20,7 @@ import org.junit.Test
 
 class PlayOptionsTest {
     private val changed = PlayOptions(
-        rows = 720, sharp = true, smooth = false, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
+        rows = 720, sharp = true, steady = false, smooth = false, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
         tiles = Tiles.NEVER, shading = Shading.QUARTER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, translation = Translation.OWN,
         details = TranslationDetails(3, 0, 1, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true),
         volume = 35, soundDelay = SoundDelay.LONG, controls = Controls.KEYBOARD, buttonSize = 85, buttonOpacity = 50, mouseSpeed = 150,
@@ -87,6 +87,24 @@ class PlayOptionsTest {
         assertEquals(ScreenMode(1560, 720, 120), PlayOptions().screenMode(3120, 1440, 120, slow))
         assertEquals(ScreenMode(1950, 900, 120), PlayOptions(rows = 900).screenMode(3120, 1440, 120, slow))
         assertEquals(listOf(true, false, false, true), listOf(PlayOptions().sharpWith(slow), PlayOptions().sharpWith(emptySet()), PlayOptions(rows = 900).sharpWith(slow), PlayOptions(rows = 900, sharp = true).sharpWith(slow)))
+    }
+
+    /** The last two steps for a game that the graphics chip cannot keep at 30. They also reach a size that the player chose. */
+    @Test
+    fun holdsAHeavyGameAtThirty() {
+        val heavy = setOf(AutoSetting.HEAVY_GAME, AutoSetting.SMALL_CHIP)
+        for (options in listOf(PlayOptions(), PlayOptions(rows = 900))) for ((learned, pixels) in listOf(AutoSetting.STEADY to "2x1", AutoSetting.STEADIEST to "2x2")) {
+            val auto = heavy + learned
+            assertEquals(if (options.rows > 0) 900 else 600, options.rowsWith(auto))
+            assertEquals(listOf("30", "30", pixels), listOf("VKD3D_FRAME_RATE", "ANDROPC_SPEED_LIMIT", "ANDROPC_SHADING").map(options.environment(auto)::get))
+            assertTrue("dxgi.maxFrameRate = 30" in options.graphicsConfig(auto = auto))
+            val off = options.copy(steady = false)
+            assertEquals(options.rowsWith(auto), off.rowsWith(auto))
+            assertEquals(off.environment(), off.environment(auto))
+        }
+        // What is known without playing only makes the picture smaller, and nothing is less than the player asked for.
+        assertEquals(PlayOptions().environment(), PlayOptions().environment(heavy))
+        assertEquals("2x2", PlayOptions(shading = Shading.QUARTER).environment(setOf(AutoSetting.STEADY))["ANDROPC_SHADING"])
     }
 
     @Test
@@ -159,9 +177,10 @@ class PlayOptionsTest {
 
     @Test
     fun showsEveryPictureEquallyLong() {
-        assertEquals(listOf(60, 120, 60, 90, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it, smooth = false).screenHertz })
+        assertEquals(listOf(60, 120, 60, 90, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it, smooth = false).screenHertz() })
         // Room for one more picture between every two.
-        assertEquals(listOf(60, 120, 120, 120, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it).screenHertz })
+        assertEquals(listOf(60, 120, 120, 120, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it).screenHertz() })
+        assertEquals(60, PlayOptions().screenHertz(setOf(AutoSetting.STEADY)))
     }
 
     @Test
@@ -169,6 +188,12 @@ class PlayOptionsTest {
         val speed = SessionSpeed()
         assertNull(speed.average)
         listOf(0, 60, 50, 0, 41).forEach(speed::add)
-        assertEquals(listOf(3, 50, 41), listOf(speed.seconds, speed.average, speed.lowest))
+        assertEquals(listOf(3, 50, 41), listOf(speed.seconds, speed.average, speed.steady))
+        // One slow second in ten does not count, two do.
+        repeat(16) { speed.add(60) }
+        speed.add(12)
+        assertEquals(50, speed.steady)
+        speed.add(12)
+        assertEquals(41, speed.steady)
     }
 }

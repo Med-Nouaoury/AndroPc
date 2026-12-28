@@ -253,7 +253,7 @@ class Windows(
                 // Named in engine/gamepad/gamepad.c.
                 Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
                 val mode = options.screenMode(context, auto)
-                log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${options.speedLimit} pictures per second\n")
+                log.append("Windows screen: ${mode.width}x${mode.height}, ${mode.hertz} Hz, at most ${options.limitWith(auto)} pictures per second\n")
                 if (options != PlayOptions()) log.append("options: ${options.toJson()}\n")
                 if (auto.isNotEmpty()) log.append("set by the app: ${auto.joinToString()}\n")
                 onProgress(PlayState.Starting)
@@ -496,7 +496,7 @@ class Windows(
 
     /** Writes the options of the DirectX layers down, and returns where programs find them. */
     private fun graphicsConfig(): String {
-        val lines = options.graphicsConfig(phoneMemory, Runtime.getRuntime().availableProcessors())
+        val lines = options.graphicsConfig(phoneMemory, Runtime.getRuntime().availableProcessors(), auto)
         File(drive, "drive_c/$GRAPHICS_CONFIG").writeText(lines.joinToString("\n", postfix = "\n"))
         return "C:\\${GRAPHICS_CONFIG.replace('/', '\\')}"
     }

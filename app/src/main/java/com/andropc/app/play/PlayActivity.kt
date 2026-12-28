@@ -35,6 +35,7 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -51,7 +52,6 @@ class PlayActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            preferredRefreshRate = OptionStore(this@PlayActivity).forGame(intent.getStringExtra(GAME), auto).screenHertz.toFloat()
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -69,9 +69,9 @@ class PlayActivity : ComponentActivity() {
         window.decorView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK)
         lifecycleScope.launch { model.menu.collect { if (it) release() } }
         lifecycleScope.launch {
-            model.options.collect { options ->
-                Screen.smoothen(options.smoothHertz(applicationContext))
-                val hertz = options.screenHertz.toFloat()
+            combine(model.options, model.settings, ::Pair).collect { (options, settings) ->
+                Screen.smoothen(options.smoothHertz(applicationContext, settings))
+                val hertz = options.screenHertz(settings).toFloat()
                 if (window.attributes.preferredRefreshRate != hertz) window.attributes = window.attributes.apply { preferredRefreshRate = hertz }
             }
         }
@@ -156,6 +156,10 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Those for the controls and the bar also change a running game. */
     val options: StateFlow<PlayOptions> = mutableOptions
+
+    /** What the app has set by itself for this start, with what it learned from earlier ones. */
+    private val mutableSettings = MutableStateFlow(emptySet<AutoSetting>())
+    val settings: StateFlow<Set<AutoSetting>> = mutableSettings
     private val mutableCover = MutableStateFlow<Cover?>(null)
     val cover: StateFlow<Cover?> = mutableCover
 
@@ -175,6 +179,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         this.auto = auto
         val options = store.forGame(game, auto)
         mutableOptions.value = if (setup) options.forSetup() else options
+        mutableSettings.value = auto + game?.let(learned::of).orEmpty()
         windows = Windows(getApplication(), mutableOptions.value, auto)
         if (game != null) viewModelScope.launch(Dispatchers.IO) { mutableCover.value = Covers(getApplication()).load(game) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -201,7 +206,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         while (true) {
             mutableBefore.value = Screen.frames()
             val secondsBefore = speed.seconds
-            Screen.scaleSharply(options.value.sharpWith(auto + attempt.auto))
+            mutableSettings.value = auto + attempt.auto
+            Screen.scaleSharply(options.value.sharpWith(settings.value))
             val end = windows.play(folder, program, attempt.libraries, show)
             val result = end.copy(log = "$earlier${end.log}", retried = earlier.isNotEmpty())
             val works = speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS

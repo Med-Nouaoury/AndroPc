@@ -48,15 +48,10 @@ class RecoveryTest {
 
     @Test
     fun drawsFewerPixelsAfterASlowSession() {
-        val heavy = setOf(AutoSetting.HEAVY_GAME)
         assertEquals(AutoSetting.FEWER_PIXELS, after(300, 37, 97))
         assertEquals(AutoSetting.FEWEST_PIXELS, after(300, 21, 97))
         assertEquals(AutoSetting.FEWEST_PIXELS, after(300, 37, 97, learned = AutoSetting.FEWER_PIXELS))
         assertEquals(AutoSetting.FEWER_PIXELS, after(300, 25, 97, PlayOptions(speedLimit = 40)))
-        // There is no size below the smallest.
-        assertEquals(AutoSetting.FEWER_PIXELS, after(300, 21, 97, known = heavy))
-        assertEquals(AutoSetting.FEWEST_PIXELS, after(300, 21, 97, learned = AutoSetting.FEWEST_PIXELS))
-        assertNull(after(300, 21, 97, known = heavy + AutoSetting.SMALL_CHIP))
         // One session on a Galaxy S24 Ultra: loading and shaders in between, so 87% on average.
         val mixed = SessionSpeed().apply { repeat(35) { add(20, 65) }; repeat(178) { add(21, 92) } }
         assertEquals(AutoSetting.FEWEST_PIXELS, Recovery.pictureAfter(mixed, PlayOptions(), emptySet(), null))
@@ -68,29 +63,67 @@ class RecoveryTest {
         not.forEach(::assertNull)
     }
 
+    /** The goal for every game is 30 all the time, so the average is not enough. */
+    @Test
+    fun holdsAGameThatFallsBelowThirty() {
+        fun uneven(slow: Int, chip: Int = 97) = SessionSpeed().apply { repeat(300) { if (it % 100 < slow) add(22, chip) else add(52, 90) } }
+        fun after(speed: SessionSpeed, learned: AutoSetting?, options: PlayOptions = PlayOptions(), known: Set<AutoSetting> = emptySet()) =
+            Recovery.pictureAfter(speed, options, known, learned)
+        val heavy = setOf(AutoSetting.HEAVY_GAME)
+        assertEquals(AutoSetting.FEWER_PIXELS, after(uneven(15), null))
+        assertEquals(AutoSetting.STEADY, after(uneven(15), AutoSetting.FEWEST_PIXELS))
+        assertEquals(AutoSetting.STEADY, after(uneven(15), null, known = heavy))
+        assertEquals(AutoSetting.STEADIEST, after(uneven(15), AutoSetting.STEADY, known = heavy))
+        assertEquals(AutoSetting.STEADIEST, after(uneven(15), AutoSetting.STEADIEST))
+        // Also with a size that the player chose, which then stays.
+        assertEquals(AutoSetting.STEADY, after(uneven(15), null, PlayOptions(rows = 1080)))
+        // Rarely slow, slow because of the processor, not wanted.
+        assertNull(after(uneven(5), null))
+        assertNull(after(uneven(15, chip = 50), null, known = heavy))
+        assertNull(after(uneven(15), null, PlayOptions(steady = false), heavy))
+        // 30 is what the game is held at then, and not a sign that it is slow.
+        assertEquals(AutoSetting.STEADY, after(300, 30, 75, learned = AutoSetting.STEADY))
+    }
+
     @Test
     fun drawsMorePixelsWhenTheChipHasTimeLeft() {
         val heavy = setOf(AutoSetting.HEAVY_GAME)
         assertEquals(AutoSetting.MORE_PIXELS, after(300, 59, 40, known = heavy))
+        assertEquals(AutoSetting.MOST_PIXELS, after(300, 59, 40, known = heavy, learned = AutoSetting.MORE_PIXELS))
         assertEquals(AutoSetting.FEWER_PIXELS, after(300, 59, 40, learned = AutoSetting.FEWEST_PIXELS))
         assertNull(after(300, 59, 40, learned = AutoSetting.FEWER_PIXELS))
         // Never more than usual, and not when the larger picture would be too much.
         assertNull(after(300, 60, 10))
         assertEquals(AutoSetting.FEWER_PIXELS, after(300, 59, 60, learned = AutoSetting.FEWER_PIXELS))
+        // Back from a game that was held at 30.
+        assertEquals(AutoSetting.STEADY, after(300, 30, 40, learned = AutoSetting.STEADIEST))
+        assertEquals(AutoSetting.FEWEST_PIXELS, after(300, 30, 40, learned = AutoSetting.STEADY))
+        assertNull(after(300, 30, 40, learned = AutoSetting.STEADY, known = heavy))
+        assertNull(after(300, 30, 40, PlayOptions(rows = 900), learned = AutoSetting.STEADY))
     }
 
-    /** A game whose work grows with its pixels comes to rest at one size instead of changing at every start. */
+    /** A game whose work grows with its pixels comes to rest at one step instead of changing at every start. */
     @Test
-    fun settlesOnOneSize() {
-        for (known in listOf(emptySet(), setOf(AutoSetting.HEAVY_GAME), setOf(AutoSetting.SMALL_CHIP, AutoSetting.HEAVY_GAME))) for (usual in 10..200 step 5) {
+    fun settlesOnOneStep() {
+        for (known in listOf(emptySet(), setOf(AutoSetting.HEAVY_GAME), setOf(AutoSetting.SMALL_CHIP, AutoSetting.HEAVY_GAME))) for (rows in listOf(0, 900)) for (usual in 5..200 step 5) {
+            val options = PlayOptions(rows = rows)
             var learned: AutoSetting? = null
-            val seen = List(8) {
-                val rows = PlayOptions().rowsWith(known + setOfNotNull(learned))
-                val could = usual * 900.0 * 900 / (rows * rows)
-                learned = after(300, minOf(60.0, could).toInt(), minOf(99.0, 6000 / could).toInt(), known = known, learned = learned)
-                rows
+            val seen = List(12) {
+                val auto = known + setOfNotNull(learned)
+                val lines = options.rowsWith(auto)
+                // About what each step of lighter shading may save.
+                val could = usual * 900.0 * 900 / (lines * lines) * listOf(1.0, 1.15, 1.25)[options.shadingWith(auto).ordinal]
+                // A heavy scene takes a fifth longer than usual, a light one a fifth less.
+                val speed = SessionSpeed()
+                repeat(300) { second ->
+                    val now = could * listOf(0.8, 1.0, 1.0, 1.2)[second % 4]
+                    val limit = options.limitWith(auto)
+                    speed.add(minOf(limit.toDouble(), now).toInt(), minOf(99.0, limit * 100 / now).toInt())
+                }
+                learned = Recovery.pictureAfter(speed, options, known, learned)
+                options.stepsWith(known + setOfNotNull(learned))
             }
-            assertEquals("$known $usual $seen", 1, seen.drop(4).toSet().size)
+            assertEquals("$known $rows $usual $seen", 1, seen.drop(6).toSet().size)
         }
     }
 

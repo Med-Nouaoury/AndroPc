@@ -9,6 +9,7 @@
 #include <deque>
 #include <memory>
 
+#include "speed_limit.h"
 #include "windows_screen.h"
 #include "windows_side.h"
 
@@ -175,20 +176,6 @@ private:
     std::thread sender_;
 };
 
-// Nothing else slows an OpenGL game down to the wanted speed, as DXVK does for DirectX.
-void keepSpeedLimit() {
-    static const auto least = [] {
-        const char* limit = getenv("ANDROPC_SPEED_LIMIT");
-        int speed = limit ? atoi(limit) : 0;
-        return speed > 0 ? std::chrono::nanoseconds(1'000'000'000 / speed) : 0ns;
-    }();
-    static Clock::time_point next{};
-    auto now = Clock::now();
-    if (now < next) std::this_thread::sleep_until(next);
-    // A slow picture is not made up for with faster ones, but small delays of the sleep are.
-    next = std::max(next + least, now - least / 4);
-}
-
 }  // namespace
 
 EXPORT void screenShowOpengl(const void* window, unsigned framebuffer, unsigned buffer, int width, int height) {
@@ -197,7 +184,7 @@ EXPORT void screenShowOpengl(const void* window, unsigned framebuffer, unsigned 
     static std::unique_ptr<Output>& output = *new std::unique_ptr<Output>;
     std::lock_guard<std::mutex> guard(lock);
     side::busyThreads().picture();
-    keepSpeedLimit();
+    side::keepSpeedLimit();
     if (output && (output->window != window || output->width != width || output->height != height || !output->works())) output.reset();
     if (!output) output = std::make_unique<Output>(window, width, height);
     output->show(framebuffer, buffer);

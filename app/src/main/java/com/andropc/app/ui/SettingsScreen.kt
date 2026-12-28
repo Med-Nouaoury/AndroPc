@@ -309,6 +309,7 @@ private fun PicturePage(options: PlayOptions, onChange: (PlayOptions) -> Unit) =
         stringResource(R.string.speed_limit), stringResource(R.string.speed_limit_about),
         PlayOptions.SPEED_LIMITS.map { it to "$it" }, options.speedLimit,
     ) { onChange(options.copy(speedLimit = it)) }
+    SwitchRow(stringResource(R.string.steady), stringResource(R.string.steady_about), options.steady) { onChange(options.copy(steady = it)) }
 }
 
 @Composable
