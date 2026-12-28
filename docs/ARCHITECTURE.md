@@ -68,7 +68,7 @@ On a PC, the store installs what a game needs, and the player searches the web w
 
 1. **Before the start**, `LibraryCheck` follows the libraries that the program cannot start without, through the ones the game brings along. For those that neither the game nor Wine has, `Redistributable` looks in the game's folder for the installers that games usually ship: Visual C++, PhysX, OpenAL and DirectX. They run once, quietly.
 2. **After an early end**, `LogReader` names the reason: missing libraries, a function Wine lacks, no way to draw, or a crash. Helper programs that watch the game do not count.
-3. **`Recovery`** has one answer for each reason: run the installer, use the other DirectX layer, or translate more carefully, and for 64-bit games then with the older version of FEX. None is used without its reason, and none twice, so it always comes to an end.
+3. **`Recovery`** has one answer for each reason: run the installer, use the other DirectX layer, or after a crash start once more in the same way, then translate more carefully, and for 64-bit games then with the older version of FEX. None is used without its reason, and none twice, so it always comes to an end.
 4. **What helped is kept** for that game once it has shown pictures for 20 seconds. After an update of the app it starts again with the usual way, because the reason may be gone.
 5. **If nothing helped**, the end page gives the reason in plain words, with the last message of the game itself.
 

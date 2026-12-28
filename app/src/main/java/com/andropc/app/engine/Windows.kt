@@ -508,6 +508,9 @@ class Windows(
         // The older one does not know these. The newer one checks every piece of kept code against the program.
         "FEX_DISKCACHE" to if (drive.usableSpace > 2 * KeptCode.ONE) "1" else "0",
         "FEX_DISKCACHEMAXFILESIZE" to "${KeptCode.ONE}",
+        // Not what a game writes into memory by itself or changes there: with it, God of War crashed at 4 of 7 starts, and
+        // without it at none of 6.
+        "FEX_DISKCACHEANONCACHING" to "0",
     ) + keepCode("other") + mapOf(
         // Programs expect an error when they divide by zero; ARM processors just answer 0.
         "BOX64_DYNAREC_DIV0" to if (division.exists()) division.readText() else "0",
@@ -685,7 +688,7 @@ class Windows(
 
         /** See engine/fex.py. */
         private const val TRANSLATOR = "libarm64ecfex.dll"
-        private const val OLDER_TRANSLATOR = "libarm64ecfex-2608.dll"
+        private const val OLDER_TRANSLATOR = "libarmfex2608.dll"
 
         /** On drive C. */
         private const val GRAPHICS_CONFIG = "windows/playcrest-dxvk.conf"

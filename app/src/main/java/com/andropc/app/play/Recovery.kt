@@ -3,12 +3,15 @@ package com.andropc.app.play
 import android.content.Context
 import com.andropc.app.plan.Problem
 
-/** What the app does differently in one start of a game. [libraries] should come from installers in the game's folder. */
-data class Attempt(val auto: Set<AutoSetting> = emptySet(), val libraries: Set<String> = emptySet())
+/**
+ * What the app does differently in one start of a game. [libraries] should come from installers in the game's folder.
+ * [repeated]: a crash has already been answered by starting the game once more in the same way.
+ */
+data class Attempt(val auto: Set<AutoSetting> = emptySet(), val libraries: Set<String> = emptySet(), val repeated: Boolean = false)
 
 /**
  * Finds the next way to start a game that ended before the player could play it. Each step is slower or looks worse than
- * the usual way, so none is tried without a reason, and none twice.
+ * the usual way, so none is tried without a reason, and none twice. Only a crash is first answered with the same way again.
  */
 object Recovery {
     /** A game that has shown pictures for this long works. If it ends then, the player or the game wanted that. */
@@ -22,7 +25,10 @@ object Recovery {
         }
         // DirectX 12 has no second layer.
         is Problem.NoGraphics -> if (problem.directX12) null else last.with(AutoSetting.OTHER_LAYER, options)
-        is Problem.Crash -> last.with(AutoSetting.CAREFUL, options) ?: if (is64Bit) last.with(AutoSetting.OTHER_TRANSLATOR, options) else null
+        // Some games crash at one start in five or so, when two of their threads come in an order that is rare on a PC. The
+        // slower ways would seem to help then, and the game would keep them for nothing.
+        is Problem.Crash -> if (!last.repeated) last.copy(repeated = true) else
+            last.with(AutoSetting.CAREFUL, options) ?: if (is64Bit) last.with(AutoSetting.OTHER_TRANSLATOR, options) else null
         is Problem.MissingFunction, null -> null
     }
 
