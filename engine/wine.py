@@ -270,6 +270,10 @@ def unpack_layers(dxvk, vkd3d):
             (folder / "x64" / name).write_bytes(tar.extractfile(f"vkd3d-proton-3.2/x64/{name}").read())
 
 
+def winestart():
+    build([str(HERE / "winestart.c"), "-fPIE", "-pie", "-rdynamic", "-ldl"], PROGRAMS / "libwinestart.so")
+
+
 def main():
     DEBS.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(OUT, ignore_errors=True)
@@ -321,7 +325,7 @@ def main():
     (OUT / "bin/wineserver").unlink()
     subprocess.run([sys.executable, "-I", str(HERE / "quickwait.py")], check=True)
     (OUT / "lib/wine/aarch64-unix/wine").unlink()
-    build([str(HERE / "winestart.c"), "-fPIE", "-pie", "-rdynamic", "-ldl"], PROGRAMS / "libwinestart.so")
+    winestart()
     subprocess.run([sys.executable, "-I", str(HERE / "wowbox64.py"), str(HEADERS)], check=True)
     shutil.copyfile(BUILD / "wowbox64.dll", OUT / "lib/wine/aarch64-windows/wowbox64.dll")
     (OUT / "fonts.conf").write_text(FONTS, newline="\n")
@@ -348,5 +352,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["layers"]:
         DEBS.mkdir(parents=True, exist_ok=True)
         unpack_layers(fetch(DXVK), fetch(VKD3D))
+    elif sys.argv[1:] == ["start"]:
+        winestart()
     else:
         main()

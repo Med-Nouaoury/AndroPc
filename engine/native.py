@@ -103,10 +103,18 @@ def source(name):
     if patch.exists():
         # The files keep their times when nothing changed, so that only what changed is built again.
         applied = subprocess.run(["git", "diff"], cwd=folder, capture_output=True, check=True).stdout.replace(b"\r\n", b"\n")
-        if applied != patch.read_bytes():
-            run("git", "checkout", "-q", "--", ".", cwd=folder)
+        if applied and applied != patch.read_bytes():
+            sys.exit(f"{folder} has changes that {patch.name} does not have. Save them with: python engine/native.py save {name}")
+        if not applied:
             run("git", "apply", "--ignore-whitespace", patch, cwd=folder)
     return folder
+
+
+def save(name):
+    """Writes the changes in a source folder to its patch, which is what the repository keeps."""
+    found = subprocess.run(["git", "diff"], cwd=BUILD / name, capture_output=True, check=True).stdout.replace(b"\r\n", b"\n")
+    (HERE / "native" / f"{name}.patch").write_bytes(found)
+    print(f"{name}.patch: {len(found)} bytes")
 
 
 def cross_file():
@@ -161,6 +169,10 @@ def build(name):
 
 
 def main():
+    if sys.argv[1:2] == ["save"]:
+        for name in sys.argv[2:]:
+            save(name)
+        return
     BUILD.mkdir(parents=True, exist_ok=True)
     tools()
     for name in sys.argv[1:] or SOURCES:

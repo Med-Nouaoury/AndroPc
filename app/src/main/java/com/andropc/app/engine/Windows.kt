@@ -636,6 +636,9 @@ class Windows(
         /** What FEX has translated of 64-bit programs. */
         fun keptCode(context: Context) = File(driveC(context), CODE_FOLDER)
 
+        /** What DXVK has translated of games' shaders, and which of them the graphics driver has ready. The two belong together. */
+        fun keptShaders(context: Context) = File(driveC(context), "users/player/AppData/Local/dxvk")
+
         /** All programs share one Windows folder and end together. */
         private val oneAtATime = Any()
 

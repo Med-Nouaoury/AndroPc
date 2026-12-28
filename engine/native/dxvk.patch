@@ -1,8 +1,317 @@
+diff --git a/src/dxvk/dxvk_device.cpp b/src/dxvk/dxvk_device.cpp
+index 0ac710c..c5b8730 100644
+--- a/src/dxvk/dxvk_device.cpp
++++ b/src/dxvk/dxvk_device.cpp
+@@ -39,6 +39,17 @@ namespace dxvk {
+     if (env::getEnvVar("DXVK_SHADER_CACHE") != "0" && DxvkShader::getShaderDumpPath().empty())
+       m_shaderCache = DxvkShaderCache::getInstance();
+ 
++    if (m_shaderCache && mustTrackPipelineLifetime()) {
++      const auto& core = m_properties.core.properties;
++
++      std::array<uint8_t, 32> driver = { };
++      std::memcpy(driver.data(), core.pipelineCacheUUID, VK_UUID_SIZE);
++      std::memcpy(driver.data() + 16u, &core.driverVersion, sizeof(uint32_t));
++      std::memcpy(driver.data() + 20u, &core.vendorID, sizeof(uint32_t));
++      std::memcpy(driver.data() + 24u, &core.deviceID, sizeof(uint32_t));
++      m_shaderCache->openPrepared(driver);
++    }
++
+     logBindingModel();
+   }
+   
+diff --git a/src/dxvk/dxvk_pipemanager.cpp b/src/dxvk/dxvk_pipemanager.cpp
+index 39e3cf0..f672978 100644
+--- a/src/dxvk/dxvk_pipemanager.cpp
++++ b/src/dxvk/dxvk_pipemanager.cpp
+@@ -305,6 +305,12 @@ namespace dxvk {
+     key.addShader(shader);
+ 
+     auto library = createShaderPipelineLibrary(key);
++
++    // Playcrest: a large game has ten thousand shaders. Without this, every
++    // start loads all of them from the driver's cache only to free them.
++    if (library->skipFirstCompile())
++      return;
++
+     m_workers.compilePipelineLibrary(library, DxvkPipelinePriority::Normal);
+   }
+ 
+diff --git a/src/dxvk/dxvk_shader.cpp b/src/dxvk/dxvk_shader.cpp
+index a375b65..6b003b7 100644
+--- a/src/dxvk/dxvk_shader.cpp
++++ b/src/dxvk/dxvk_shader.cpp
+@@ -225,6 +225,36 @@ namespace dxvk {
+   }
+ 
+ 
++  bool DxvkShaderPipelineLibrary::skipFirstCompile() {
++    if (!m_device->mustTrackPipelineLifetime() || !canUsePipelineCacheControl() || m_shaders.getShaderCount() != 1u)
++      return false;
++
++    auto shader = m_shaders.getShader(0u);
++    VkShaderModuleIdentifierEXT identifier = { VK_STRUCTURE_TYPE_SHADER_MODULE_IDENTIFIER_EXT };
++
++    if (!shader->wasPrepared(identifier))
++      return false;
++
++    { std::lock_guard lock(m_identifierMutex);
++      *getShaderIdentifier(shader->metadata().stage) = identifier;
++    }
++
++    { std::lock_guard lock(m_mutex);
++      m_skippedOnce = true;
++
++      if (!std::exchange(m_compiledOnce, true)) {
++        if (shader->metadata().stage == VK_SHADER_STAGE_COMPUTE_BIT)
++          m_manager->m_stats.numComputePipelines += 1;
++        else
++          m_manager->m_stats.numGraphicsLibraries += 1;
++      }
++    }
++
++    shader->notifyCompile();
++    return true;
++  }
++
++
+   void DxvkShaderPipelineLibrary::releasePipelineHandle() {
+     if (m_device->mustTrackPipelineLifetime()) {
+       std::lock_guard lock(m_mutex);
+@@ -298,6 +328,9 @@ namespace dxvk {
+     if (compiledBefore && canUsePipelineCacheControl())
+       pipeline = this->compileShaderPipeline(VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
+ 
++    if (std::exchange(m_skippedOnce, false) && !pipeline.handle)
++      m_shaders.getShader(0u)->noteMissing();
++
+     if (!pipeline.handle)
+       pipeline = this->compileShaderPipeline(0);
+ 
+@@ -305,6 +338,16 @@ namespace dxvk {
+     if (!pipeline.handle)
+       return { VK_NULL_HANDLE, 0 };
+ 
++    if (!compiledBefore && m_shaders.getShaderCount() == 1u && canUsePipelineCacheControl()) {
++      auto shader = m_shaders.getShader(0u);
++
++      std::lock_guard lock(m_identifierMutex);
++      auto identifier = getShaderIdentifier(shader->metadata().stage);
++
++      if (identifier->identifierSize)
++        shader->notePrepared(*identifier);
++    }
++
+     return pipeline;
+   }
+ 
+diff --git a/src/dxvk/dxvk_shader.h b/src/dxvk/dxvk_shader.h
+index c3628ba..f64d12d 100644
+--- a/src/dxvk/dxvk_shader.h
++++ b/src/dxvk/dxvk_shader.h
+@@ -326,6 +326,25 @@ namespace dxvk {
+       const DxvkShaderBindingMap*       bindings,
+       const DxvkShaderLinkage*          linkage) = 0;
+ 
++    /**
++     * \brief Playcrest: tells that the driver has this shader now
++     *
++     * Drivers keep what they prepared on the disk, so that the
++     * next start of the game does not need to prepare it again.
++     */
++    virtual void notePrepared(const VkShaderModuleIdentifierEXT&) { }
++
++    /**
++     * \brief Playcrest: whether the driver has it from an earlier start
++     * \param [out] identifier What the driver knows it by
++     */
++    virtual bool wasPrepared(VkShaderModuleIdentifierEXT&) { return false; }
++
++    /**
++     * \brief Playcrest: tells that the driver does not have it any more
++     */
++    virtual void noteMissing() { }
++
+     /**
+      * \brief Dumps SPIR-V shader
+      * 
+@@ -661,6 +680,16 @@ namespace dxvk {
+      */
+     void compilePipeline();
+ 
++    /**
++     * \brief Playcrest: skips the first compile if it would only be repeated
++     *
++     * A pipeline that compilePipeline makes is freed at once when lifetimes
++     * are tracked, and only leaves its entry in the driver's cache. If that
++     * is there from an earlier start, the work has no use.
++     * \returns \c true if the driver has this shader already
++     */
++    bool skipFirstCompile();
++
+   private:
+ 
+     DxvkDevice*                     m_device = nullptr;
+@@ -673,6 +702,7 @@ namespace dxvk {
+     dxvk::mutex                     m_mutex;
+     uint32_t                        m_useCount      = 0u;
+     bool                            m_compiledOnce  = false;
++    bool                            m_skippedOnce   = false;
+ 
+     std::optional<DxvkShaderPipelineLibraryHandle> m_pipeline;
+ 
 diff --git a/src/dxvk/dxvk_shader_cache.cpp b/src/dxvk/dxvk_shader_cache.cpp
-index 7d5ff3c..fcd777d 100644
+index 7d5ff3c..45a63b0 100644
 --- a/src/dxvk/dxvk_shader_cache.cpp
 +++ b/src/dxvk/dxvk_shader_cache.cpp
-@@ -83,8 +83,11 @@ namespace dxvk {
+@@ -57,16 +57,141 @@ namespace dxvk {
+     auto shader = loadCachedShaderLocked(entry->first, entry->second);
+ 
+     if (!shader) {
++      // Playcrest: other shaders still read their IR from this file, so
++      // it stays as it is. The next start makes a new one.
+       Logger::warn(str::format("Failed to load cached shader ", name));
++      dropLutLocked();
++    }
++
++    return shader;
++  }
++
++
++  std::shared_ptr<const std::vector<uint8_t>> DxvkShaderCache::readIr(const DxvkStoredIr& stored) {
++    auto data = std::make_shared<std::vector<uint8_t>>(stored.size);
++    bool status = false;
+ 
+-      m_lut.clear();
+-      if (!openWriteOnlyLocked())
+-        Logger::warn(str::format("Failed to re-initialize shader cache ", name));
++    ensureStatus(Status::OpenWriteOnly);
+ 
+-      m_status.store(Status::OpenWriteOnly);
++    { std::unique_lock lock(m_fileMutex);
++      status = stored.size && m_binFile.read(stored.offset, stored.size, data->data());
+     }
+ 
+-    return shader;
++    if (status && bit::fnv1a_hash(data->data(), data->size()) == stored.checksum)
++      return data;
++
++    Logger::err("Cache file is damaged. The next start makes a new one.");
++
++    std::unique_lock lock(m_fileMutex);
++    dropLutLocked();
++    return nullptr;
++  }
++
++
++  void DxvkShaderCache::dropLutLocked() {
++    m_lutFile.open(m_filePaths.directory + env::PlatformDirSlash + m_filePaths.lutFile,
++      util::FileFlags(util::FileFlag::AllowWrite, util::FileFlag::Truncate, util::FileFlag::Exclusive));
++    m_status.store(Status::CacheDisabled);
++  }
++
++
++  void DxvkShaderCache::openPrepared(const std::array<uint8_t, 32>& driver) {
++    if (m_filePaths.directory.empty() || m_filePaths.binFile.empty())
++      return;
++
++    std::array<uint8_t, 36> header = { 'P', 'L', 'C', '1' };
++    std::copy(driver.begin(), driver.end(), header.begin() + 4u);
++
++    std::lock_guard lock(m_preparedMutex);
++
++    if (m_preparedHeader == header)
++      return;
++
++    m_preparedHeader = header;
++    m_prepared.clear();
++
++    m_preparedFile.open(m_filePaths.directory + env::PlatformDirSlash + m_filePaths.binFile + ".ready",
++      util::FileFlags(util::FileFlag::AllowRead, util::FileFlag::AllowWrite, util::FileFlag::Exclusive));
++
++    std::array<uint8_t, 36> found = { };
++    size_t size = m_preparedFile ? m_preparedFile.size() : 0u;
++
++    if (size < found.size() || (size - found.size()) % sizeof(Prepared)
++     || !m_preparedFile.read(0u, found.size(), found.data()) || found != header) {
++      restartPreparedLocked();
++      return;
++    }
++
++    std::vector<Prepared> entries((size - found.size()) / sizeof(Prepared));
++
++    if (!entries.empty() && !m_preparedFile.read(found.size(), entries.size() * sizeof(Prepared), entries.data())) {
++      restartPreparedLocked();
++      return;
++    }
++
++    for (const auto& e : entries) {
++      if (e.size && e.size <= e.data.size())
++        m_prepared.insert_or_assign(e.offset, e);
++    }
++
++    Logger::info(str::format("Prepared before: ", m_prepared.size(), " shaders"));
++  }
++
++
++  void DxvkShaderCache::restartPreparedLocked() {
++    m_prepared.clear();
++
++    m_preparedFile.open(m_filePaths.directory + env::PlatformDirSlash + m_filePaths.binFile + ".ready",
++      util::FileFlags(util::FileFlag::AllowRead, util::FileFlag::AllowWrite, util::FileFlag::Truncate, util::FileFlag::Exclusive));
++    m_preparedFile.append(m_preparedHeader.size(), m_preparedHeader.data());
++  }
++
++
++  void DxvkShaderCache::addPrepared(const DxvkStoredIr& stored, const VkShaderModuleIdentifierEXT& identifier) {
++    std::lock_guard lock(m_preparedMutex);
++
++    if (!m_preparedFile || !identifier.identifierSize || identifier.identifierSize > VK_MAX_SHADER_MODULE_IDENTIFIER_SIZE_EXT)
++      return;
++
++    Prepared entry = { };
++    entry.offset = stored.offset;
++    entry.checksum = stored.checksum;
++    entry.size = identifier.identifierSize;
++    std::copy_n(identifier.identifier, identifier.identifierSize, entry.data.begin());
++
++    auto known = m_prepared.find(entry.offset);
++
++    if (known != m_prepared.end() && known->second.checksum == entry.checksum && known->second.data == entry.data)
++      return;
++
++    m_prepared.insert_or_assign(entry.offset, entry);
++    m_preparedFile.append(sizeof(entry), &entry);
++  }
++
++
++  bool DxvkShaderCache::findPrepared(const DxvkStoredIr& stored, VkShaderModuleIdentifierEXT& identifier) {
++    std::lock_guard lock(m_preparedMutex);
++
++    auto entry = m_prepared.find(stored.offset);
++
++    if (entry == m_prepared.end() || entry->second.checksum != stored.checksum)
++      return false;
++
++    identifier.identifierSize = entry->second.size;
++    std::copy_n(entry->second.data.begin(), entry->second.size, identifier.identifier);
++    return true;
++  }
++
++
++  void DxvkShaderCache::missPrepared() {
++    std::lock_guard lock(m_preparedMutex);
++
++    // A few can be lost when Android ends the game. If there are many, somebody
++    // emptied the driver's cache, and the next start prepares all shaders again.
++    if (++m_preparedMissing == 64u) {
++      Logger::warn("The driver does not have the shaders that were prepared before.");
++      restartPreparedLocked();
++    }
+   }
+ 
+ 
+@@ -83,8 +208,11 @@ namespace dxvk {
        m_writeQueue.push(std::move(shader));
        m_writeCond.notify_one();
  
@@ -15,7 +324,23 @@ index 7d5ff3c..fcd777d 100644
      }
    }
  
-@@ -198,6 +201,23 @@ namespace dxvk {
+@@ -156,7 +284,15 @@ namespace dxvk {
+     // Didn't have a lot of success so far, nuke the files and retry.
+     auto path = m_filePaths.directory + env::PlatformDirSlash;
+ 
++    { std::lock_guard lock(m_preparedMutex);
++
++      if (m_preparedFile)
++        restartPreparedLocked();
++    }
++
++    // Playcrest: also for reading, because shaders get their IR from here
+     auto flags = util::FileFlags(
++      util::FileFlag::AllowRead,
+       util::FileFlag::AllowWrite,
+       util::FileFlag::Truncate,
+       util::FileFlag::Exclusive);
+@@ -198,12 +334,31 @@ namespace dxvk {
    }
  
  
@@ -39,7 +364,15 @@ index 7d5ff3c..fcd777d 100644
    bool DxvkShaderCache::parseLut() {
      LutHeader header;
  
-@@ -220,9 +240,17 @@ namespace dxvk {
+     size_t size = m_lutFile.size();
+     size_t offset = 0u;
+ 
++    m_lutFile.readAhead(0u, size);
++
+     if (!readBytes(m_lutFile, header.magic.data(), offset, header.magic.size())
+      || !readString(m_lutFile, offset, header.versionString)) {
+       Logger::warn("Failed to parse cache file header.");
+@@ -220,14 +375,24 @@ namespace dxvk {
        LutKey k;
        LutEntry e;
  
@@ -59,11 +392,180 @@ index 7d5ff3c..fcd777d 100644
        }
  
        m_lut.insert_or_assign(k, e);
+     }
+ 
++    m_lutFile.readAhead(0u, 0u);
++
+     auto cacheSize = m_binFile.size();;
+ 
+     std::stringstream message;
+@@ -273,19 +438,9 @@ namespace dxvk {
+ 
+ 
+   Rc<DxvkIrShader> DxvkShaderCache::loadCachedShaderLocked(const LutKey& key, const LutEntry& entry) {
+-    std::vector<uint8_t> ir(entry.binarySize);
+-
+-    size_t offset = entry.offset;
+-
+-    if (!readBytes(m_binFile, ir.data(), offset, entry.binarySize)) {
+-      Logger::warn("Failed to read cached shader binary");
+-      return nullptr;
+-    }
+-
+-    if (entry.checksum != bit::fnv1a_hash(ir.data(), ir.size())) {
+-      Logger::warn("Checksum mismatch for cached shader");
+-      return nullptr;
+-    }
++    // Playcrest: only what describes the shader. See DxvkIrShader::loadIr.
++    size_t offset = entry.offset + entry.binarySize;
++    m_binFile.readAhead(offset, entry.metadataSize);
+ 
+     DxvkShaderMetadata metadata;
+ 
+@@ -301,7 +456,12 @@ namespace dxvk {
+       return nullptr;
+     }
+ 
+-    return new DxvkIrShader(key.name, key.createInfo, std::move(metadata), std::move(layout), std::move(ir));
++    DxvkStoredIr stored = { };
++    stored.offset = entry.offset;
++    stored.checksum = entry.checksum;
++    stored.size = entry.binarySize;
++
++    return new DxvkIrShader(key.name, key.createInfo, std::move(metadata), std::move(layout), stored);
+   }
+ 
+ 
+@@ -315,10 +475,16 @@ namespace dxvk {
+   bool DxvkShaderCache::writeShaderToCache(DxvkIrShader& shader) {
+     auto entry = writeShaderBinary(m_binFile, shader);
+ 
+-    if (!entry)
++    if (!entry || !writeShaderLutEntry(shader, *entry))
+       return false;
+ 
+-    return writeShaderLutEntry(shader, *entry);
++    DxvkStoredIr stored = { };
++    stored.offset = entry->offset;
++    stored.checksum = entry->checksum;
++    stored.size = entry->binarySize;
++
++    shader.setStored(*this, stored);
++    return true;
+   }
+ 
+ 
+@@ -489,6 +655,8 @@ namespace dxvk {
+       auto entry = std::move(m_writeQueue.front());
+       m_writeQueue.pop();
+ 
++      bool last = m_writeQueue.empty();
++
+       lock.unlock();
+ 
+       stop = !entry;
+@@ -496,7 +664,8 @@ namespace dxvk {
+ 
+       if (entry) {
+         localQueue.push_back(std::move(entry));
+-        drain = localQueue.size() == localQueue.capacity();
++        // Playcrest: Android ends games without asking, so nothing waits here
++        drain = last || localQueue.size() == localQueue.capacity();
+       }
+ 
+       if (drain) {
+@@ -510,10 +679,9 @@ namespace dxvk {
+           }
+         }
+ 
++        // Playcrest: no flush, which waits for the storage. What was written
++        // stays when the game ends, and a damaged file is noticed.
+         localQueue.clear();
+-
+-        m_binFile.flush();
+-        m_lutFile.flush();
+       }
+     }
+   }
+@@ -585,7 +753,9 @@ namespace dxvk {
+ 
+ 
+   std::optional<DxvkShaderCache::LutEntry> DxvkShaderCache::writeShaderBinary(util::File& stream, DxvkIrShader& shader) {
+-    auto [data, size] = shader.getSerializedIr();
++    auto ir = shader.getSerializedIr();
++    auto data = ir->data();
++    auto size = ir->size();
+ 
+     LutEntry entry = { };
+     entry.offset = stream.size();
 diff --git a/src/dxvk/dxvk_shader_cache.h b/src/dxvk/dxvk_shader_cache.h
-index 2392dda..891479b 100644
+index 2392dda..0edf70b 100644
 --- a/src/dxvk/dxvk_shader_cache.h
 +++ b/src/dxvk/dxvk_shader_cache.h
-@@ -149,6 +149,8 @@ namespace dxvk {
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <array>
++#include <memory>
+ #include <optional>
+ #include <string>
+ #include <queue>
+@@ -66,6 +67,26 @@ namespace dxvk {
+      */
+     void addShader(Rc<DxvkIrShader> shader);
+ 
++    /**
++     * \brief Playcrest: reads the IR of a shader from the cache file
++     * \returns The IR, or \c nullptr if the file is damaged
++     */
++    std::shared_ptr<const std::vector<uint8_t>> readIr(const DxvkStoredIr& stored);
++
++    /**
++     * \brief Playcrest: opens the list of shaders that the driver has prepared
++     *
++     * \param [in] driver What changes when the driver does. A list
++     *    that was made with another driver is started over.
++     */
++    void openPrepared(const std::array<uint8_t, 32>& driver);
++
++    void addPrepared(const DxvkStoredIr& stored, const VkShaderModuleIdentifierEXT& identifier);
++
++    bool findPrepared(const DxvkStoredIr& stored, VkShaderModuleIdentifierEXT& identifier);
++
++    void missPrepared();
++
+     /**
+      * \brief Determines cache file path based on current environment and executable
+      * \returns File paths and file names for cache files
+@@ -135,6 +156,27 @@ namespace dxvk {
+ 
+     dxvk::thread                  m_writer;
+ 
++    // Playcrest: see openPrepared. The key is the shader's place in the file.
++    struct Prepared {
++      uint64_t offset = 0u;
++      uint64_t checksum = 0u;
++      uint32_t size = 0u;
++      std::array<uint8_t, VK_MAX_SHADER_MODULE_IDENTIFIER_SIZE_EXT> data = { };
++      uint32_t reserved = 0u;
++    };
++
++    static_assert(sizeof(Prepared) == 56u);
++
++    dxvk::mutex                   m_preparedMutex;
++    util::File                    m_preparedFile;
++    std::array<uint8_t, 36>       m_preparedHeader = { };
++    std::unordered_map<uint64_t, Prepared> m_prepared;
++    uint32_t                      m_preparedMissing = 0u;
++
++    void restartPreparedLocked();
++
++    void dropLutLocked();
++
+     DxvkShaderCache();
+ 
+     bool ensureStatus(Status status);
+@@ -149,6 +191,8 @@ namespace dxvk {
  
      bool parseLut();
  
@@ -72,3 +574,281 @@ index 2392dda..891479b 100644
      Rc<DxvkIrShader> loadCachedShaderLocked(const LutKey& key, const LutEntry& entry);
  
      bool writeShaderLutEntry(DxvkIrShader& shader, const LutEntry& entry);
+diff --git a/src/dxvk/dxvk_shader_ir.cpp b/src/dxvk/dxvk_shader_ir.cpp
+index 853806d..c2382c6 100644
+--- a/src/dxvk/dxvk_shader_ir.cpp
++++ b/src/dxvk/dxvk_shader_ir.cpp
+@@ -5,6 +5,7 @@
+ #include <util/util_log.h>
+ 
+ #include "dxvk_shader_ir.h"
++#include "dxvk_shader_cache.h"
+ 
+ namespace dxvk {
+ 
+@@ -2002,10 +2003,10 @@ namespace dxvk {
+     const DxvkIrShaderCreateInfo&   info,
+           DxvkShaderMetadata        metadata,
+           DxvkPipelineLayoutBuilder layout,
+-          std::vector<uint8_t>      ir)
++          DxvkStoredIr              stored)
+   : m_debugName   (std::move(name)), m_info(info),
+     m_layout      (std::move(layout)),
+-    m_ir          (std::move(ir)),
++    m_stored      (stored),
+     m_convertedIr (true),
+     m_metadata    (std::move(metadata)) {
+ 
+@@ -2170,10 +2171,63 @@ namespace dxvk {
+   }
+ 
+ 
+-  std::pair<const uint8_t*, size_t> DxvkIrShader::getSerializedIr() {
++  std::shared_ptr<const std::vector<uint8_t>> DxvkIrShader::getSerializedIr() {
+     convertIr("getSerializedIr()");
+ 
+-    return std::make_pair(m_ir.data(), m_ir.size());
++    return loadIr();
++  }
++
++
++  std::shared_ptr<const std::vector<uint8_t>> DxvkIrShader::loadIr() const {
++    DxvkStoredIr stored;
++
++    { std::lock_guard lock(m_irMutex);
++
++      if (m_ir)
++        return m_ir;
++
++      stored = m_stored;
++    }
++
++    auto ir = DxvkShaderCache::getInstance()->readIr(stored);
++
++    if (!ir)
++      throw DxvkError(str::format("Failed to read shader ", m_debugName));
++
++    return ir;
++  }
++
++
++  void DxvkIrShader::setStored(DxvkShaderCache& cache, const DxvkStoredIr& stored) {
++    std::lock_guard lock(m_irMutex);
++    m_stored = stored;
++    m_ir = nullptr;
++
++    if (m_prepared.identifierSize)
++      cache.addPrepared(m_stored, m_prepared);
++  }
++
++
++  void DxvkIrShader::notePrepared(const VkShaderModuleIdentifierEXT& identifier) {
++    std::lock_guard lock(m_irMutex);
++
++    // If the file does not have the shader yet, setStored goes on from here
++    m_prepared = identifier;
++    m_prepared.pNext = nullptr;
++
++    if (m_stored.size)
++      DxvkShaderCache::getInstance()->addPrepared(m_stored, m_prepared);
++  }
++
++
++  bool DxvkIrShader::wasPrepared(VkShaderModuleIdentifierEXT& identifier) {
++    std::lock_guard lock(m_irMutex);
++    return m_stored.size && DxvkShaderCache::getInstance()->findPrepared(m_stored, identifier);
++  }
++
++
++  void DxvkIrShader::noteMissing() {
++    DxvkShaderCache::getInstance()->missPrepared();
+   }
+ 
+ 
+@@ -2298,12 +2352,15 @@ namespace dxvk {
+     std::vector<uint8_t> data(serializer.computeSerializedSize());
+     serializer.serialize(data.data(), data.size());
+ 
+-    m_ir = std::move(data);
++    std::lock_guard lock(m_irMutex);
++    m_ir = std::make_shared<const std::vector<uint8_t>>(std::move(data));
+   }
+ 
+ 
+   void DxvkIrShader::deserializeIr(dxbc_spv::ir::Builder& builder) const {
+-    dxbc_spv::ir::Deserializer deserializer(m_ir.data(), m_ir.size());
++    auto ir = loadIr();
++
++    dxbc_spv::ir::Deserializer deserializer(ir->data(), ir->size());
+ 
+     if (!deserializer.deserialize(builder))
+       throw DxvkError("Failed to deserialize shader");
+diff --git a/src/dxvk/dxvk_shader_ir.h b/src/dxvk/dxvk_shader_ir.h
+index a97992f..a811e26 100644
+--- a/src/dxvk/dxvk_shader_ir.h
++++ b/src/dxvk/dxvk_shader_ir.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <atomic>
++#include <memory>
+ #include <string>
+ #include <vector>
+ 
+@@ -99,6 +100,18 @@ namespace dxvk {
+   };
+ 
+ 
++  class DxvkShaderCache;
++
++  /**
++   * \brief Playcrest: where the cache file has the IR of a shader
++   */
++  struct DxvkStoredIr {
++    uint64_t offset   = 0u;
++    uint64_t checksum = 0u;
++    uint32_t size     = 0u;
++  };
++
++
+   /**
+    * \brief DXBC-SPIRV IR shader
+    */
+@@ -118,7 +131,7 @@ namespace dxvk {
+       const DxvkIrShaderCreateInfo&   info,
+             DxvkShaderMetadata        metadata,
+             DxvkPipelineLayoutBuilder layout,
+-            std::vector<uint8_t>      ir);
++            DxvkStoredIr              stored);
+ 
+     ~DxvkIrShader();
+ 
+@@ -171,7 +184,18 @@ namespace dxvk {
+     /**
+      * \brief Queries serialized IR
+      */
+-    std::pair<const uint8_t*, size_t> getSerializedIr();
++    std::shared_ptr<const std::vector<uint8_t>> getSerializedIr();
++
++    /**
++     * \brief Playcrest: frees the IR, because the cache file has it now
++     */
++    void setStored(DxvkShaderCache& cache, const DxvkStoredIr& stored);
++
++    void notePrepared(const VkShaderModuleIdentifierEXT& identifier);
++
++    bool wasPrepared(VkShaderModuleIdentifierEXT& identifier);
++
++    void noteMissing();
+ 
+     /**
+      * \brief Retrieves debug name for this shader
+@@ -189,7 +213,13 @@ namespace dxvk {
+ 
+     dxvk::mutex                   m_mutex;
+ 
+-    std::vector<uint8_t>          m_ir;
++    // Playcrest: the IR is in memory until the cache file has it. God of War
++    // has 290 MB of it, and almost all of that is needed once or never.
++    mutable dxvk::mutex           m_irMutex;
++    std::shared_ptr<const std::vector<uint8_t>> m_ir;
++    DxvkStoredIr                  m_stored = { };
++    VkShaderModuleIdentifierEXT   m_prepared = { VK_STRUCTURE_TYPE_SHADER_MODULE_IDENTIFIER_EXT };
++
+     std::atomic<bool>             m_convertedIr = { false };
+ 
+     DxvkShaderMetadata            m_metadata = { };
+@@ -202,6 +232,8 @@ namespace dxvk {
+ 
+     void deserializeIr(dxbc_spv::ir::Builder& builder) const;
+ 
++    std::shared_ptr<const std::vector<uint8_t>> loadIr() const;
++
+     void dumpSource(const std::string& dumpPath);
+ 
+     void dumpSpv(const std::string& dumpPath);
+diff --git a/src/util/util_file.cpp b/src/util/util_file.cpp
+index 30bba97..ebd8499 100644
+--- a/src/util/util_file.cpp
++++ b/src/util/util_file.cpp
+@@ -1,3 +1,4 @@
++#include <cstring>
+ #include <fstream>
+ 
+ #include "./com/com_include.h"
+@@ -272,20 +273,40 @@ namespace dxvk::util {
+   }
+ 
+   bool File::open(const std::string& path, FileFlags flags) {
++    m_ahead.clear();
+     m_impl = nullptr;
+     m_impl = new FileImpl(path, flags);
+     return m_impl->status();
+   }
+ 
++  void File::readAhead(size_t offset, size_t size) {
++    std::vector<char> data(size);
++    m_ahead.clear();
++
++    if (size && read(offset, size, data.data())) {
++      m_ahead = std::move(data);
++      m_aheadOffset = offset;
++    } else {
++      m_ahead.shrink_to_fit();
++    }
++  }
++
+   bool File::read(size_t offset, size_t size, void* data) {
++    if (!m_ahead.empty() && offset >= m_aheadOffset && offset + size <= m_aheadOffset + m_ahead.size()) {
++      std::memcpy(data, m_ahead.data() + (offset - m_aheadOffset), size);
++      return true;
++    }
++
+     return m_impl && m_impl->read(offset, size, data);
+   }
+ 
+   bool File::write(size_t offset, size_t size, const void* data) {
++    m_ahead.clear();
+     return m_impl && m_impl->write(offset, size, data);
+   }
+ 
+   bool File::append(size_t size, const void* data) {
++    m_ahead.clear();
+     return m_impl && m_impl->append(size, data);
+   }
+ 
+diff --git a/src/util/util_file.h b/src/util/util_file.h
+index f436871..7ce3bd1 100644
+--- a/src/util/util_file.h
++++ b/src/util/util_file.h
+@@ -3,6 +3,8 @@
+ #include <atomic>
+ #include <cstddef>
+ #include <cstdint>
++#include <string>
++#include <vector>
+ 
+ #include "util_flags.h"
+ #include "util_likely.h"
+@@ -96,10 +98,21 @@ namespace dxvk::util {
+ 
+     explicit operator bool () const;
+ 
++    /**
++     * \brief Playcrest: reads a part at once
++     *
++     * What lies inside it is then read from memory, until the next call
++     * or until something is written. An empty part frees that memory.
++     */
++    void readAhead(size_t offset, size_t size);
++
+   private:
+ 
+     Rc<FileIface> m_impl;
+ 
++    std::vector<char> m_ahead;
++    size_t            m_aheadOffset = 0u;
++
+   };
+ 
+ }

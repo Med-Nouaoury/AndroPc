@@ -6,6 +6,7 @@
 // mprotect with a version that moves changed code pages into plain memory first.
 #include <dlfcn.h>
 #include <errno.h>
+#include <malloc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,6 +57,10 @@ EXPORT int mprotect(void *start, size_t size, int prot) {
 }
 
 int main(int argc, char **argv) {
+    // Android gives large pieces of freed memory back at once, except in its own apps, where it waits a second. The graphics
+    // driver frees and asks again all the time: while a game loaded, that was 430 MB a second, each page cleared anew.
+    mallopt(M_DECAY_TIME, 1);
+
     const char *slash = strrchr(argv[0], '/');
     char *path;
     if (!slash || asprintf(&path, "%.*s/ntdll.so", (int)(slash - argv[0]), argv[0]) < 0) {
