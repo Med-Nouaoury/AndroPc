@@ -20,22 +20,6 @@ index 0ac710c..c5b8730 100644
      logBindingModel();
    }
    
-diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
-index 31c1164..9630250 100644
---- a/src/dxvk/dxvk_memory.cpp
-+++ b/src/dxvk/dxvk_memory.cpp
-@@ -2081,6 +2081,11 @@ namespace dxvk {
-     if (mappable)
-       size /= env::is32BitHostPlatform() ? 16u : 4u;
- 
-+    // Playcrest: a phone's graphics chip shares its memory with everything
-+    // else, and Android cannot move it out, not even what is unused.
-+    if (m_device->properties().core.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
-+      size = std::min<VkDeviceSize>(size, 64ull << 20);
-+
-     // Ensure that we can at least do 7  allocations to fill
-     // the heap. Might be useful on systems with small BAR.
-     while (MinAllocationsPerHeap * size > type.heap->properties.size)
 diff --git a/src/dxvk/dxvk_pipemanager.cpp b/src/dxvk/dxvk_pipemanager.cpp
 index 39e3cf0..f672978 100644
 --- a/src/dxvk/dxvk_pipemanager.cpp
