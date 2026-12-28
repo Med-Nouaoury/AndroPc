@@ -1,7 +1,8 @@
 """Builds the two parts of Wine that make threads wait for each other, changed for Android.
 
 Wine's server and ntdll.so come from the source that the packaged Wine 11.16 was built from.
-quickwait.h explains the change. quicknames.h is a second one, which finds files faster.
+quickwait.h explains the change. quicknames.h is a second one, which finds files faster, and giveback.h a third,
+which returns freed memory to the phone.
 Everything else in Wine stays as packaged.
 
 Creates app/src/main/jniLibs/arm64-v8a/{libwineserver,libwinentdll}.so. The app puts the second one
@@ -253,10 +254,14 @@ PROGRAM = r"""
  * What the rest of this file calls the "fd" of an object is its number there. */
 #include "quickwait.h"
 
+#include "giveback.h"
+
 static int get_inproc_alert_fd(void);
 
+/* called once in every program, when it has found the server */
 void map_inproc_objects(void)
 {
+    giveback_start();
     if (quick_map( inproc_device_fd ))
     {
         ERR( "cannot share waiting objects with the server: %s\n", strerror( errno ));
@@ -399,7 +404,7 @@ FIND = """
 
 
 def edit(wine):
-    for name in ("quickwait.h", "quicknames.h"):
+    for name in ("quickwait.h", "quicknames.h", "giveback.h"):
         shutil.copyfile(HERE / name, wine.path / "include" / name)
     find = "/***********************************************************************\n *           find_file_in_dir\n"
     slash = "    else unix_name[1] = 0;  /* keep the initial slash */\n"

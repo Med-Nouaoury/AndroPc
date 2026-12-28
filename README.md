@@ -156,7 +156,7 @@ python -I engine/wine.py
 
 | Script | What it prepares |
 |---|---|
-| `quickwait.py` | Wine's quick waiting, from `quickwait.h`, and its quick search for file names, from `quicknames.h`. `quickwait_test.c` and `quicknames_test.c` check them with many threads; run them on a phone |
+| `quickwait.py` | Wine's quick waiting, from `quickwait.h`, its quick search for file names, from `quicknames.h`, and the return of freed memory to Android, from `giveback.h`. `quickwait_test.c`, `quicknames_test.c` and `giveback_test.c` check them with many threads; run them on a phone |
 | `win32u.py` | Wine's screen, windows and OpenGL, from `win32u` |
 | `opengl.py`, `video.py`, `secure.py` | OpenGL, video playback and secure connections |
 | `winebus.py` | Wine's controller driver, from `winebus`. `bustest.py` builds a test of it that needs no Wine |

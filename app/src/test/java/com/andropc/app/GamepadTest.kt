@@ -1,5 +1,7 @@
 package com.andropc.app
 
+import com.andropc.app.engine.Work
+import com.andropc.app.engine.workIn
 import com.andropc.app.play.Gamepad
 import com.andropc.app.play.Gamepad.Button
 import com.andropc.app.play.Gamepad.Side
@@ -108,5 +110,13 @@ class GamepadTest {
     fun readsMemory() {
         val text = "MemTotal:       11902464 kB\nMemAvailable:    2048000 kB\nSwapFree:              0 kB\nHugePages_Total:       0\n"
         assertEquals(listOf(2000, 0, null), megabytesIn(text, listOf("MemAvailable", "SwapFree", "KgslShmemUsage")))
+    }
+
+    @Test
+    fun readsWhatAProgramUsed() {
+        // A name may hold spaces and brackets.
+        val stat = "4242 (Game (x64).exe) S 1 4242 4242 0 -1 4194560 90000 0 1234 0 1500 250 0 0 10 -10 57 0 123456 9000000000 700000\n"
+        assertEquals(Work(17.5, 1234), workIn(stat))
+        assertEquals(Work(20.0, 1300), Work(17.5, 1234) + Work(2.5, 66))
     }
 }

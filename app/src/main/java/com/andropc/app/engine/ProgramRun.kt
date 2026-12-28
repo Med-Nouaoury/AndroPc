@@ -44,25 +44,35 @@ class ProgramLog(private val half: Int = 32 * 1024) {
 }
 
 /** The app's own processes: name, state (R = busy, S = waiting) and processor time used. */
-fun runningPrograms(): List<String> = programs { process, state, seconds ->
+fun runningPrograms(): List<String> = programs { process, state, work ->
     val name = File(process, "cmdline").readText().replace('\u0000', ' ').trim()
-    "running: ${process.name} $name, state $state, $seconds s"
+    "running: ${process.name} $name, state $state, ${work.seconds} s"
 }
 
-/** The processor time that all processes in [runningPrograms] have used so far. */
-fun processorSeconds(): Double = programs { _, _, seconds -> seconds }.sum()
+/** What programs have used so far: processor time, and how often they stood still until Android had fetched back a piece of memory. */
+data class Work(val seconds: Double, val fetched: Long) {
+    operator fun plus(other: Work) = Work(seconds + other.seconds, fetched + other.fetched)
+}
 
-private fun <T> programs(read: (File, String, Double) -> T): List<T> = File("/proc").listFiles().orEmpty()
+/** That of all processes in [runningPrograms] together. */
+fun workOfPrograms(): Work = programs { _, _, work -> work }.fold(Work(0.0, 0), Work::plus)
+
+private fun <T> programs(read: (File, String, Work) -> T): List<T> = File("/proc").listFiles().orEmpty()
     .filter { it.name.all(Char::isDigit) && it.name != android.os.Process.myPid().toString() }
     .mapNotNull { process ->
         try {
-            // After the name in brackets: state, then user and system time as the 12th and 13th values.
-            val stat = File(process, "stat").readText().substringAfterLast(')').trim().split(' ')
-            read(process, stat[0], (stat[11].toLong() + stat[12].toLong()) / 100.0)
+            val stat = File(process, "stat").readText()
+            read(process, stat.substringAfterLast(')').trim().substringBefore(' '), workIn(stat))
         } catch (_: IOException) {
             null // It ended meanwhile, or belongs to another app.
         }
     }
+
+/** Reads a process' "stat". After its name in brackets the 10th value counts the waits, the 12th and 13th are user and system time. */
+internal fun workIn(stat: String): Work {
+    val values = stat.substringAfterLast(')').trim().split(' ')
+    return Work((values[11].toLong() + values[12].toLong()) / 100.0, values[9].toLong())
+}
 
 private val windowsHelpers = setOf(
     "services", "svchost", "winedevice", "plugplay", "rpcss", "explorer", "conhost", "tabtip", "wineboot",

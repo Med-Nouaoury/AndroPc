@@ -6,7 +6,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.system.Os
 import android.system.OsConstants
-import com.andropc.app.engine.processorSeconds
+import com.andropc.app.engine.workOfPrograms
 import java.io.File
 import java.io.IOException
 
@@ -22,6 +22,8 @@ data class Numbers(
     val battery: Int?,
     /** Pictures per second that the app has added between the game's own. */
     val between: Int = 0,
+    /** How often per second the game stood still until Android had fetched back memory that it had moved out. */
+    val fetched: Int? = null,
 )
 
 /** Measures what happens between one call of [read] and the next. */
@@ -30,29 +32,30 @@ class Meters(private val context: Context) {
     private var time = System.nanoTime()
     private var frames = Screen.frames()
     private var between = Screen.between()
-    private var processor = processorSeconds()
+    private var work = workOfPrograms()
 
     fun read(): Numbers {
         val now = System.nanoTime()
         val seconds = (now - time) / 1e9
         val framesNow = Screen.frames()
         val betweenNow = Screen.between()
-        val processorNow = processorSeconds()
+        val workNow = workOfPrograms()
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val numbers = Numbers(
             pictures = ((framesNow - frames) / seconds + 0.5).toInt(),
             // Below 0 when a program ended and took its time along.
-            cpu = ((processorNow - processor) / seconds / cores * 100).takeIf { it >= 0 }?.toInt()?.coerceAtMost(100),
+            cpu = ((workNow.seconds - work.seconds) / seconds / cores * 100).takeIf { it >= 0 }?.toInt()?.coerceAtMost(100),
             gpu = chipBusy(),
             temperature = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)?.takeIf { it > 0 }?.let { (it + 5) / 10 },
             battery = battery?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100) }
                 ?.takeIf { it >= 0 },
             between = ((betweenNow - between) / seconds + 0.5).toInt(),
+            fetched = ((workNow.fetched - work.fetched) / seconds).takeIf { it >= 0 }?.toInt(),
         )
         time = now
         frames = framesNow
         between = betweenNow
-        processor = processorNow
+        work = workNow
         return numbers
     }
 

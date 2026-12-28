@@ -42,7 +42,7 @@ class SessionRecorder(private val context: Context) {
                 (System.currentTimeMillis() - start) / 1000, numbers.pictures, numbers.between, numbers.cpu, numbers.gpu, Meters.chipClock(),
                 headroom.takeUnless(Float::isNaN)?.let { "%.2f".format(java.util.Locale.ROOT, it) }, numbers.temperature,
                 watts?.let { "%.2f".format(java.util.Locale.ROOT, it) }, orders.limit, orders.shading.ordinal,
-            ).plus(memory()).joinToString(",") { it?.toString() ?: "" },
+            ).plus(memory()).plus(numbers.fetched).joinToString(",") { it?.toString() ?: "" },
         ).append('\n')
     }
 
@@ -80,7 +80,7 @@ class SessionRecorder(private val context: Context) {
     }
 
     private companion object {
-        const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics"
+        const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics,fetched"
         const val KEPT = 30
     }
 }
