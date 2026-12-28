@@ -234,6 +234,8 @@ Playcrest is only better than another emulator where this says so, whoever wins:
 
 **The first public version** comes after three new heavy games in a row that run well on the first try: started with Play and no settings, at least 30 real pictures per second in nine of ten seconds, the right picture and sound, working controls, and no crash. A game that needed a fix does not count, and the next one has to be new again. Three games show that the version is ready for others to try. They do not show the 90%, which still needs the random sample.
 
+The cable is for one short visit, `python tools/visit.py`: at most three minutes, no game is opened, one visit per half day. It reads the recordings, copies the saved games, removes leftovers and installs the build. In the first three days there were about 59 installs on one phone, which cost its owner far more time than it brought knowledge.
+
 For a first try the app has to react during the first session. The conductor does that for the speed limit and the shading. The size of the picture still changes only at the next start.
 
 ## Order

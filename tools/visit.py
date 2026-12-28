@@ -1,0 +1,158 @@
+"""One short visit to the phone, so that its owner gets it back quickly.
+
+    python tools/visit.py              everything below, at most three minutes in all
+    python tools/visit.py --look       only read the recordings
+
+In this order: read what the app recorded while its owner played, copy the saved
+games to this computer, remove what earlier measuring left behind, install the
+app if the phone has another build. Then a notification says that the cable can go.
+
+Rules that are kept here, and not left to whoever runs it:
+  - the whole visit ends after LIMIT seconds, whatever is still open;
+  - it never opens a game, and leaves at once if one is running;
+  - one visit per half day. Another one needs --again, and that needs the owner's word.
+"""
+import argparse, datetime, hashlib, pathlib, subprocess, sys, time
+
+LIMIT = 180
+PAUSE = 12 * 3600
+APP = "com.andropc.app"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+APK = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
+ADB = pathlib.Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe"
+# Files that our own measuring put on the phone. Nothing else there is touched.
+OURS = "ballast hold.txt who.sh a1 a2 f1 f2 settings.txt u.xml".split()
+
+
+class TimeUp(Exception):
+    pass
+
+
+class Phone:
+    def __init__(self, adb, limit):
+        self.adb, self.end, self.serial = adb, time.monotonic() + limit, []
+
+    def left(self):
+        return self.end - time.monotonic()
+
+    def run(self, *words, most=20, to=None):
+        """Runs one adb command. Returns its text, or None if it failed or took too long."""
+        wait = min(most, self.left())
+        if wait <= 0:
+            raise TimeUp
+        try:
+            done = subprocess.run([*self.adb, *self.serial, *words], stdin=subprocess.DEVNULL,
+                                  stdout=to or subprocess.PIPE, stderr=subprocess.STDOUT if not to else subprocess.DEVNULL,
+                                  timeout=wait)
+        except subprocess.TimeoutExpired:
+            if self.left() <= 0:
+                raise TimeUp from None
+            return None
+        if done.returncode:
+            return None
+        return "" if to else done.stdout.decode("utf-8", "replace").replace("\r", "").strip()
+
+    def shell(self, line, most=20):
+        return self.run("shell", line, most=most)
+
+    def find(self):
+        lines = (self.run("devices", most=10) or "").splitlines()[1:]
+        ready = [x.split()[0] for x in lines if x.endswith("\tdevice")]
+        if len(ready) != 1:
+            return "no phone" if not lines else "the phone has not allowed this computer" if not ready else "more than one phone"
+        self.serial = ["-s", ready[0]]
+
+    def playing(self):
+        """Whether a Windows game runs: its programs are named after a drive, unlike Wine's own."""
+        out = self.shell("ps -A -o ARGS")
+        if out is None:
+            return True
+        return any(x[1:3] == ":\\" and "\\windows\\" not in x.lower() for x in out.splitlines())
+
+
+def recordings(phone, folder):
+    names = phone.shell(f"run-as {APP} ls files/sessions")
+    if not names:
+        return "none"
+    old = {p.name for p in folder.parent.glob("*/*.csv")}
+    new = [n for n in names.split() if n.endswith(".csv") and n not in old]
+    for name in new[-8:]:
+        with open(folder / name, "wb") as f:
+            if phone.run("exec-out", "run-as", APP, "cat", f"files/sessions/{name}", to=f) is None:
+                f.close()
+                (folder / name).unlink()
+                return "failed"
+    ends = phone.shell(f"dumpsys activity exit-info {APP}")
+    (folder / "ended.txt").write_text(ends or "", encoding="utf-8")
+    return f"{len(new[-8:])} new"
+
+
+def saves(phone, folder):
+    """The saved games of every Windows program. Prepared shaders and crash dumps are most of
+    this folder (600 of 630 MB once), and the phone makes them again, so they stay there."""
+    file = folder / "saves.tar"
+    with open(file, "wb") as f:
+        out = phone.run("exec-out", "run-as", APP, "tar", "-C", "files/windows/drive_c/users",
+                        "--exclude=dxvk", "--exclude=*.dmp", "-cf", "-", "player", most=45, to=f)
+    if out is None or file.stat().st_size < 1024:
+        file.unlink()
+        return "failed"
+    return f"{file.stat().st_size / 1e6:.1f} MB copied"
+
+
+def clean(phone, _):
+    out = phone.shell("cd /data/local/tmp && rm -f " + " ".join(OURS) + " && echo done")
+    return "done" if out == "done" else "failed"
+
+
+def install(phone, _):
+    if not APK.exists():
+        return "there is no build"
+    want = hashlib.sha256(APK.read_bytes()).hexdigest()
+    sum_ = f"sha256sum $(pm path {APP} | sed -n s/package://p | head -1)"
+    if (phone.shell(sum_) or "").startswith(want):
+        return "already there"
+    if phone.playing():
+        return "not installed, a game started"
+    phone.run("install", "-r", str(APK), most=110)
+    return "installed" if (phone.shell(sum_) or "").startswith(want) else "failed, the old build stays"
+
+
+def main():
+    ask = argparse.ArgumentParser()
+    ask.add_argument("--look", action="store_true")
+    ask.add_argument("--again", action="store_true")
+    ask.add_argument("--adb", nargs="+", default=[str(ADB)], help="for the test")
+    ask.add_argument("--limit", type=float, default=LIMIT)
+    ask.add_argument("--keep", type=pathlib.Path, default=ROOT / "phone")
+    a = ask.parse_args()
+    stamp = a.keep / "last-visit"
+    if stamp.exists() and time.time() - stamp.stat().st_mtime < PAUSE and not a.again:
+        sys.exit("There was a visit less than half a day ago. Work with what it brought.")
+    start = time.monotonic()
+    phone = Phone(a.adb, min(a.limit, LIMIT))
+    bad = 0
+    try:
+        why = phone.find() or ("a game is running" if phone.playing() else None)
+        if why:
+            sys.exit(f"No visit: {why}.")
+        folder = a.keep / datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
+        folder.mkdir(parents=True)
+        stamp.touch()
+        for step in [recordings] if a.look else [recordings, saves, clean, install]:
+            result = step(phone, folder)
+            bad += "failed" in result
+            print(f"{time.monotonic() - start:5.0f} s  {step.__name__}: {result}", flush=True)
+            if step is saves and "failed" in result:
+                print("         Nothing is changed on the phone without a copy of the saved games.")
+                break
+        phone.shell(f"cmd notification post -t Playcrest playcrest-visit '{'Something failed' if bad else 'Done'}. You can unplug the cable.'", most=5)
+    except TimeUp:
+        bad += 1
+        print(f"Stopped after {time.monotonic() - start:.0f} s: the time for this visit is over.")
+    print(f"The visit took {time.monotonic() - start:.0f} s. The cable can go.")
+    return bool(bad)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

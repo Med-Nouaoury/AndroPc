@@ -13,3 +13,6 @@ local.properties
 app/src/main/jniLibs/
 app/src/main/assets/wine/
 app/src/main/assets/layers/
+
+# What tools/visit.py brings from the phone: the player's own recordings and saved games
+/phone/

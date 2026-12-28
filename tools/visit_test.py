@@ -1,0 +1,56 @@
+"""Tests visit.py against a pretended phone: python tools/visit_test.py"""
+import os, pathlib, subprocess, sys, tempfile, time
+
+HERE = pathlib.Path(__file__).resolve().parent
+FAKE = '''
+import os, sys, time
+words = [w for w in sys.argv[1:]]
+if words[0] == "-s": words = words[2:]
+line = " ".join(words)
+with open(os.environ["CALLS"], "a") as f: f.write(line + "\\n")
+if os.environ.get("SLOW", "?") in line: time.sleep(60)
+if os.environ.get("BREAK", "?") in line: sys.exit(1)
+if line == "devices": print("List of devices attached" + os.environ.get("PHONES", "\\nA1\\tdevice"))
+elif "ps -A" in line: print("ARGS\\nC:\\\\windows\\\\system32\\\\services.exe\\n" + os.environ.get("GAME", ""))
+elif "ls files/sessions" in line: print("one.csv\\ntwo.csv")
+elif " cat " in line: print("time,pictures")
+elif " tar " in line: print("x" * 5000)
+elif "rm -f" in line: print("done")
+elif "sha256sum" in line: print("0" * 64)
+'''
+
+
+def visit(folder, *words, **env):
+    calls = folder / "calls"
+    calls.unlink(missing_ok=True)
+    (folder / "adb.py").write_text(FAKE)
+    start = time.monotonic()
+    done = subprocess.run([sys.executable, HERE / "visit.py", *words, "--keep", folder / "keep",
+                           "--adb", sys.executable, str(folder / "adb.py")],
+                          env={**os.environ, "CALLS": str(calls), **env}, capture_output=True, text=True)
+    return done.stdout + done.stderr, calls.read_text() if calls.exists() else "", time.monotonic() - start, done.returncode
+
+
+def fresh():
+    return pathlib.Path(tempfile.mkdtemp(prefix="visit-"))
+
+
+f = fresh()
+out, calls, took, code = visit(f)
+assert "2 new" in out and "MB copied" in out and "install -r" in calls and "notification" in calls, out + calls
+assert calls.index(" tar ") < calls.index("rm -f") < calls.index("install -r"), calls
+assert "am start" not in calls, calls
+out, calls, took, code = visit(f)
+assert "less than half a day ago" in out and not calls and code, out + calls
+out, calls, took, code = visit(f, "--again", "--look")
+assert "0 new" in out and "install" not in calls and " tar " not in calls, out + calls
+
+out, calls, took, code = visit(fresh(), GAME="G:\\Game\\Game.exe")
+assert "a game is running" in out and "install" not in calls and code, out + calls
+out, calls, took, code = visit(fresh(), PHONES="")
+assert "no phone" in out and code, out
+out, calls, took, code = visit(fresh(), BREAK=" tar ")
+assert "without a copy" in out and "rm -f" not in calls and "install" not in calls and code, out + calls
+out, calls, took, code = visit(fresh(), "--limit", "6", SLOW="install -r")
+assert "time for this visit is over" in out and took < 9 and code, f"{out} {took}"
+print("TEST passed")
