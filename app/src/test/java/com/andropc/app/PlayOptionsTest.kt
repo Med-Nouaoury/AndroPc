@@ -19,7 +19,7 @@ import org.junit.Test
 
 class PlayOptionsTest {
     private val changed = PlayOptions(
-        rows = 720, sharp = true, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
+        rows = 720, sharp = true, smooth = false, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
         tiles = Tiles.NEVER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, translation = Translation.OWN,
         details = TranslationDetails(3, 0, 1, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true),
         volume = 35, soundDelay = SoundDelay.LONG, controls = Controls.KEYBOARD, buttonSize = 85, buttonOpacity = 50, mouseSpeed = 150,
@@ -153,8 +153,11 @@ class PlayOptionsTest {
     }
 
     @Test
-    fun showsEveryPictureEquallyLong() =
-        assertEquals(listOf(60, 120, 60, 90, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it).screenHertz })
+    fun showsEveryPictureEquallyLong() {
+        assertEquals(listOf(60, 120, 60, 90, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it, smooth = false).screenHertz })
+        // Room for one more picture between every two.
+        assertEquals(listOf(60, 120, 120, 120, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it).screenHertz })
+    }
 
     @Test
     fun countsOnlySecondsWithPictures() {

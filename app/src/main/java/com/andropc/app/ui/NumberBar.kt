@@ -36,7 +36,9 @@ internal fun NumberBar(numbers: Numbers, short: Boolean, modifier: Modifier, onT
             .clickable(remember { MutableInteractionSource() }, null) { onTap() }.padding(horizontal = 14.dp),
         Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
     ) {
-        Number("FPS", "${numbers.pictures}", if (numbers.pictures >= 55) good else if (numbers.pictures >= 30) fair else bad)
+        // The game's own speed, and what the eye sees when the app adds pictures.
+        val seen = if (numbers.between > 0) " → ${numbers.pictures + numbers.between}" else ""
+        Number("FPS", "${numbers.pictures}$seen", if (numbers.pictures >= 55) good else if (numbers.pictures >= 30) fair else bad)
         if (!short) {
             Number("CPU", percent(numbers.cpu), load(numbers.cpu))
             Number("GPU", percent(numbers.gpu), load(numbers.gpu))

@@ -42,8 +42,14 @@ object Screen {
     /** Whether games that draw fewer pixels than the phone has are drawn larger with clear edges. */
     external fun scaleSharply(on: Boolean)
 
+    /** Shows one more picture between every two of a game, on a screen that changes [hertz] times each second. 0 ends that. */
+    external fun smoothen(hertz: Int)
+
     /** How many pictures Windows programs have shown since the app started. */
     external fun frames(): Int
+
+    /** How many more the app has shown between them. */
+    external fun between(): Int
 
     /** Whether the player sees ordinary windows now, not a game. They are for touching, like a page. */
     external fun showsWindows(): Boolean

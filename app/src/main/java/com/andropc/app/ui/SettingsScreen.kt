@@ -298,6 +298,7 @@ private fun PicturePage(options: PlayOptions, onChange: (PlayOptions) -> Unit) =
         options.rows,
     ) { onChange(options.copy(rows = it)) }
     SwitchRow(stringResource(R.string.sharp), stringResource(R.string.sharp_about), options.sharp) { onChange(options.copy(sharp = it)) }
+    SmoothRow(options, onChange)
     SegmentRow(
         stringResource(R.string.shape), stringResource(R.string.shape_about),
         listOf(PictureShape.FULL to stringResource(R.string.shape_full), PictureShape.WIDE to "16:9", PictureShape.CLASSIC to "4:3"),
@@ -407,6 +408,11 @@ internal fun ControlRows(options: PlayOptions, onChange: (PlayOptions) -> Unit) 
     }
     SwitchRow(stringResource(R.string.vibration), stringResource(R.string.vibration_about), options.vibration) { onChange(options.copy(vibration = it)) }
 }
+
+/** Also in the menu over a running game. */
+@Composable
+internal fun SmoothRow(options: PlayOptions, onChange: (PlayOptions) -> Unit) =
+    SwitchRow(stringResource(R.string.smooth), stringResource(R.string.smooth_about), options.smooth) { onChange(options.copy(smooth = it)) }
 
 @Composable
 internal fun BarRow(options: PlayOptions, onChange: (PlayOptions) -> Unit) = SegmentRow(

@@ -41,11 +41,18 @@ class OptionStore(context: Context) {
     }
 }
 
+private val Context.mainDisplay get() = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+
+private val Display.fastest get() = supportedModes.maxOf { it.refreshRate }.roundToInt()
+
+/** What [Screen.smoothen] needs to know on this phone. */
+fun PlayOptions.smoothHertz(context: Context) = if (smooth) minOf(screenHertz, context.mainDisplay.fastest) else 0
+
 /** The Windows screen that these options give on this phone. */
 fun PlayOptions.screenMode(context: Context, auto: Set<AutoSetting> = emptySet()): ScreenMode {
-    val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+    val display = context.mainDisplay
     // Not the size in use: some phones draw fewer pixels to save power, which does not change the shape.
     val mode = display.supportedModes.maxBy { it.physicalWidth * it.physicalHeight }
-    val hertz = display.supportedModes.maxOf { it.refreshRate }.roundToInt()
+    val hertz = display.fastest
     return screenMode(maxOf(mode.physicalWidth, mode.physicalHeight), minOf(mode.physicalWidth, mode.physicalHeight), hertz, auto)
 }

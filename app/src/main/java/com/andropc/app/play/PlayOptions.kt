@@ -65,6 +65,8 @@ data class PlayOptions(
     val shape: PictureShape = PictureShape.FULL,
     /** The most pictures per second. A light scene that ran faster would only heat the phone for the next heavy one. */
     val speedLimit: Int = 60,
+    /** Show one more picture between every two of the game, made by the app, while the screen has time for them. */
+    val smooth: Boolean = true,
 
     /** 0 leaves it to the game, and [AUTOMATIC_FILTER] to the app. */
     val textureFilter: Int = AUTOMATIC_FILTER,
@@ -102,7 +104,7 @@ data class PlayOptions(
     fun sharpWith(auto: Set<AutoSetting>) = sharp || (rows == 0 && rowsWith(auto) < USUAL_ROWS)
 
     /** Setup programs have small windows with small text, made for a mouse. Fewer rows of pixels make them large enough for a finger. */
-    fun forSetup() = copy(rows = SETUP_ROWS, sharp = true, shape = PictureShape.FULL, controls = Controls.TOUCH, bar = Bar.NONE)
+    fun forSetup() = copy(rows = SETUP_ROWS, sharp = true, smooth = false, shape = PictureShape.FULL, controls = Controls.TOUCH, bar = Bar.NONE)
 
     /** The Windows screen for a phone whose screen has these sides in pixels. */
     fun screenMode(longSide: Int, shortSide: Int, hertz: Int, auto: Set<AutoSetting> = emptySet()): ScreenMode {
@@ -114,8 +116,8 @@ data class PlayOptions(
         }
     }
 
-    /** How often the phone's screen should change, so that every picture stays equally long. */
-    val screenHertz get() = listOf(60, 90, 120).firstOrNull { it % speedLimit == 0 } ?: 120
+    /** How often the phone's screen should change, so that every picture stays equally long, also with those that [smooth] adds. */
+    val screenHertz get() = listOf(60, 90, 120).firstOrNull { it % (if (smooth) speedLimit * 2 else speedLimit) == 0 } ?: 120
 
     /**
      * What Wine, the translators, the DirectX layers and the app's own libraries read when a game starts.
@@ -185,7 +187,7 @@ data class PlayOptions(
     }
 
     fun toJson(): String = JSONObject()
-        .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit)
+        .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit).put("smooth", smooth)
         .put("filter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
         .put("tiles", tiles.name).put("quickReaction", quickReaction).put("card", card.name).put("toldMemory", videoMemory)
         .put("translation", translation.name)
@@ -245,6 +247,7 @@ data class PlayOptions(
                 // Up to 0.7.0 the usual values were saved as if they had been chosen. Those under the old names mean nothing.
                 rows = number("pictureRows", o.optInt("rows").takeIf { it in ROWS && it != USUAL_ROWS } ?: usual.rows) { it in ROWS || it == 0 },
                 sharp = o.optBoolean("sharp", usual.sharp),
+                smooth = o.optBoolean("smooth", usual.smooth),
                 shape = o.choice("shape", usual.shape),
                 speedLimit = number("speedLimit", usual.speedLimit) { it in SPEED_LIMITS },
                 // Up to 0.7.0, 16 was the usual value, and it was saved as if it had been chosen.

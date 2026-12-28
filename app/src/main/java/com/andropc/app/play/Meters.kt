@@ -20,6 +20,8 @@ data class Numbers(
     /** Of the battery, in degrees Celsius. */
     val temperature: Int?,
     val battery: Int?,
+    /** Pictures per second that the app has added between the game's own. */
+    val between: Int = 0,
 )
 
 /** Measures what happens between one call of [read] and the next. */
@@ -27,12 +29,14 @@ class Meters(private val context: Context) {
     private val cores = Os.sysconf(OsConstants._SC_NPROCESSORS_CONF).coerceAtLeast(1)
     private var time = System.nanoTime()
     private var frames = Screen.frames()
+    private var between = Screen.between()
     private var processor = processorSeconds()
 
     fun read(): Numbers {
         val now = System.nanoTime()
         val seconds = (now - time) / 1e9
         val framesNow = Screen.frames()
+        val betweenNow = Screen.between()
         val processorNow = processorSeconds()
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val numbers = Numbers(
@@ -43,9 +47,11 @@ class Meters(private val context: Context) {
             temperature = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)?.takeIf { it > 0 }?.let { (it + 5) / 10 },
             battery = battery?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100) }
                 ?.takeIf { it >= 0 },
+            between = ((betweenNow - between) / seconds + 0.5).toInt(),
         )
         time = now
         frames = framesNow
+        between = betweenNow
         processor = processorNow
         return numbers
     }

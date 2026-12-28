@@ -173,6 +173,8 @@
     <string name="resolution">Resolution</string>
     <string name="resolution_about">More pixels are sharper, but slower and warmer.</string>
     <string name="rows_auto">Balanced, and fewer pixels for games that ran slowly</string>
+    <string name="smooth">Smooth motion</string>
+    <string name="smooth_about">The app adds one picture between every two of the game, so movement looks smoother. The game itself does not get faster, and reacts a little later.</string>
     <string name="sharp">Clear edges</string>
     <string name="sharp_about">Draws a smaller picture larger with sharper edges. Best with 720 or 800 rows of pixels.</string>
     <string name="rows_600">Fastest, clearly softer</string>

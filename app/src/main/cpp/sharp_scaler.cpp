@@ -23,6 +23,14 @@ void main() {
 }
 )glsl";
 
+// For a picture that is already as large as it should be.
+constexpr const char* kPlain = R"glsl(#version 300 es
+precision highp float;
+uniform sampler2D picture;
+out vec4 color;
+void main() { color = vec4(texelFetch(picture, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }
+)glsl";
+
 template <typename Function>
 Function find(const char* name) {
     return reinterpret_cast<Function>(eglGetProcAddress(name));
@@ -103,6 +111,8 @@ bool SharpScaler::start() {
     glUseProgram(program_);
     glUniform1i(glGetUniformLocation(program_, "ps0"), 0);
     size_ = glGetUniformLocation(program_, "ViewportInfo");
+    plain_ = linkProgram(kPlain);
+    if (!plain_) return false;
     GLuint corner = 0;
     glGenVertexArrays(1, &corner);
     glBindVertexArray(corner);
@@ -112,6 +122,7 @@ bool SharpScaler::start() {
 SharpScaler::~SharpScaler() {
     if (context_) {
         dropTargets();
+        between_.reset();
         for (auto& [buffer, source] : sources_) {
             glDeleteTextures(1, &source.texture);
             destroyImage(display_, source.image);
@@ -150,63 +161,85 @@ bool SharpScaler::import(AHardwareBuffer* buffer, EGLImageKHR* image, GLuint* te
     return glGetError() == GL_NO_ERROR;
 }
 
+bool SharpScaler::allocate(Target* target) {
+    AHardwareBuffer_Desc wanted{};
+    wanted.width = static_cast<uint32_t>(width_);
+    wanted.height = static_cast<uint32_t>(height_);
+    wanted.layers = 1;
+    wanted.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+    wanted.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
+    if (AHardwareBuffer_allocate(&wanted, &target->buffer) || !import(target->buffer, &target->image, &target->texture)) return false;
+    glGenFramebuffers(1, &target->frame);
+    glBindFramebuffer(GL_FRAMEBUFFER, target->frame);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target->texture, 0);
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
 bool SharpScaler::prepare(int width, int height) {
     if (targets_ && width == width_ && height == height_) return true;
     dropTargets();
     targets_ = std::make_shared<Targets>();
     width_ = width;
     height_ = height;
-    for (Target& target : targets_->all) {
-        AHardwareBuffer_Desc wanted{};
-        wanted.width = static_cast<uint32_t>(width);
-        wanted.height = static_cast<uint32_t>(height);
-        wanted.layers = 1;
-        wanted.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
-        wanted.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
-        if (AHardwareBuffer_allocate(&wanted, &target.buffer) || !import(target.buffer, &target.image, &target.texture)) return false;
-        glGenFramebuffers(1, &target.frame);
-        glBindFramebuffer(GL_FRAMEBUFFER, target.frame);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.texture, 0);
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
+    for (int i = 0; i < 3; i++) {
+        if (!allocate(&targets_->all[i])) return false;
     }
     LOG("scaler: draws %dx%d", width, height);
     return true;
 }
 
-SharpScaler::Target* SharpScaler::draw(AHardwareBuffer* picture, int width, int height, int toWidth, int toHeight, int* fence) {
-    if (!prepare(toWidth, toHeight)) return nullptr;
+GLuint SharpScaler::textureOf(AHardwareBuffer* picture) {
     auto known = sources_.find(picture);
     if (known == sources_.end()) {
         Source source{};
-        if (!import(picture, &source.image, &source.texture)) return nullptr;
+        if (!import(picture, &source.image, &source.texture)) return 0;
         known = sources_.emplace(picture, source).first;
     }
+    return known->second.texture;
+}
+
+// Sends everything off to the graphics chip. The fence tells when it is done; without one it is done already.
+int SharpScaler::finish() {
+    EGLSyncKHR done = createSync(display_, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
+    glFlush();
+    int fence = done ? fenceOf(display_, done) : -1;
+    if (done) destroySync(display_, done);
+    if (fence < 0) glFinish();
+    return fence;
+}
+
+SharpScaler::Target* SharpScaler::paint(GLuint texture, int width, int height, int toWidth, int toHeight, int* fence) {
+    if (!texture || !prepare(toWidth, toHeight)) return nullptr;
     Target* target = nullptr;
     {
         std::unique_lock<std::mutex> guard(targets_->lock);
+        Target* another = nullptr;
         auto ready = [&] {
             for (Target& one : targets_->all) {
-                if (one.free) target = &one;
+                if (!one.buffer) another = &one;
+                else if (one.free) target = &one;
             }
             return target != nullptr;
         };
-        if (!targets_->freed.wait_for(guard, std::chrono::milliseconds(200), ready)) return nullptr;
+        if (!ready() && between_ && another) {
+            if (!allocate(another)) return nullptr;
+            target = another;
+        }
+        if (!target && !targets_->freed.wait_for(guard, std::chrono::milliseconds(200), ready)) return nullptr;
         target->free = false;
     }
+    const bool larger = toWidth != width || toHeight != height;
+    glUseProgram(larger ? program_ : plain_);
     glBindFramebuffer(GL_FRAMEBUFFER, target->frame);
     // Everything is drawn anew, so the chip does not have to load what was there.
     const GLenum all = GL_COLOR_ATTACHMENT0;
     glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &all);
     glViewport(0, 0, toWidth, toHeight);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, known->second.texture);
-    glUniform4f(size_, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height), static_cast<float>(width), static_cast<float>(height));
+    glBindTexture(GL_TEXTURE_2D, texture);
+    if (larger) glUniform4f(size_, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height), static_cast<float>(width), static_cast<float>(height));
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    EGLSyncKHR done = createSync(display_, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
-    glFlush();
-    *fence = done ? fenceOf(display_, done) : -1;
-    if (done) destroySync(display_, done);
-    if (*fence < 0) glFinish();
+    *fence = finish();
     if (glGetError() != GL_NO_ERROR) {
         if (*fence >= 0) close(*fence);
         *fence = -1;
@@ -214,4 +247,23 @@ SharpScaler::Target* SharpScaler::draw(AHardwareBuffer* picture, int width, int 
         return nullptr;
     }
     return target;
+}
+
+SharpScaler::Target* SharpScaler::draw(AHardwareBuffer* picture, int width, int height, int toWidth, int toHeight, int* fence) {
+    return paint(textureOf(picture), width, height, toWidth, toHeight, fence);
+}
+
+bool SharpScaler::keep(AHardwareBuffer* picture, int width, int height, int* fence) {
+    GLuint texture = textureOf(picture);
+    if (!texture) return false;
+    if (!between_ || between_->width != width || between_->height != height) between_ = Between::create(width, height);
+    if (!between_) return false;
+    kept_ = between_->keep(texture);
+    *fence = finish();
+    return glGetError() == GL_NO_ERROR;
+}
+
+SharpScaler::Target* SharpScaler::drawKept(bool halfway, int toWidth, int toHeight, int* fence) {
+    if (!between_) return nullptr;
+    return paint(halfway ? between_->halfway() : kept_, between_->width, between_->height, toWidth, toHeight, fence);
 }

@@ -68,6 +68,13 @@ class PlayActivity : ComponentActivity() {
         // Sticks then come as soon as they move, instead of once for every picture of the app.
         window.decorView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK)
         lifecycleScope.launch { model.menu.collect { if (it) release() } }
+        lifecycleScope.launch {
+            model.options.collect { options ->
+                Screen.smoothen(options.smoothHertz(applicationContext))
+                val hertz = options.screenHertz.toFloat()
+                if (window.attributes.preferredRefreshRate != hertz) window.attributes = window.attributes.apply { preferredRefreshRate = hertz }
+            }
+        }
         setContent {
             PlayScreen(model, title, measures, setup, controllers.first, onClose = ::finish) { GameView(it) }
         }

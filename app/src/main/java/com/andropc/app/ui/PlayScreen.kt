@@ -253,7 +253,10 @@ private fun GameMenu(
                 }
                 if (title != null && !setup) {
                     Panel { ControlRows(options, onChange) }
-                    Panel { BarRow(options, onChange) }
+                    Panel {
+                        SmoothRow(options, onChange)
+                        BarRow(options, onChange)
+                    }
                     Text(
                         stringResource(R.string.menu_note), Modifier.padding(horizontal = 6.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

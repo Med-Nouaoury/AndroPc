@@ -9,6 +9,7 @@
 #include <linux/futex.h>
 #include <poll.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
@@ -19,6 +20,7 @@
 #include <climits>
 #include <cmath>
 #include <condition_variable>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -26,6 +28,7 @@
 #include <thread>
 #include <vector>
 
+#include "pace.h"
 #include "pads.h"
 #include "screen_protocol.h"
 #include "sharp_scaler.h"
@@ -67,7 +70,9 @@ struct Client {
     Clock::time_point last{};  // when it showed a picture; guarded by Display::lock
     // Only used by the thread that serves this client.
     std::unique_ptr<SharpScaler> scaler;
-    bool scales = true;  // until it turns out that this phone cannot
+    bool scales = true, doubles = true;  // until it turns out that this phone cannot
+    bool doubled = false;                // whether the last picture had one more before it
+    Pace pace;
 
     explicit Client(int s) : socket(s) {}
     Client(const Client&) = delete;
@@ -109,9 +114,27 @@ struct Display {
     ARect place{};  // of the picture on the phone's screen
     Pointer pointer;
     int listener = -1;
-    std::atomic<uint32_t> frames{0};
+    std::atomic<uint32_t> frames{0}, between{0};  // the game's own pictures, and those made between them
     std::atomic<bool> sharp{false};  // draw small pictures larger with clear edges
+    std::atomic<int> smoothHertz{0};  // the screen's rate when there should be one more picture between every two, or 0
 } display;
+
+// A finished picture for the screen.
+struct Ready {
+    std::shared_ptr<Client> client;
+    AHardwareBuffer* buffer;
+    int width, height;  // of what is in the buffer
+    int fence;          // of the graphics chip, or -1
+    std::function<void()> free;
+};
+
+// Pictures that wait for their time, in order.
+struct Timetable {
+    std::mutex lock;
+    std::condition_variable wake;
+    std::deque<std::pair<Clock::time_point, Ready>> waiting;
+    bool running = false;
+} timetable;
 
 // What to do when a picture has replaced the one before it.
 struct Replaced {
@@ -327,6 +350,108 @@ void askWindows() {
     if (latest) latest->send({Kind::Again});
 }
 
+// How large the client's picture is on the phone's screen compared to itself. Display::lock must be held.
+float scaleOf(const Client& client) {
+    return std::min(static_cast<float>(display.width) / static_cast<float>(client.width), static_cast<float>(display.height) / static_cast<float>(client.height));
+}
+
+// Hands a picture to Android. False, and the picture is still the caller's, while the app is not visible.
+bool present(Ready& ready) {
+    Client& client = *ready.client;
+    std::lock_guard<std::mutex> guard(display.lock);
+    display.client = ready.client;
+    client.last = Clock::now();
+    if (!display.control) return false;
+    const float scale = scaleOf(client);
+    const int width = static_cast<int>(static_cast<float>(client.width) * scale), height = static_cast<int>(static_cast<float>(client.height) * scale);
+    ARect from{0, 0, ready.width, ready.height};
+    int x = (display.width - width) / 2, y = (display.height - height) / 2;
+    ARect to{x, y, x + width, y + height};
+    bool moved = display.place.left != to.left || display.place.top != to.top || display.place.right != to.right;
+    display.place = to;
+    ASurfaceTransaction* change = ASurfaceTransaction_create();
+    ASurfaceTransaction_setBuffer(change, display.control, ready.buffer, ready.fence);  // takes the fence
+    ready.fence = -1;
+    ASurfaceTransaction_setBufferTransparency(change, display.control, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
+    ASurfaceTransaction_setGeometry(change, display.control, from, to, 0);
+    ASurfaceTransaction_setOnComplete(change, new Replaced{std::move(display.freeShown), display.control}, onReplaced);
+    display.freeShown = std::move(ready.free);
+    ASurfaceTransaction_apply(change);
+    ASurfaceTransaction_delete(change);
+    if (moved) placePointer();
+    return true;
+}
+
+void drop(Ready& ready) {
+    if (ready.fence >= 0) close(ready.fence);
+    if (ready.free) ready.free();
+}
+
+// Shows the pictures of the timetable when their time has come.
+void keepTime() {
+    setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -10);
+    std::unique_lock<std::mutex> guard(timetable.lock);
+    while (true) {
+        timetable.wake.wait(guard, [] { return !timetable.waiting.empty(); });
+        auto when = timetable.waiting.front().first;
+        if (Clock::now() < when) {
+            timetable.wake.wait_until(guard, when);
+            continue;
+        }
+        Ready ready = std::move(timetable.waiting.front().second);
+        timetable.waiting.pop_front();
+        guard.unlock();
+        if (!present(ready)) drop(ready);
+        guard.lock();
+    }
+}
+
+void showAt(Clock::time_point when, Ready ready) {
+    std::lock_guard<std::mutex> guard(timetable.lock);
+    if (!timetable.running) std::thread(keepTime).detach();
+    timetable.running = true;
+    timetable.waiting.emplace_back(when, std::move(ready));
+    timetable.wake.notify_one();
+}
+
+// Gives up all pictures that still wait, before one is shown without a time.
+void clearTimetable() {
+    std::deque<std::pair<Clock::time_point, Ready>> late;
+    {
+        std::lock_guard<std::mutex> guard(timetable.lock);
+        std::swap(late, timetable.waiting);
+    }
+    for (auto& [when, ready] : late) drop(ready);
+}
+
+// Shows the game's picture a little later, and one between it and the last before that. False when that does not work.
+bool showDoubled(const std::shared_ptr<Client>& client, int index, int toWidth, int toHeight, Clock::time_point now) {
+    if (!client->scaler) client->scaler = SharpScaler::create();
+    SharpScaler* scaler = client->scaler.get();
+    if (!scaler) return false;
+    if (!client->doubled) scaler->forget();
+    int kept = -1;
+    if (!scaler->keep(client->pictures[index].buffer, static_cast<int>(client->width), static_cast<int>(client->height), &kept)) return false;
+    Pace::Times times = client->pace.next(now);
+    bool good = true;
+    for (bool halfway : {true, false}) {
+        if (halfway && (!times.halfway || !client->doubled)) continue;
+        int fence = -1;
+        SharpScaler::Target* target = scaler->drawKept(halfway, toWidth, toHeight, &fence);
+        if (!target) {
+            good = halfway;  // The game's own picture has to be shown.
+            continue;
+        }
+        if (halfway) display.between++;
+        showAt(halfway ? times.halfwayAt : times.pictureAt,
+               {client, target->buffer, toWidth, toHeight, fence, [targets = scaler->targets(), target] { targets->give(target); }});
+    }
+    client->doubled = good;
+    waitFor(kept);
+    if (good) client->release(index);
+    return good;
+}
+
 void show(const std::shared_ptr<Client>& client, int index, bool toFront) {
     if (client->windows) {
         std::lock_guard<std::mutex> guard(display.lock);
@@ -338,70 +463,58 @@ void show(const std::shared_ptr<Client>& client, int index, bool toFront) {
     Picture& picture = client->pictures[index];
     if (picture.pixels) copyPixels(*client, picture);
     display.frames++;
-    int width, height;
+    const auto now = Clock::now();
+    client->pace.picture(now);
+    float scale;
     {
         std::lock_guard<std::mutex> guard(display.lock);
-        width = display.control ? display.width : 0;
-        height = display.height;
+        scale = display.control ? scaleOf(*client) : 0;
     }
     int w = static_cast<int>(client->width), h = static_cast<int>(client->height);
-    float scale = std::min(static_cast<float>(width) / w, static_cast<float>(height) / h);
-    const int shownWidth = static_cast<int>(w * scale), shownHeight = static_cast<int>(h * scale);
-
-    AHardwareBuffer* buffer = picture.buffer;
-    std::function<void()> free = [client, index] { client->release(index); };
-    int fence = -1;
-    bool scaled = false;
-    if (client->scales && display.sharp && !client->windows && scale >= kScaledFrom) {
+    const bool larger = client->scales && display.sharp && !client->windows && scale >= kScaledFrom;
+    int toWidth = w, toHeight = h;
+    if (larger) {
         // The display stretches what is left for nothing. Drawing every pixel of a large screen would take the game's own time.
         float sharp = std::min(scale, std::max(kSharpRows / h, kSharpScale));
-        int sharpWidth = static_cast<int>(w * sharp), sharpHeight = static_cast<int>(h * sharp);
+        toWidth = static_cast<int>(w * sharp);
+        toHeight = static_cast<int>(h * sharp);
+    }
+
+    const int hertz = display.smoothHertz;
+    if (hertz > 0 && client->doubles && client->scales && !client->windows && scale > 0 && client->pace.doubles(hertz)) {
+        if (showDoubled(client, index, toWidth, toHeight, now)) return;
+        LOG("screen: no pictures between the game's own");
+        client->doubles = false;
+        clearTimetable();
+    }
+    if (client->doubled) clearTimetable();
+    client->doubled = false;
+
+    Ready ready{client, picture.buffer, w, h, -1, [client, index] { client->release(index); }};
+    bool scaled = false;
+    if (larger) {
         if (!client->scaler) client->scaler = SharpScaler::create();
         SharpScaler::Target* target = nullptr;
-        if (client->scaler) target = client->scaler->draw(buffer, w, h, sharpWidth, sharpHeight, &fence);
+        if (client->scaler) target = client->scaler->draw(picture.buffer, w, h, toWidth, toHeight, &ready.fence);
         if (target) {
             scaled = true;
-            buffer = target->buffer;
-            w = sharpWidth;
-            h = sharpHeight;
-            free = [targets = client->scaler->targets(), target] { targets->give(target); };
+            ready.buffer = target->buffer;
+            ready.width = toWidth;
+            ready.height = toHeight;
+            ready.free = [targets = client->scaler->targets(), target] { targets->give(target); };
         } else {
             LOG("screen: pictures are not drawn larger");
             client->scaler.reset();
             client->scales = false;
         }
     }
-    int drawn = scaled && fence >= 0 ? dup(fence) : -1;
-    bool shown = false;
-    {
-        std::lock_guard<std::mutex> guard(display.lock);
-        display.client = client;
-        client->last = Clock::now();
-        if (display.control) {
-            ARect from{0, 0, w, h};
-            int x = (display.width - shownWidth) / 2, y = (display.height - shownHeight) / 2;
-            ARect to{x, y, x + shownWidth, y + shownHeight};
-            bool moved = display.place.left != to.left || display.place.top != to.top || display.place.right != to.right;
-            display.place = to;
-            ASurfaceTransaction* change = ASurfaceTransaction_create();
-            ASurfaceTransaction_setBuffer(change, display.control, buffer, fence);  // takes the fence
-            fence = -1;
-            ASurfaceTransaction_setBufferTransparency(change, display.control, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
-            ASurfaceTransaction_setGeometry(change, display.control, from, to, 0);
-            ASurfaceTransaction_setOnComplete(change, new Replaced{std::move(display.freeShown), display.control}, onReplaced);
-            display.freeShown = std::move(free);
-            ASurfaceTransaction_apply(change);
-            ASurfaceTransaction_delete(change);
-            if (moved) placePointer();
-            shown = true;
-        }
-    }
-    if (fence >= 0) close(fence);
+    int drawn = scaled && ready.fence >= 0 ? dup(ready.fence) : -1;
+    bool shown = present(ready);
     if (scaled) {
         // The game may draw into its own picture again as soon as the larger one is done.
         waitFor(drawn);
         client->release(index);
-        if (!shown) free();
+        if (!shown) drop(ready);
     } else if (!shown) {
         // The app is not visible: keep the game going, but not faster than a screen would.
         usleep(16'000);
@@ -443,6 +556,7 @@ void serve(std::shared_ptr<Client> client) {
         fd = -1;
     }
     if (fd >= 0) close(fd);
+    if (client->doubled) clearTimetable();
     client->scaler.reset();
     shutdown(client->socket, SHUT_RDWR);
     std::lock_guard<std::mutex> guard(display.lock);
@@ -545,6 +659,11 @@ Java_com_andropc_app_play_Screen_setSurface(JNIEnv* env, jobject, jobject surfac
 
 // Whether games that draw fewer pixels than the phone has are drawn larger with clear edges.
 extern "C" JNIEXPORT void JNICALL Java_com_andropc_app_play_Screen_scaleSharply(JNIEnv*, jobject, jboolean on) { display.sharp = on; }
+
+// Whether to show one more picture between every two of a game, on a screen that changes this often each second. 0 is no.
+extern "C" JNIEXPORT void JNICALL Java_com_andropc_app_play_Screen_smoothen(JNIEnv*, jobject, jint hertz) { display.smoothHertz = hertz; }
+
+extern "C" JNIEXPORT jint JNICALL Java_com_andropc_app_play_Screen_between(JNIEnv*, jobject) { return static_cast<jint>(display.between.load()); }
 
 extern "C" JNIEXPORT void JNICALL Java_com_andropc_app_play_Screen_announcePad(JNIEnv* env, jobject, jobject memory, jint number) {
     auto* pads = static_cast<struct pads*>(env->GetDirectBufferAddress(memory));
