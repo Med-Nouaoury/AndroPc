@@ -42,7 +42,7 @@ class SessionRecorder(private val context: Context) {
                 (System.currentTimeMillis() - start) / 1000, numbers.pictures, numbers.between, numbers.cpu, numbers.gpu, Meters.chipClock(),
                 headroom.takeUnless(Float::isNaN)?.let { "%.2f".format(java.util.Locale.ROOT, it) }, numbers.temperature,
                 watts?.let { "%.2f".format(java.util.Locale.ROOT, it) }, orders.limit, orders.shading.ordinal,
-            ).joinToString(",") { it?.toString() ?: "" },
+            ).plus(memory()).joinToString(",") { it?.toString() ?: "" },
         ).append('\n')
     }
 
@@ -63,6 +63,13 @@ class SessionRecorder(private val context: Context) {
         if (unplugged >= 60) Log.i("AndroPC", "power: %.1f W, %.0f mJ for a picture".format(java.util.Locale.ROOT, energy / unplugged, 1000 * energy / unpluggedPictures))
     }
 
+    /** In MB: what Android could still give away, what it could still move out, and what the graphics chip holds, if the phone tells. */
+    private fun memory(): List<Int?> = try {
+        megabytesIn(File("/proc/meminfo").readText(), listOf("MemAvailable", "SwapFree", "KgslShmemUsage"))
+    } catch (_: IOException) {
+        listOf(null, null, null)
+    }
+
     private fun watts(battery: Intent?): Double? {
         val volts = battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)?.takeIf { it > 0 } ?: return null
         val current = context.getSystemService(BatteryManager::class.java).getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
@@ -73,7 +80,13 @@ class SessionRecorder(private val context: Context) {
     }
 
     private companion object {
-        const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading"
+        const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics"
         const val KEPT = 30
     }
+}
+
+/** The lines called [names] in [text], which looks like Linux' "MemAvailable:  1234 kB". */
+internal fun megabytesIn(text: String, names: List<String>): List<Int?> {
+    val lines = text.lines().associate { it.substringBefore(':') to it.substringAfter(':') }
+    return names.map { name -> lines[name]?.trim()?.substringBefore(' ')?.toLongOrNull()?.let { (it / 1024).toInt() } }
 }

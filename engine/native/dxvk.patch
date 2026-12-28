@@ -1,3 +1,146 @@
+diff --git a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
+index 303eacd..e623280 100644
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -360,7 +360,7 @@ namespace dxvk {
+ 
+       // Ignore small buffers here. These are often updated per
+       // draw and won't contribute much to memory waste anyway.
+-      if (unlikely(bufferSize > DxvkPageAllocator::PageSize))
++      if (unlikely(bufferSize > (64u << 10)))
+         ThrottleDiscard(bufferSize);
+ 
+       return S_OK;
+diff --git a/src/dxgi/dxgi_adapter.cpp b/src/dxgi/dxgi_adapter.cpp
+index b10026e..ef5c2eb 100644
+--- a/src/dxgi/dxgi_adapter.cpp
++++ b/src/dxgi/dxgi_adapter.cpp
+@@ -315,6 +315,8 @@ namespace dxvk {
+       pVideoMemoryInfo->AvailableForReservation += memInfo.heaps[i].heapSize / 2;
+     }
+ 
++    pVideoMemoryInfo->Budget = limitBudget(pVideoMemoryInfo->Budget);
++
+     // We don't implement reservation, but the observable
+     // behaviour should match that of Windows drivers
+     uint32_t segmentId = uint32_t(MemorySegmentGroup);
+@@ -522,6 +524,26 @@ namespace dxvk {
+   }
+ 
+ 
++  VkDeviceSize DxgiAdapter::limitBudget(VkDeviceSize Budget) const {
++    // Playcrest: many games load textures until they reach this number. On a
++    // phone the driver counts everything that is free at the moment, so they
++    // took the last of it, and Android closed them. The limit for this phone
++    // holds here too, and shrinks when something else needs the memory.
++    constexpr VkDeviceSize reserve = 768ull << 20;
++
++    VkDeviceSize limit = m_factory->GetOptions()->maxDeviceMemory;
++
++    if (!limit || !m_adapter->isUnifiedMemoryArchitecture())
++      return Budget;
++
++    Budget -= std::min(Budget, reserve);
++
++    // Whole steps, so that games are not told of a change all the time
++    Budget -= Budget % (128ull << 20);
++    return std::clamp(Budget, limit / 2u, limit);
++  }
++
++
+   void DxgiAdapter::runEventThread() {
+     env::setThreadName(str::format("dxvk-adapter-", m_index));
+ 
+@@ -539,8 +561,8 @@ namespace dxvk {
+       bool budgetChanged = false;
+ 
+       for (uint32_t i = 0; i < memoryInfoNew.heapCount; i++) {
+-        budgetChanged |= memoryInfoNew.heaps[i].memoryBudget
+-                      != memoryInfoOld.heaps[i].memoryBudget;
++        budgetChanged |= limitBudget(memoryInfoNew.heaps[i].memoryBudget)
++                      != limitBudget(memoryInfoOld.heaps[i].memoryBudget);
+       }
+ 
+       if (budgetChanged) {
+diff --git a/src/dxgi/dxgi_adapter.h b/src/dxgi/dxgi_adapter.h
+index 5f8f3e5..45904b9 100644
+--- a/src/dxgi/dxgi_adapter.h
++++ b/src/dxgi/dxgi_adapter.h
+@@ -130,6 +130,8 @@ namespace dxvk {
+ 
+     void runEventThread();
+ 
++    VkDeviceSize limitBudget(VkDeviceSize Budget) const;
++
+   };
+ 
+ }
+diff --git a/src/dxvk/dxvk_allocator.h b/src/dxvk/dxvk_allocator.h
+index 6a40290..a31f629 100644
+--- a/src/dxvk/dxvk_allocator.h
++++ b/src/dxvk/dxvk_allocator.h
+@@ -25,12 +25,16 @@ namespace dxvk {
+ 
+     /// Page size. While the allocator interface is fully designed around
+     /// pages, defining a page size is useful for classes built on top of it.
+-    constexpr static uint32_t PageBits = 16;
++    ///
++    /// Playcrest: 8 kB instead of 64 kB. Every texture is rounded up to whole
++    /// pages, and a large game has so many small ones that this cost more than
++    /// 500 MB. A phone has no memory to give away.
++    constexpr static uint32_t PageBits = 13;
+     constexpr static uint64_t PageSize = 1u << PageBits;
+ 
+     /// Maximum number of pages per chunk. Chunks represent contiguous memory
+     /// allocations whose free regions can be merged.
+-    constexpr static uint32_t ChunkPageBits = 12u;
++    constexpr static uint32_t ChunkPageBits = 13u;
+     constexpr static uint32_t ChunkPageMask = (1u << ChunkPageBits) - 1u;
+ 
+     /// Chunk address bits. Can be used to quickly compute the chunk index
+@@ -222,10 +226,10 @@ namespace dxvk {
+ 
+     constexpr static uint32_t MaskBits = sizeof(MaskType) * 8u;
+ 
+-    constexpr static uint32_t MaxCapacityBits = 8u;
++    constexpr static uint32_t MaxCapacityBits = 5u;
+     constexpr static uint32_t MaxCapacity = 1u << MaxCapacityBits;
+ 
+-    constexpr static uint32_t MasksPerPage = MaxCapacity / MaskBits;
++    constexpr static uint32_t MasksPerPage = MaxCapacity > MaskBits ? MaxCapacity / MaskBits : 1u;
+   public:
+ 
+     /// Allocation granularity. Smaller allocations are rounded up to
+diff --git a/src/dxvk/dxvk_buffer.h b/src/dxvk/dxvk_buffer.h
+index 4e33715..9178563 100644
+--- a/src/dxvk/dxvk_buffer.h
++++ b/src/dxvk/dxvk_buffer.h
+@@ -132,10 +132,10 @@ namespace dxvk {
+   class DxvkBuffer : public DxvkPagedResource {
+     friend DxvkBufferView;
+ 
+-    constexpr static VkDeviceSize MaxAllocationSize = DxvkPageAllocator::PageSize;
++    constexpr static VkDeviceSize MaxAllocationSize = 64ull << 10;
+     constexpr static VkDeviceSize MinAllocationSize = DxvkPoolAllocator::MinSize;
+ 
+-    constexpr static VkDeviceSize MinMappedAllocationSize = DxvkPageAllocator::PageSize / 32u;
++    constexpr static VkDeviceSize MinMappedAllocationSize = 2ull << 10;
+     constexpr static VkDeviceSize MinMappedSlicesPerAllocation = 3u;
+   public:
+     
+diff --git a/src/dxvk/dxvk_context.cpp b/src/dxvk/dxvk_context.cpp
+index 28741ea..f6d26c1 100644
+--- a/src/dxvk/dxvk_context.cpp
++++ b/src/dxvk/dxvk_context.cpp
+@@ -10911,7 +10911,7 @@ namespace dxvk {
+     if (unlikely(!m_scratchBuffer || m_scratchBuffer->info().size < size)) {
+       // We probably won't need a lot of scratch memory, so keep it small
+       DxvkBufferCreateInfo info = { };
+-      info.size = std::max(DxvkPageAllocator::PageSize, align(size, alignment));
++      info.size = std::max<VkDeviceSize>(64ull << 10, align(size, alignment));
+       info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                  | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                  | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 diff --git a/src/dxvk/dxvk_device.cpp b/src/dxvk/dxvk_device.cpp
 index 0ac710c..c5b8730 100644
 --- a/src/dxvk/dxvk_device.cpp
@@ -21,21 +164,77 @@ index 0ac710c..c5b8730 100644
    }
    
 diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
-index 31c1164..9630250 100644
+index 31c1164..85cdb54 100644
 --- a/src/dxvk/dxvk_memory.cpp
 +++ b/src/dxvk/dxvk_memory.cpp
-@@ -2081,6 +2081,11 @@ namespace dxvk {
+@@ -1846,8 +1846,11 @@ namespace dxvk {
+     // resources.
+     VkDeviceSize maxUnusedMemory = pool.maxChunkSize;
+ 
++    // Playcrest: but not that many on a phone, where they are taken from the game itself.
++    bool isUnified = m_device->properties().core.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
++
+     if (&pool == &type.mappedPool)
+-      maxUnusedMemory *= 4u;
++      maxUnusedMemory *= isUnified ? 2u : 4u;
+ 
+     // Factor current memory allocation into the decision to free chunks
+     VkDeviceSize heapBudget = type.heap->memoryBudget;
+@@ -2073,7 +2076,7 @@ namespace dxvk {
+   VkDeviceSize DxvkMemoryAllocator::determineMaxChunkSize(
+     const DxvkMemoryType&       type,
+           bool                  mappable) const {
+-    VkDeviceSize size = DxvkMemoryPool::MaxChunkSize;
++    VkDeviceSize size = 256ull << 20;
+ 
+     // Prefer smaller chunks for host-visible allocations in order to
+     // reduce the amount of address space required. We compensate for
+@@ -2081,6 +2084,11 @@ namespace dxvk {
      if (mappable)
        size /= env::is32BitHostPlatform() ? 16u : 4u;
  
 +    // Playcrest: a phone's graphics chip shares its memory with everything
-+    // else, and Android cannot move it out, not even what is unused.
-+    if (m_device->properties().core.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
-+      size = std::min<VkDeviceSize>(size, 64ull << 20);
++    // else, and Android cannot move it out, not even what is unused. So the
++    // page allocator is made for chunks of at most 64 MB.
++    size = std::min(size, DxvkMemoryPool::MaxChunkSize);
 +
      // Ensure that we can at least do 7  allocations to fill
      // the heap. Might be useful on systems with small BAR.
      while (MinAllocationsPerHeap * size > type.heap->properties.size)
+@@ -2707,6 +2715,11 @@ namespace dxvk {
+         ? pagesUsed / 8u
+         : pagesUsed / 3u;
+ 
++      // Playcrest: on a phone it is the memory that everything else needs, and moving
++      // up to 64 MB per second is nothing for a chip that moves 50 GB.
++      if (m_device->properties().core.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
++        tolerance = pagesUsed / 32u;
++
+       if (pagesUsed + tolerance + pagesPerChunk >= pagesTotal)
+         return;
+     }
+diff --git a/src/dxvk/dxvk_memory.h b/src/dxvk/dxvk_memory.h
+index a71a77f..9ba6d50 100644
+--- a/src/dxvk/dxvk_memory.h
++++ b/src/dxvk/dxvk_memory.h
+@@ -155,7 +155,7 @@ namespace dxvk {
+    */
+   struct DxvkMemoryPool {
+     constexpr static VkDeviceSize MaxChunkSize = DxvkPageAllocator::MaxChunkSize;
+-    constexpr static VkDeviceSize MinChunkSize = MaxChunkSize / 64u;
++    constexpr static VkDeviceSize MinChunkSize = 4ull << 20;
+ 
+     /// Backing storage for allocated memory chunks
+     std::vector<DxvkMemoryChunk> chunks;
+@@ -870,7 +870,7 @@ namespace dxvk {
+     constexpr static VkDeviceSize MinSize = DxvkPoolAllocator::MinSize;
+     constexpr static VkDeviceSize MaxSize = MinSize << (PoolCount - 1u);
+ 
+-    constexpr static VkDeviceSize PoolCapacityInBytes = 4u * DxvkPageAllocator::PageSize;
++    constexpr static VkDeviceSize PoolCapacityInBytes = 256ull << 10;
+ 
+     DxvkLocalAllocationCache() = default;
+ 
 diff --git a/src/dxvk/dxvk_pipemanager.cpp b/src/dxvk/dxvk_pipemanager.cpp
 index 39e3cf0..f672978 100644
 --- a/src/dxvk/dxvk_pipemanager.cpp

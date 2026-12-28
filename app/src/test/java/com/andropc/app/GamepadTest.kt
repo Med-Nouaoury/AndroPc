@@ -4,6 +4,7 @@ import com.andropc.app.play.Gamepad
 import com.andropc.app.play.Gamepad.Button
 import com.andropc.app.play.Gamepad.Side
 import com.andropc.app.play.PlayOptions
+import com.andropc.app.play.megabytesIn
 import com.andropc.app.play.percentIn
 import com.andropc.app.ui.PadLayout
 import com.andropc.app.ui.Spot
@@ -101,5 +102,11 @@ class GamepadTest {
         assertEquals(37, percentIn("  370   1000\n"))
         assertEquals(0, percentIn("0 0"))
         assertNull(percentIn(""))
+    }
+
+    @Test
+    fun readsMemory() {
+        val text = "MemTotal:       11902464 kB\nMemAvailable:    2048000 kB\nSwapFree:              0 kB\nHugePages_Total:       0\n"
+        assertEquals(listOf(2000, 0, null), megabytesIn(text, listOf("MemAvailable", "SwapFree", "KgslShmemUsage")))
     }
 }

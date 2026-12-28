@@ -559,10 +559,13 @@ class Windows(
         return (own + GAMEPAD_LIBRARIES).joinToString(",", ";", "=n") + if (wines.isEmpty()) "" else wines.joinToString(",", ";", "=b")
     }
 
-    /** For finding faults: lines like WINEDEBUG=+seh in this file are added to, or replace, the ones above. */
+    /**
+     * For finding faults: lines like WINEDEBUG=+seh in this file are added to, or replace, the ones above. Some of them slow
+     * a game down or fill the phone, so a file that was forgotten there stops working after an hour.
+     */
     private fun extraSettings(): Map<String, String> {
         val file = File(home, "settings.txt")
-        if (!file.exists()) return emptyMap()
+        if (!file.exists() || System.currentTimeMillis() - file.lastModified() > 3_600_000) return emptyMap()
         return file.readLines().filter { '=' in it }.associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
     }
 

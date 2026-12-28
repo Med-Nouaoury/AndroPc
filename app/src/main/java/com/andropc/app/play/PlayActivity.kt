@@ -215,6 +215,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             val secondsBefore = speed.seconds
             Screen.scaleSharply(options.value.sharpWith(auto + attempt.auto))
             conductor = Conductor(if (options.value.steady) attempt.auto else emptySet(), options.value.shading) { Log.i("AndroPC", "conductor: $it") }
+            val started = attempt
+            learn = { if (speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS) learn(started) }
             val end = try {
                 conduct(conductor)
                 windows.play(folder, program, attempt.libraries, show)
@@ -225,14 +227,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             val result = end.copy(log = "$earlier${end.log}", retried = earlier.isNotEmpty())
+            learn()
+            learn = {}
             val works = speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS
-            if (works) {
-                val before = attempt.auto.find { it in AutoSetting.learnedPictures }
-                val picture = Recovery.pictureAfter(speed, options.value, auto, before, conductor)
-                // What was found out with one size of the picture says little about another.
-                val conducted = if (picture == before) conductor.learned else emptySet()
-                gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures - AutoSetting.conducted + setOfNotNull(picture) + conducted) }
-            }
             if (works || state.value is PlayState.Stopping) return result
             val crashed = (end.findings?.problem as? Problem.Crash)?.let { it.program ?: program.substringAfterLast('/') }
             // The game may have been started by a small program of another kind.
@@ -254,6 +251,18 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             if (state.value is PlayState.Stopping) return result
             show(PlayState.Retrying)
         }
+    }
+
+    /** Remembers what this start of the game has shown so far. Nothing while no game runs. */
+    @Volatile
+    private var learn: () -> Unit = {}
+
+    private fun learn(attempt: Attempt) = synchronized(conductor) {
+        val before = attempt.auto.find { it in AutoSetting.learnedPictures }
+        val picture = Recovery.pictureAfter(speed, options.value, auto, before, conductor)
+        // What was found out with one size of the picture says little about another.
+        val conducted = if (picture == before) conductor.learned else emptySet()
+        gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures - AutoSetting.conducted + setOfNotNull(picture) + conducted) }
     }
 
     private var conducting: Job? = null
@@ -296,7 +305,10 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         speed.add(numbers.pictures, numbers.gpu)
         recorder.add(numbers, Live.orders)
         // Now and then, because Android may end the app without asking.
-        if (speed.seconds - savedSeconds >= 60) saveTime()
+        if (speed.seconds - savedSeconds >= 60) {
+            saveTime()
+            learn()
+        }
     }
 
     @Synchronized
