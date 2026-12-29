@@ -11,6 +11,7 @@ fxc /nologo /O3 /T cs_5_0 /E compute /Fh "%OUT%\compute11.h" "%IN%" >nul || exit
 fxc /nologo /O3 /T cs_5_0 /E main /Fh "%OUT%\textures.h" "%~dp0textures.hlsl" >nul || exit /b 1
 fxc /nologo /O3 /T cs_5_0 /E main /D LAYERS=1 /Fh "%OUT%\layers.h" "%~dp0textures.hlsl" >nul || exit /b 1
 fxc /nologo /O3 /T cs_5_0 /E main /D CUBE=1 /Fh "%OUT%\cube.h" "%~dp0textures.hlsl" >nul || exit /b 1
+fxc /nologo /O3 /T cs_5_0 /E main /Fh "%OUT%\speed.h" "%~dp0speed.hlsl" >nul || exit /b 1
 dxc -nologo -O3 -T vs_6_0 -E vertex -Fh "%OUT%\vertex12.h" "%IN%" >nul || exit /b 1
 dxc -nologo -O3 -T ps_6_0 -E pixel -Fh "%OUT%\pixel12.h" "%IN%" >nul || exit /b 1
 dxc -nologo -O3 -T cs_6_0 -E compute -Fh "%OUT%\compute12.h" "%IN%" >nul || exit /b 1

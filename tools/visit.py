@@ -94,6 +94,9 @@ FACTS = {
     "log.txt": "logcat -d -v time -s AndroPC",
     "options.xml": f"run-as {APP} cat shared_prefs/options.xml",
     "learned.xml": f"run-as {APP} cat shared_prefs/learned.xml",
+    # Which graphics driver the app chose after its test, and how our own programs crashed.
+    "driver.txt": f"run-as {APP} cat files/windows/playcrest-driver",
+    "crashes.txt": f"logcat -d -b crash -v time --uid=$(pm list packages -U {APP} | sed -n 's/.*uid://p' | head -1) | tail -n 700",
     "phone.txt": "getprop ro.build.version.release; cat /proc/meminfo; df /data; dumpsys battery; dumpsys thermalservice;"
                  " for f in gpu_available_frequencies thermal_pwrlevel num_pwrlevels gpuclk; do echo $f; cat /sys/class/kgsl/kgsl-3d0/$f; done",
     # Which programs Android closed to get memory, in what order and why. A game is the last of them.

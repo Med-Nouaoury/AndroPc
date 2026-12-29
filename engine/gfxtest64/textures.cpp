@@ -21,6 +21,9 @@ namespace layered {
 namespace cube {
 #include "cube.h"
 }
+namespace speed {
+#include "speed.h"
+}
 
 using Microsoft::WRL::ComPtr;
 
@@ -111,6 +114,53 @@ UINT64 taken(IDXGIAdapter1* adapter) {
     DXGI_QUERY_VIDEO_MEMORY_INFO info{};
     if (SUCCEEDED(adapter->QueryInterface(IID_PPV_ARGS(&newer)))) newer->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
     return info.CurrentUsage;
+}
+
+// How long the chip needs to read small textures as the driver keeps them, compared with the usual way: 1.00 is as fast.
+// The usual way is that of an array, of which only the first layer is read. Both take turns, because the chip's clock changes.
+double timeOf(const Format& format, ID3D11UnorderedAccessView* target, UINT seed) {
+    constexpr UINT COUNT = 32, ROUNDS = 15;
+    ComPtr<ID3D11ComputeShader> shader;
+    need(device->CreateComputeShader(speed::g_main, sizeof(speed::g_main), nullptr, &shader), "shader");
+    ComPtr<ID3D11ShaderResourceView> views[2][COUNT];
+    ID3D11ShaderResourceView* bound[2][COUNT];
+    for (UINT i = 0; i < COUNT; i++) {
+        Texture all(format, {64, 64}, LAYERS, seed);
+        for (UINT way = 0; way < 2; way++) {
+            const UINT layers = way ? LAYERS : 1;
+            views[way][i] = view(all.make(0, layers, true).Get(), D3D11_SRV_DIMENSION_TEXTURE2DARRAY, all.levels, layers);
+            bound[way][i] = views[way][i].Get();
+        }
+    }
+    ComPtr<ID3D11Query> times[ROUNDS * 2 + 1], whole;
+    D3D11_QUERY_DESC query{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+    need(device->CreateQuery(&query, &whole), "query");
+    query.Query = D3D11_QUERY_TIMESTAMP;
+    for (auto& time : times) need(device->CreateQuery(&query, &time), "query");
+    context->CSSetShader(shader.Get(), nullptr, 0);
+    context->CSSetUnorderedAccessViews(0, 1, &target, nullptr);
+    context->Begin(whole.Get());
+    context->End(times[0].Get());
+    for (UINT i = 0; i < ROUNDS * 2; i++) {
+        context->CSSetShaderResources(0, COUNT, bound[i % 2]);
+        for (int again = 0; again < 4; again++) context->Dispatch(128, 128, 1);
+        context->End(times[i + 1].Get());
+    }
+    context->End(whole.Get());
+    context->Flush();
+    UINT64 at[ROUNDS * 2 + 1];
+    for (UINT i = 0; i <= ROUNDS * 2; i++) {
+        HRESULT result;
+        while ((result = context->GetData(times[i].Get(), &at[i], sizeof(at[i]), 0)) == S_FALSE) Sleep(1);
+        need(result, "time");
+    }
+    std::vector<double> compared;
+    for (UINT i = 1; i < ROUNDS; i++) {
+        const double tight = double(at[i * 2 + 1] - at[i * 2]), usual = double(at[i * 2 + 2] - at[i * 2 + 1]);
+        compared.push_back(usual > 0 ? tight / usual : 0);
+    }
+    std::sort(compared.begin(), compared.end());
+    return compared[compared.size() / 2];
 }
 
 }  // namespace
@@ -232,6 +282,8 @@ int testTextures(IDXGIAdapter1* adapter) {
         if (i % 500 == 499) context->Flush();
     }
     const double each = double(taken(adapter) - before) / 1024 / many.size();
+    const double times[] = {timeOf(FORMATS[0], target.Get(), seed), timeOf(FORMATS[6], target.Get(), seed)};
+    printf("time to read small textures=%.2f (BC1 %.2f, BC7 %.2f)\n", (times[0] + times[1]) / 2, times[0], times[1]);
     printf("compared=%u different=%d wrongbytes=%u kilobytes for a texture of 64 pixels=%.1f\n", textures, bad, bytesWrong, each);
     return bad + int(bytesWrong) + (textures != slot);
 }

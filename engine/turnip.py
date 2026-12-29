@@ -58,6 +58,10 @@ CHANGES = [
      "#if 0\n      const native_handle_t *handle"),
     # Android keeps sync_wait from apps. Mesa has its own, for kernels since 4.7, and Android 11 needs a newer one.
     ("src/util/libsync.h", "#if DETECT_OS_ANDROID\n/* On Android, rely", "#if 0\n/* On Android, rely"),
+    # Without a window system the driver says that it cannot show pictures, and leaves out ten more abilities. Ours are shown by
+    # windows_vulkan.cpp, but DirectX asks the driver first and refused it (0.8.5). So it says the same as the ready-made one.
+    ("src/freedreno/vulkan/tu_wsi.h", "#endif\n\nVkResult\ntu_wsi_init", "#endif\n#undef TU_USE_WSI_PLATFORM\n#define TU_USE_WSI_PLATFORM\n\nVkResult\ntu_wsi_init"),
+    ("src/freedreno/vulkan/meson.build", "tu_wsi = false\n\nif with_platform_x11", "tu_wsi = true  # see tu_wsi.h\n\nif with_platform_x11"),
     # Small textures. Tiles need rows of 1024 bytes for most compressed formats, but a row of a texture with 64 x 64 texels has
     # 256 or less, and its smaller levels even less. So it took 36 KB instead of 6, and large games hold more than ten thousand
     # of them. Without tiles the chip reads rows of 64 bytes, according to the names of its registers. Mesa itself goes down to

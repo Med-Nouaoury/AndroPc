@@ -59,7 +59,8 @@ class Windows(
     /** Exists when [checkSleepingMemory] failed. */
     private val keepsMemory = File(drive, "playcrest-keeps-memory")
 
-    /** Holds how the app's own graphics driver may keep small textures on this phone, or [OLDER_DRIVER]. See [chooseDriver]. */
+    /** Holds how the app's own graphics driver may keep small textures on this phone and how long the chip then needs to
+     * read them, or [OLDER_DRIVER]. See [chooseDriver]. */
     private val driver = File(drive, "playcrest-driver")
 
     /** Holds the version of the app that filled [drive] with its DirectX and controller libraries. */
@@ -418,10 +419,14 @@ class Windows(
         val program = context.unpackAsset("engine/gfxtest64.exe", File(home, "gfxtest64.exe"))
         for (rows in listOf("64", "256")) {
             driver.writeText(rows)
+            var time = ""
             val works = listOf(arrayOf("textures"), arrayOf("11", "2"), arrayOf("12", "2")).all { words ->
                 val name = "the app's graphics driver, rows of $rows bytes, ${words.first()}"
-                run(Step(name, 40, program.path, *words, graphics = true, debug = GAME_DEBUG), log).judge() is EngineTest.Passed
+                val run = run(Step(name, 40, program.path, *words, graphics = true, debug = GAME_DEBUG), log)
+                Regex("time to read small textures=([0-9.]+)").find(run.output)?.let { time = " ${it.groupValues[1]}" }
+                run.judge() is EngineTest.Passed
             }
+            driver.writeText(rows + time)
             // What the test drew says nothing about the game.
             GraphicsMemory.forget()
             if (works || stopReport != null) return
@@ -432,10 +437,10 @@ class Windows(
 
     /** What the driver is told about small textures, or null for the ready-made one. */
     private fun smallTextures(): String? =
-        if (options.olderDriver || AutoSetting.OTHER_DRIVER in auto || !driver.exists()) null else driver.readText().takeIf { it != OLDER_DRIVER }
+        if (options.olderDriver || AutoSetting.OTHER_DRIVER in auto || !driver.exists()) null else driver.readText().substringBefore(' ').takeIf { it != OLDER_DRIVER }
 
     /** For the report of a session. */
-    val driverName get() = smallTextures()?.let { "own, rows of $it bytes" } ?: "older"
+    val driverName get() = smallTextures()?.let { "own, rows of $it bytes, reading them takes ${driver.readText().substringAfter(' ', "?")}" } ?: "older"
 
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
     private fun prepare(log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
