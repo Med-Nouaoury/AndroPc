@@ -6,26 +6,38 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.util.Log
+import com.andropc.app.engine.EngineTest
+import com.andropc.app.engine.ProgramRun
 import com.andropc.app.engine.memoryOfPrograms
 import java.io.File
 import java.io.IOException
 
-/** What our DirectX layer last said about the graphics memory of the running game: what it is taken for, in MB. */
-object GraphicsMemory {
+/** What a part of the engine last said about the memory of the running game, in MB. Its lines in the game's log have a [mark]. */
+open class MemoryNotes(private val mark: String) {
     @Volatile
     var said: String? = null
         private set
 
     /** Looks at a [line] of the game's log. */
     fun read(line: String) {
-        if (line.contains(MARK)) said = line.substringAfter(MARK)
+        if (line.contains(mark)) said = line.substringAfter(mark)
     }
 
     fun forget() {
         said = null
     }
+}
 
-    private const val MARK = "Playcrest memory:"
+/** Our DirectX layer: what the graphics memory is taken for. */
+object GraphicsMemory : MemoryNotes("Playcrest memory:")
+
+/** engine/aside.h: how much of what the game does not use has gone from memory into a file. */
+object SleepingMemory : MemoryNotes("Playcrest aside:") {
+    /** Whether a test program found all of its memory in order, and some of it really was moved meanwhile. */
+    fun works(run: ProgramRun) = run.judge() is EngineTest.Passed &&
+        run.output.lineSequence().any { line -> MOVED.find(line)?.let { it.groupValues[1].toInt() > 0 } == true }
+
+    private val MOVED = Regex("Playcrest aside: moved (\\d+)")
 }
 
 /**
@@ -41,7 +53,7 @@ class SessionRecorder(private val context: Context) {
     private var unpluggedPictures = 0L
     private var energy = 0.0
     private var headroom = Float.NaN
-    private var said: String? = null
+    private val said = mutableMapOf<MemoryNotes, String>()
 
     /** What this session was played with, for the first line of its file. */
     var about = ""
@@ -68,9 +80,10 @@ class SessionRecorder(private val context: Context) {
                 watts?.let { "%.2f".format(java.util.Locale.ROOT, it) }, orders.limit, orders.shading.ordinal,
             ).plus(memory.take(3)).plus(numbers.fetched).plus(memory.drop(3)).joinToString(",") { it?.toString() ?: "" },
         ).append('\n')
-        GraphicsMemory.said?.takeIf { it != said }?.let {
-            said = it
-            lines.append("# graphics memory after ${(System.currentTimeMillis() - start) / 1000} s:$it\n")
+        for ((name, notes) in listOf("graphics" to GraphicsMemory, "sleeping" to SleepingMemory)) {
+            val new = notes.said?.takeIf { it != said[notes] } ?: continue
+            said[notes] = new
+            lines.append("# $name memory after ${(System.currentTimeMillis() - start) / 1000} s:$new\n")
         }
     }
 

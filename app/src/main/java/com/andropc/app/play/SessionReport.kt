@@ -82,9 +82,10 @@ internal fun sessionTable(lines: List<String>): String {
 
     val step = (rows.last()["second"]!!.toInt() / 60 / MOST_ROWS + 1) * 60
     val out = StringBuilder()
-    // What the graphics memory is for is written every half minute. Its start and its end tell enough.
-    val memory = about.filter { it.startsWith("graphics memory") }
-    (about.filterNot { it in memory } + memory.take(1) + memory.drop(1).takeLast(3)).forEach { out.append(it).append('\n') }
+    // These are written every half minute. Their start and their end tell enough.
+    val (graphics, others) = about.partition { it.startsWith("graphics memory") }
+    val (sleeping, rest) = others.partition { it.startsWith("sleeping memory") }
+    (rest + listOf(graphics, sleeping).flatMap { it.take(1) + it.drop(1).takeLast(3) }).forEach { out.append(it).append('\n') }
     out.append("${rows.size} s of play, ${shown(rows.all("pictures").mean())} pictures, ${shown(rows.slow())}% of it below ${SessionSpeed.ALMOST_STEADY}\n")
     out.append("min pictures lowest slow% cpu chip mhz battery watts limit shading free swap graphics fetched own packed reserved\n")
     rows.groupBy { it["second"]!!.toInt() / step }.forEach { (part, some) ->

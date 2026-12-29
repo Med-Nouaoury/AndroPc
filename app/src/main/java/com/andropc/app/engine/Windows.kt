@@ -21,6 +21,7 @@ import com.andropc.app.play.Gamepad
 import com.andropc.app.play.Live
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
+import com.andropc.app.play.SleepingMemory
 import com.andropc.app.play.screenMode
 import java.io.File
 import java.io.IOException
@@ -53,6 +54,9 @@ class Windows(
 
     /** Only there when the newer translator for 64-bit programs did not work on this phone. See [chooseTranslator]. */
     private val needsOlder = File(drive, "playcrest-older-translator")
+
+    /** Exists when [checkSleepingMemory] failed. */
+    private val keepsMemory = File(drive, "playcrest-keeps-memory")
 
     /** Holds the version of the app that filled [drive] with its DirectX and controller libraries. */
     private val libraries = File(drive, "andropc-libraries")
@@ -271,6 +275,7 @@ class Windows(
                 stopAll()
                 playLibraries.forEach { (name, library) -> link(name, File(programs, library)) }
                 addLibraries(log, onProgress)
+                if (keepsMemory.exists()) SleepingMemory.read("Playcrest aside: off, its test failed on this phone")
                 keptCode.trim()
                 // Named in engine/gamepad/gamepad.c.
                 Gamepad.connect(File(drive, "drive_c/windows/andropc-gamepad"))
@@ -353,6 +358,7 @@ class Windows(
             for (name in GAMEPAD_LIBRARIES) context.unpackAsset("engine/$gamepad", File(target, "$name.dll"))
         }
         chooseTranslator(log)
+        checkSleepingMemory(log)
         // VKD3D-Proton keeps finished shaders here, see environment(). Otherwise it writes into the game's folder.
         File(drive, "drive_c/$SHADER_FOLDER").mkdirs()
         link(File(drive, DOTNET_FOLDER), dotnet)
@@ -377,6 +383,25 @@ class Windows(
         needsOlder.writeText("")
         log.append("the newer translator for 64-bit programs does not work here, so the older one is used\n")
         check64Bit(log)
+    }
+
+    /**
+     * engine/aside.h moves memory that a game does not use into a file. One mistake there would break a game after minutes, so
+     * it has to prove itself on every phone first: a program that uses its memory in all ways while everything in it is moved
+     * all the time. The test takes some seconds after an update of the app.
+     */
+    private fun checkSleepingMemory(log: StringBuilder) {
+        keepsMemory.delete()
+        val moved = listOf("wintest64.exe", "wintest.exe").all { name ->
+            val program = context.unpackAsset("engine/$name", File(home, name))
+            val run = run(Step("moving memory, $name", 40, program.path, "memory", extra = mapOf(ASIDE to "all")), log)
+            SleepingMemory.works(run)
+        }
+        // What was moved for the test says nothing about the game.
+        SleepingMemory.forget()
+        if (moved || stopReport != null) return
+        keepsMemory.writeText("")
+        log.append("moving memory to a file does not work here, so games keep all of theirs\n")
     }
 
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
@@ -533,6 +558,7 @@ class Windows(
         "DXVK_LOG_LEVEL" to "info",
         "DXVK_LOG_PATH" to "none",
         "VKD3D_SHADER_CACHE_PATH" to windowsPath(SHADER_FOLDER),
+        ASIDE to if (keepsMemory.exists()) "off" else "",
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // Web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +
@@ -638,6 +664,9 @@ class Windows(
     }
 
     companion object {
+        /** Read by engine/aside.h. */
+        private const val ASIDE = "PLAYCREST_ASIDE"
+
         fun driveC(context: Context) = File(context.filesDir, "windows/drive_c")
 
         /** What FEX has translated of 64-bit programs. */

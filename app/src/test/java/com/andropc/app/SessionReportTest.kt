@@ -1,10 +1,13 @@
 package com.andropc.app
 
+import com.andropc.app.engine.ProgramRun
 import com.andropc.app.engine.ownMemoryIn
 import com.andropc.app.play.GraphicsMemory
+import com.andropc.app.play.SleepingMemory
 import com.andropc.app.play.megabytesIn
 import com.andropc.app.play.sessionTable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,6 +50,9 @@ class SessionReportTest {
         assertEquals(listOf("a", "graphics memory after 1 s: taken 2560", "2 s of play, 30 pictures, 0% of it below 28"), report.take(3))
         GraphicsMemory.read("info:  Playcrest memory: taken 512 used 400")
         assertEquals(" taken 512 used 400", GraphicsMemory.said)
+        SleepingMemory.read("Playcrest aside: moved 640 refused 2")
+        SleepingMemory.read("info:  Playcrest memory: taken 512 used 400")
+        assertEquals(" moved 640 refused 2", SleepingMemory.said)
     }
 
     @Test
@@ -62,5 +68,16 @@ class SessionReportTest {
     fun showsOnlySomeOfTheMemoryLines() {
         val lines = listOf("# a", names) + (0..9).flatMap { listOf("$it,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10,1,1,1", "# graphics memory after $it s: taken $it") }
         assertEquals(listOf(0, 7, 8, 9).map { "graphics memory after $it s: taken $it" }, sessionTable(lines).lines().filter { it.startsWith("graphics") })
+    }
+
+    @Test
+    fun trustsMovedMemoryOnlyIfSomeWasMoved() {
+        val moved = "Playcrest aside: moved 88 refused 40 file 95 packed 0 borders 20 waits 5\n"
+        assertTrue(SleepingMemory.works(ProgramRun(0, 5000, moved + "memory in use=ok\nresult=ok\n")))
+        assertFalse("nothing was tested", SleepingMemory.works(ProgramRun(0, 5000, "memory in use=ok\nresult=ok\n")))
+        assertFalse("nothing was tested", SleepingMemory.works(ProgramRun(0, 5000, moved.replace("88", "0") + "result=ok\n")))
+        assertFalse("a byte was wrong", SleepingMemory.works(ProgramRun(1, 5000, moved + "memory in use=failed\nresult=failed\n")))
+        assertFalse("it crashed", SleepingMemory.works(ProgramRun(5, 5000, moved)))
+        assertFalse("it hung", SleepingMemory.works(ProgramRun(null, 40000, moved)))
     }
 }

@@ -181,8 +181,135 @@ static int opens_program(void) {
     return code == 42;
 }
 
+// Everything that games do with memory, at once and for some seconds. The app runs this while engine/aside.h moves the
+// memory to a file and back all the time. One lost write or one wrong byte fails it.
+enum { BLOCKS = 24, BLOCK = 4 << 20, PAGES = BLOCKS * (BLOCK / 4096), WORDS = 1024 };
+
+static BYTE *memory;
+static SRWLOCK users[BLOCKS];
+static volatile LONG busy_pages[PAGES], versions[PAGES], wrong_pages, stop_memory, added, given_back, run_from, read_in;
+static WCHAR zeros[MAX_PATH];
+
+static unsigned pattern(unsigned place, unsigned word, unsigned version) {
+    unsigned a = (place * WORDS + word) * 2654435761u ^ version * 40503u;
+    return a ^ a >> 15;
+}
+
+static void fill_page(unsigned place) {
+    unsigned *at = (unsigned *)(memory + (size_t)place * 4096), version = InterlockedIncrement(&versions[place]);
+    for (unsigned i = 1; i < WORDS; i++) at[i] = pattern(place, i, version);
+}
+
+static void check_page(unsigned place) {
+    const unsigned *at = (unsigned *)(memory + (size_t)place * 4096), version = versions[place];
+    for (unsigned i = 1; i < WORDS; i++) {
+        if (at[i] == pattern(place, i, version)) continue;
+        InterlockedIncrement(&wrong_pages);
+        return;
+    }
+}
+
+static DWORD WINAPI use_memory(void *number) {
+    unsigned seed = 1 + (unsigned)(ULONG_PTR)number * 77777;
+    DWORD n;
+    HANDLE f = CreateFileW(zeros, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    while (!stop_memory) {
+        seed = seed * 1664525 + 1013904223;
+        unsigned place = (seed >> 8) % PAGES, what = (seed >> 3) % 100, block = place / (BLOCK / 4096);
+        BYTE *at = memory + (size_t)place * 4096;
+        AcquireSRWLockShared(&users[block]);
+        // Without any lock for the page: such a write must arrive whenever it comes.
+        InterlockedIncrement((volatile LONG *)at);
+        InterlockedIncrement(&added);
+        if (what < 50 && !InterlockedExchange(&busy_pages[place], 1)) {
+            check_page(place);
+            if (what < 20) fill_page(place);
+            else if (what < 25) {
+                // Here Linux writes, not the program.
+                SetFilePointer(f, 0, NULL, FILE_BEGIN);
+                if (!ReadFile(f, at + 2048, 2048, &n, NULL) || n != 2048) InterlockedIncrement(&wrong_pages);
+                for (int i = 2048; i < 4096; i++) if (at[i]) { InterlockedIncrement(&wrong_pages); break; }
+                InterlockedIncrement(&read_in);
+                fill_page(place);
+            }
+            InterlockedExchange(&busy_pages[place], 0);
+        }
+        ReleaseSRWLockShared(&users[block]);
+        if (what > 98) Sleep(1);
+    }
+    CloseHandle(f);
+    return 0;
+}
+
+static int uses_memory(void) {
+    WCHAR folder[MAX_PATH];
+    HANDLE thread[4];
+    DWORD n, old, end;
+    unsigned seed = 5, i;
+    LONG lost = 0, sum = 0;
+    static const BYTE nothing[2048] = {0};
+    // mov eax, 42; ret
+    static const BYTE answer[] = {0xB8, 42, 0, 0, 0, 0xC3};
+
+    if (!GetTempPathW(MAX_PATH, folder) || !GetTempFileNameW(folder, L"apm", 0, zeros)) return 0;
+    HANDLE f = CreateFileW(zeros, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    WriteFile(f, nothing, sizeof nothing, &n, NULL);
+    CloseHandle(f);
+    memory = VirtualAlloc(NULL, (size_t)BLOCKS * BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!memory) return 0;
+    for (i = 0; i < PAGES; i++) fill_page(i);
+    for (i = 0; i < 4; i++) thread[i] = CreateThread(NULL, 0, use_memory, (void *)(ULONG_PTR)i, 0, NULL);
+    for (end = GetTickCount() + 4000; (LONG)(end - GetTickCount()) > 0; Sleep(30)) {
+        seed = seed * 1664525 + 1013904223;
+        unsigned block = (seed >> 8) % BLOCKS, first = block * (BLOCK / 4096), last = first + BLOCK / 4096;
+        BYTE *base = memory + (size_t)block * BLOCK;
+        AcquireSRWLockExclusive(&users[block]);
+        for (i = first; i < last; i++) check_page(i);
+        if (seed >> 30 == 1) {
+            // The program does not need what is there any more, but goes on using the place.
+            for (i = first; i < last; i++) lost += InterlockedExchange((volatile LONG *)(memory + (size_t)i * 4096), 0);
+            if (!VirtualAlloc(base, BLOCK, MEM_RESET, PAGE_READWRITE)) InterlockedIncrement(&wrong_pages);
+            for (i = first; i < last; i++) fill_page(i);
+        } else if (seed >> 30) {
+            for (i = first; i < last; i++) lost += *(LONG *)(memory + (size_t)i * 4096);
+            VirtualFree(base, BLOCK, MEM_DECOMMIT);
+            Sleep(1);
+            if (VirtualAlloc(base, BLOCK, MEM_COMMIT, PAGE_READWRITE) != base) InterlockedIncrement(&wrong_pages);
+            // New memory is empty.
+            for (i = 0; i < BLOCK; i += 512) if (base[i]) { InterlockedIncrement(&wrong_pages); break; }
+            for (i = first; i < last; i++) fill_page(i);
+            given_back++;
+        } else {
+            BYTE keep[sizeof answer];
+            memcpy(keep, base + 64, sizeof keep);
+            memcpy(base + 64, answer, sizeof answer);
+            if (!VirtualProtect(base, BLOCK, PAGE_EXECUTE_READ, &old)) InterlockedIncrement(&wrong_pages);
+            FlushInstructionCache(GetCurrentProcess(), base, BLOCK);
+            if (((int (*)(void))(base + 64))() != 42) InterlockedIncrement(&wrong_pages);
+            VirtualProtect(base, BLOCK, PAGE_READWRITE, &old);
+            memcpy(base + 64, keep, sizeof keep);
+            run_from++;
+        }
+        ReleaseSRWLockExclusive(&users[block]);
+    }
+    stop_memory = 1;
+    WaitForMultipleObjects(4, thread, TRUE, 10000);
+    for (i = 0; i < PAGES; i++) {
+        check_page(i);
+        sum += *(LONG *)(memory + (size_t)i * 4096);
+    }
+    DeleteFileW(zeros);
+    printf("additions=%ld lost=%ld wrong=%ld read=%ld given back=%ld run=%ld\n", added, added - sum - lost, wrong_pages, read_in, given_back, run_from);
+    return !wrong_pages && added == sum + lost && added > 1000 && given_back && run_from;
+}
+
 int main(int count_of_arguments, char **arguments) {
     if (count_of_arguments > 1 && !strcmp(arguments[1], "child")) return 42;
+    if (count_of_arguments > 1 && !strcmp(arguments[1], "memory")) {
+        check("memory in use", uses_memory());
+        printf("result=%s\n", failures ? "failed" : "ok");
+        return failures != 0;
+    }
 
     SYSTEM_INFO info;
     GetNativeSystemInfo(&info);

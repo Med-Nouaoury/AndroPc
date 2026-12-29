@@ -185,6 +185,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         started = true
         gameId = game
         GraphicsMemory.forget()
+        SleepingMemory.forget()
         this.auto = auto
         val options = store.forGame(game, auto)
         mutableOptions.value = if (setup) options.forSetup() else options

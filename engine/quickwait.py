@@ -2,7 +2,7 @@
 
 Wine's server and ntdll.so come from the source that the packaged Wine 11.16 was built from.
 quickwait.h explains the change. quicknames.h is a second one, which finds files faster, and giveback.h a third,
-which returns freed memory to the phone.
+which returns freed memory to the phone. aside.h puts memory that a game does not use into a file.
 Everything else in Wine stays as packaged.
 
 Creates app/src/main/jniLibs/arm64-v8a/{libwineserver,libwinentdll}.so. The app puts the second one
@@ -22,7 +22,8 @@ WORK = HERE / "build/quickwait"
 PROGRAMS = HERE.parent / "app/src/main/jniLibs/arm64-v8a"
 NEEDED = r"server/|include/|dlls/ntdll/unix/|dlls/ntdll/\w+\.h$"
 WINE = "/data/data/com.andropc.app/files/wine"
-SOCKETS = "/data/data/com.andropc.app/cache/.wine-%u"
+CACHE = "/data/data/com.andropc.app/cache"
+SOCKETS = CACHE + "/.wine-%u"
 
 SERVER = r"""
 /* AndroPC: the objects live in memory shared with every program, see quickwait.h */
@@ -262,6 +263,7 @@ static int get_inproc_alert_fd(void);
 void map_inproc_objects(void)
 {
     giveback_start();
+    start_aside();
     if (quick_map( inproc_device_fd ))
     {
         ERR( "cannot share waiting objects with the server: %s\n", strerror( errno ));
@@ -403,8 +405,62 @@ FIND = """
 """
 
 
+ASIDE = r"""
+/* AndroPC: memory that the program does not use goes into a file, see aside.h */
+static void aside_lock(void) { mutex_lock( &virtual_mutex ); }
+static void aside_unlock(void) { mutex_unlock( &virtual_mutex ); }
+static size_t aside_plain( char *addr, size_t size );
+#include "aside.h"
+
+"""
+
+ASIDE_PLAIN = r"""
+/* AndroPC: only what the program itself has asked for. Never the stacks of a thread: Linux puts signals there. */
+static size_t aside_plain( char *addr, size_t size )
+{
+    struct file_view *view = find_view( addr, 0 );
+    struct thread_data *data;
+    size_t done;
+
+    if (!view || !is_view_valloc( view ) || force_exec_prot) return 0;
+    if (view->protect & (VPROT_SYSTEM | VPROT_WRITEWATCH | VPROT_PLACEHOLDER | VPROT_FREE_PLACEHOLDER)) return 0;
+    LIST_FOR_EACH_ENTRY( data, &teb_list, struct thread_data, entry )
+    {
+        const char *places[4] = { (char *)data, (char *)data->teb };
+        unsigned int i;
+
+        if (data->teb)
+        {
+            WOW_TEB *wow_teb = get_wow_teb( data->teb );
+
+            places[2] = data->teb->DeallocationStack;
+            if (wow_teb) places[3] = ULongToPtr( wow_teb->DeallocationStack );
+        }
+        for (i = 0; i < ARRAY_SIZE(places); i++)
+            if (places[i] && places[i] >= (char *)view->base && places[i] < (char *)view->base + view->size) return 0;
+    }
+    size = min( size, (size_t)((char *)view->base + view->size - addr) );
+    for (done = 0; done < size; done += host_page_size)
+    {
+        BYTE vprot = get_host_page_vprot( addr + done );
+
+        if (vprot & (VPROT_EXEC | VPROT_WRITECOPY | VPROT_GUARD | VPROT_WRITEWATCH)) break;
+        if (get_unix_prot( vprot ) != (PROT_READ | PROT_WRITE)) break;
+    }
+    return min( done, size );
+}
+
+/* called once in every program */
+void start_aside(void)
+{
+    aside_begin( "@CACHE@" );
+}
+
+"""
+
+
 def edit(wine):
-    for name in ("quickwait.h", "quicknames.h", "giveback.h"):
+    for name in ("quickwait.h", "quicknames.h", "giveback.h", "aside.h"):
         shutil.copyfile(HERE / name, wine.path / "include" / name)
     find = "/***********************************************************************\n *           find_file_in_dir\n"
     slash = "    else unix_name[1] = 0;  /* keep the initial slash */\n"
@@ -437,7 +493,35 @@ def edit(wine):
         "                data->alert_fd = fd = reply->handle;\n"))
     wine.change("dlls/ntdll/unix/unix_private.h", (
         "extern int inproc_device_fd;\n",
-        "extern int inproc_device_fd;\nextern void map_inproc_objects(void);\nextern void drop_inproc_object( int obj );\n"))
+        "extern int inproc_device_fd;\nextern void map_inproc_objects(void);\nextern void start_aside(void);\nextern void drop_inproc_object( int obj );\n"))
+    exec_start = "static inline int mprotect_exec( void *base, size_t size, int unix_prot )\n{\n"
+    fault_start = "/***********************************************************************\n *           virtual_handle_fault\n"
+    decommit = "    if (host_start < host_end) anon_mmap_fixed( host_start, host_end - host_start, PROT_NONE, 0 );\n"
+    wine.change("dlls/ntdll/unix/virtual.c", (
+        "/* mmap() anonymous memory at a fixed address */\n", ASIDE + "/* mmap() anonymous memory at a fixed address */\n"),
+        (exec_start, exec_start + "    if (unix_prot & PROT_EXEC) aside_before_exec( base, size );\n"),
+        (decommit, "    if (host_start < host_end) aside_forget( host_start, host_end - host_start );\n" + decommit),
+        ("    if (!(view->protect & VPROT_SYSTEM)) unmap_area( view->base, view->size );\n",
+         "    if (!(view->protect & VPROT_SYSTEM))\n    {\n        aside_forget( view->base, ROUND_SIZE( 0, view->size, host_page_mask ));\n"
+         "        unmap_area( view->base, view->size );\n    }\n"),
+        ("        else madvise( base, size, MADV_DONTNEED );\n",
+         "        else\n        {\n            madvise( base, size, MADV_DONTNEED );\n            aside_reset( base, size );\n"
+         "            mprotect_range( base, size, 0, 0 );\n        }\n"),
+        (fault_start, ASIDE_PLAIN.replace("@CACHE@", CACHE) + fault_start),
+        ("            if ((vprot & VPROT_WRITEWATCH) || is_write_watch_range( page, 1 ))\n",
+         "            if ((vprot & VPROT_WRITEWATCH) || is_write_watch_range( page, 1 ) || aside_touched( page ))\n"))
+    # Linux refuses to write where a program could, for a moment. Wine tries again with the lock, but not everywhere.
+    refused = "    if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;\n"
+    wine.change("dlls/ntdll/unix/virtual.c", *(
+        (f"    ssize_t ret = {call};\n" + refused, f"    ssize_t ret = {call};\n" + refused.replace(" || use_kernel_writewatch", ""))
+        for call in ("read( fd, addr, size )", "pread( fd, addr, size, offset )", "recvmsg( fd, hdr, flags )")))
+    wine.change("dlls/ntdll/unix/server.c", (
+        "        if ((ret = read( reply_fd, buffer, size )) > 0)\n", "        if ((ret = virtual_locked_read( reply_fd, buffer, size )) > 0)\n"))
+    wine.change("dlls/ntdll/unix/file.c", (
+        "            result = pread( unix_handle, (char *)segments->Buffer + pos,\n",
+        "            result = virtual_locked_pread( unix_handle, (char *)segments->Buffer + pos,\n"), (
+        "            result = read( unix_handle, (char *)segments->Buffer + pos, min( length - pos, page_size - pos ) );\n",
+        "            result = virtual_locked_read( unix_handle, (char *)segments->Buffer + pos, min( length - pos, page_size - pos ) );\n"))
     wine.change("dlls/ntdll/unix/thread.c", ("    close( data->alert_fd );\n", "    drop_inproc_object( data->alert_fd );\n"))
     tmp = "#ifdef __ANDROID__  /* there's no /tmp dir on Android */"
     wine.change("dlls/ntdll/unix/server.c", (
