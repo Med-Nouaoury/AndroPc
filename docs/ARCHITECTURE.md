@@ -310,6 +310,44 @@ It was the only cause found so far that would explain a part of this size and co
 - **Joined light groups are faster every time**, and are used since 0.9.1. Most of the fog's shaders are heavy ones and not among them, so 1 to 2% of a picture is expected, too little to notice.
 - **Where memory lies matters more than any of these.** Whichever way it had, the first of two devices read 256 MB in 1.3 to 1.5 times less time than the second. Not explained yet. A game's textures and shadows may lie well or badly in the same way.
 
+### What the report of 0.9.1 showed, and what was wrong before
+
+The third session with a full report: 598 s, 25 pictures on average, 96% of the seconds below 38, the chip at 629 MHz from the fifth minute. It was read again from the start, together with all 39 recordings, and with the measuring itself in doubt.
+
+**The bar and the report showed the wrong heat.** They showed the battery's. In 4612 seconds under full load, Android's own number for how near it is to slowing the phone down (`getThermalHeadroom`, 1 is where it slows down hard) explains 56% of the differences in the chip's clock, the battery's heat 24%, and beside the first the second adds nothing:
+
+| Headroom | Clock most of the time |
+|---|---|
+| about 0.59 | 1000 MHz |
+| 0.65 | 903 MHz |
+| 0.70 | 870 MHz |
+| 0.80 to 0.89 | 680 MHz |
+| 0.90 to 0.99 | 629 MHz and less |
+
+The clock was the same whether the battery had 20 to 29 or 33 to 40 degrees. In one session a cooler took the battery from 37 to 32 degrees within 20 seconds: headroom stayed at 0.97 to 0.99, and the game became no faster. So a cooler on the battery does not cool what holds the chip back. Since 0.9.3 the bar shows HEAT, this number in percent, and the report has it for every minute. If a better place for the cooler took it from 94 to 73, the clock would be about 900 instead of 629 MHz, and a picture 20 to 26% shorter. That is calculated from the table, not tried.
+
+**The test could not see what small steps cost.** God of War sends about 560 small calculations for a picture, about 384 of them for fog. In the recordings each takes 3 to 12 millionths of a second however few points it has, as if each waited for the one before, although DXVK leaves that wait out for this game. In `pace` 128 small steps took 2.2 times as long as the same points in one step. But there they all write into one buffer, so DirectX demands the wait, and "telling the chip less brings nothing" was measured only for that case. The recordings may mislead too: the driver's time marks around every step could make the steps wait. Since 0.9.3 `pace` has these parts, for the report only:
+
+| Part | What it is | What it answers |
+|---|---|---|
+| `free` | Small steps that may overlap | As long as `steps`: the chip never overlaps them, and joining pays. As short as `whole`: nothing to gain |
+| `same` | `free` with nothing told in between | How much of it is the telling |
+| `gather` | One step in which every group finds its own constants | What a driver that joins them would reach |
+| `plain`, `told` | 1024 tiny draws, without and with new constants | The same question for draws |
+
+If joining pays, 4 to 5 of the 39 thousandths of a second of a picture are the most it could bring. It is not built before the chip has answered.
+
+**Skipping what is hidden was turned off in the longest pass.** The chip keeps a coarse picture of the depth and skips hidden points 64 at a time. Mesa turned that off for the whole pass, and for the next ones, at the first draw whose pixels write into a buffer (games do that to learn which textures they need), with the note "TODO". In God of War this happened at the second or thirteenth draw of the pass that takes 6.6 of 39 thousandths of a second. Such a draw has to do without, but the others do not:
+
+- a draw that does not write depth cannot make the coarse picture wrong;
+- one that does write it makes its way known to the driver, which already gives the picture up at the end of the pass if the chip did not learn it. This is used only where a whole pass is recorded in one place.
+
+`hidden.cpp` in the small ARM machine checks this: random draws in three passes with the real driver, a model of what the chip keeps, and beside it what is really true. Of 8201 draws 4336 can skip instead of 2227, none wrongly, none lost it. With the protection at the end of the pass taken out on purpose, it found 8 wrong ones. The way has the letter `h`, a part of its own in `pace` (`hidden`), and the phone decides. How much it brings in a game is not known: pixels behind others were already skipped one by one, and if the game draws this pass with the comparison "equal", the chip cannot use the coarse picture there at all.
+
+**Corrected numbers.** "37% of a picture does not follow the clock" came from comparing whole sessions. From 35 steps of the clock within sessions it is about 29%, with a wide margin (8 to 52%), so the full clock gives about 32 pictures, not 30. The driver that came with the phone never ran `pace` because it lacks `VK_KHR_load_store_op_none`, which DXVK 3.2.1 needs.
+
+**What it means for 40.** Neither the heat nor the work alone is enough. Clock at 900 MHz gives about 31 pictures; with 10 to 15% less work on top 34 to 36. The rest has no known source yet.
+
 So nothing measured so far brings 40 pictures into reach. The second and third session with 0.9.0 confirmed one thing: `kept 7573 lost 0` and `kept 7624 lost 0`, so prepared shaders now stay.
 
 Ideas are kept only with a result. Each has a test, and a point at which it is dropped:

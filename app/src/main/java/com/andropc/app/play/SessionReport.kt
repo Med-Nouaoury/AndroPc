@@ -87,13 +87,13 @@ internal fun sessionTable(lines: List<String>): String {
     val (sleeping, rest) = others.partition { it.startsWith("sleeping memory") }
     (rest + listOf(graphics, sleeping).flatMap { it.take(1) + it.drop(1).takeLast(3) }).forEach { out.append(it).append('\n') }
     out.append("${rows.size} s of play, ${shown(rows.all("pictures").mean())} pictures, ${shown(rows.slow())}% of it below ${SessionSpeed.ALMOST_STEADY}, ${shown(rows.slow(SessionSpeed.ALMOST_GOOD))}% below ${SessionSpeed.ALMOST_GOOD}\n")
-    out.append("min pictures lowest slow% cpu chip mhz battery watts limit shading free swap graphics fetched own packed reserved\n")
+    out.append("min pictures lowest slow% cpu chip mhz heat battery watts limit shading free swap graphics fetched own packed reserved\n")
     rows.groupBy { it["second"]!!.toInt() / step }.forEach { (part, some) ->
         val pictures = some.all("pictures")
         out.append(
             listOf(
                 shown(part * step / 60.0), shown(pictures.mean()), shown(pictures.min()), shown(some.slow()), shown(some.all("cpu").mean()), shown(some.all("chip").mean()),
-                shown(some.all("clock").mean()), shown(some.all("battery").maxOrNull()), some.all("watts").mean()?.let { "%.1f".format(Locale.ROOT, it) } ?: "-",
+                shown(some.all("clock").mean()), shown(some.all("headroom").mean()?.times(100)), shown(some.all("battery").maxOrNull()), some.all("watts").mean()?.let { "%.1f".format(Locale.ROOT, it) } ?: "-",
                 shown(some.last()["limit"]), shown(some.last()["shading"]), shown(some.all("free").minOrNull()), shown(some.all("swap").minOrNull()),
                 shown(some.all("graphics").maxOrNull()), shown(some.all("fetched").mean()), shown(some.all("own").maxOrNull()),
                 shown(some.all("packed").maxOrNull()), shown(some.last()["reserved"]),

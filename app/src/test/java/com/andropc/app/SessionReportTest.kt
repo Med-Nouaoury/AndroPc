@@ -24,9 +24,9 @@ class SessionReportTest {
         assertEquals("app 0.8.2, rows 600", report[0])
         assertEquals("120 s of play, 26 pictures, 50% of it below 28, 100% below 38", report[1])
         assertEquals(report[2].split(' ').size, report[3].split(' ').size)
-        assertEquals("0 30 30 0 20 90 900 30 9.0 30 0 3000 2000 2500 10 2900 900 512", report[3])
+        assertEquals("0 30 30 0 20 90 900 50 30 9.0 30 0 3000 2000 2500 10 2900 900 512", report[3])
         // Without power, because the phone was plugged in.
-        assertEquals("1 22 20 100 25 99 700 35 - 30 1 481 100 2619 5000 3119 1400 512", report[4])
+        assertEquals("1 22 20 100 25 99 700 - 35 - 30 1 481 100 2619 5000 3119 1400 512", report[4])
         assertEquals("119: 24 481 100 2619 5000 3119 1400", report.last())
         assertEquals(12, report.dropWhile { !it.startsWith("last seconds") }.size - 1)
     }

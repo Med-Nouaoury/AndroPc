@@ -1,30 +1,61 @@
 // Built into gfxtest64.exe by build.bat, for pace.cpp: small pieces of work like those of a large game's picture.
+#if defined(PREPARE)  // the constants of all steps, one after the other
+struct Told {
+    float4x4 turns[6];
+    float4 moves[8];
+    uint4 which;
+};
+StructuredBuffer<Told> all : register(t1);
+static Told told;
+#define turn told.turns
+#define move told.moves
+#else
 cbuffer Constants : register(b0) {
     float4x4 turn[6];
     float4 move[8];
     uint4 which;  // the number of this step or draw, and how many squares a side of the mesh has
 };
+#endif
 SamplerState reader : register(s0);
 
 // Only from constants, so it is the same for all pixels, and the driver moves it into the preamble.
 float4 prepare() {
-    float4x4 all = turn[0];
-    [unroll] for (uint i = 1; i < 6; i++) all = mul(all, turn[i]);
+    float4x4 joined = turn[0];
+    [unroll] for (uint i = 1; i < 6; i++) joined = mul(joined, turn[i]);
     float4 sum = 0;
-    [unroll] for (uint n = 0; n < 8; n++) sum += mul(move[n], all) / (1 + dot(move[n], move[n]));
+    [unroll] for (uint n = 0; n < 8; n++) sum += mul(move[n], joined) / (1 + dot(move[n], move[n]));
     return sum;
 }
 
-#if defined(STEP)  // a small step, as games fill a room with fog: much to calculate, few points
+#if defined(PREPARE)  // for GATHER: what is the same for all points of a step, for all steps
+RWStructuredBuffer<float4> ready : register(u0);
+
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    told = all[id.x];
+    ready[id.x] = prepare();
+}
+#elif defined(STEP)  // a small step, as games fill a room with fog: much to calculate, few points
 Texture2D<float4> texels : register(t0);
 RWStructuredBuffer<uint> found : register(u0);
+#if defined(GATHER)  // all small steps in a single one. Every group finds out which of them it belongs to
+StructuredBuffer<float4> ready : register(t1);
+#endif
 
 [numthreads(4, 4, 4)]
 void main(uint3 id : SV_DispatchThreadID) {
-    float4 v = texels.Load(uint3((id.xy + id.z * 5 + which.x) & 63, 0)) * 0.5 + saturate(prepare()) * 0.5;
+#if defined(GATHER)
+    const uint step = id.z / 8;
+    id.z &= 7;
+    const float4 same = ready[step];
+#else
+    const uint step = which.x;
+    const float4 same = prepare();
+#endif
+    float4 v = texels.Load(uint3((id.xy + id.z * 5 + step) & 63, 0)) * 0.5 + saturate(same) * 0.5;
     [loop] for (uint i = 0; i < 40; i++) v = frac(v.yzwx * 1.37 + v * 0.61 + 0.013 * (id.z & 7));
     const uint4 n = uint4(v * 15 + 0.5);
-    found[which.x * 10240 + id.z * 1280 + id.y * 40 + id.x] = n.x | n.y << 8 | n.z << 16 | n.w << 24;
+    found[step * 10240 + id.z * 1280 + id.y * 40 + id.x] = n.x | n.y << 8 | n.z << 16 | n.w << 24;
 }
 #elif defined(PICTURE)  // reads a large picture all over
 Texture2D<float4> texels : register(t0);
@@ -65,6 +96,13 @@ Out main(float4 at : SV_Position, float2 where : TEXCOORD) {
     result.c = float4(where, at.z, 1);
     result.d = float4(which.x / 32.0, texel.xy, 1);
     return result;
+}
+#elif defined(MARK)  // a pixel that also writes down that it was drawn, as games do to find out which textures they need
+RWStructuredBuffer<uint> found : register(u4);
+
+float4 main(float4 at : SV_Position) : SV_Target0 {
+    found[uint(at.y) * 1066 + uint(at.x)] = 7;
+    return 0.5;
 }
 #elif defined(FILL)  // makes a large list without any order
 RWStructuredBuffer<uint> values : register(u0);

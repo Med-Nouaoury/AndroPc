@@ -17,11 +17,14 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
     fun write() = listOf(rows, reading, old, measured).joinToString("\n") { it.replace('\n', ' ') }
 
     companion object {
-        /** Ways of the driver that each have an old one: large pages, joined groups. */
-        const val WAYS = "pw"
+        /** Ways of the driver that each have an old one: large pages, joined groups, skipping what is hidden. */
+        const val WAYS = "pwh"
 
-        /** The questions for the chip, one after the other, each with what is already known. */
-        val QUESTIONS = listOf("p", "w")
+        /**
+         * The questions for the chip, one after the other, each with what is already known. Ways that change nothing for each
+         * other's parts are measured together.
+         */
+        val QUESTIONS = listOf("p", "wh")
 
         /**
          * A new way has to be this much faster on average, and faster both times it was measured. Two devices that do the same
@@ -33,6 +36,7 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
         private val PARTS = mapOf(
             'p' to listOf("pictures", "shadows", "atlas", "textures", "rooms", "near", "scattered"),
             'w' to listOf("textures", "rooms", "steps", "whole"),
+            'h' to listOf("hidden"),
         )
 
         fun read(text: String): DriverChoice {

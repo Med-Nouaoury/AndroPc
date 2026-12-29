@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.os.PowerManager
 import android.util.Log
 import com.andropc.app.engine.EngineTest
 import com.andropc.app.engine.ProgramRun
@@ -48,11 +47,9 @@ class SessionRecorder(private val context: Context) {
     private val folder = File(context.filesDir, FOLDER)
     private val start = System.currentTimeMillis()
     private val lines = StringBuilder()
-    private var seconds = 0
     private var unplugged = 0
     private var unpluggedPictures = 0L
     private var energy = 0.0
-    private var headroom = Float.NaN
     private val said = mutableMapOf<MemoryNotes, String>()
 
     /** What this session was played with, for the first line of its file. */
@@ -67,9 +64,6 @@ class SessionRecorder(private val context: Context) {
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
         val watts = if (plugged) null else watts(battery)
-        // Android answers this only now and then.
-        if (seconds % 10 == 0) headroom = context.getSystemService(PowerManager::class.java).getThermalHeadroom(0)
-        seconds++
         if (watts != null) {
             unplugged++
             unpluggedPictures += numbers.pictures
@@ -79,7 +73,7 @@ class SessionRecorder(private val context: Context) {
         lines.append(
             listOf(
                 (System.currentTimeMillis() - start) / 1000, numbers.pictures, numbers.between, numbers.cpu, numbers.gpu, Meters.chipClock(),
-                headroom.takeUnless(Float::isNaN)?.let { "%.2f".format(java.util.Locale.ROOT, it) }, numbers.temperature,
+                numbers.heat?.let { "%.2f".format(java.util.Locale.ROOT, it / 100f) }, numbers.temperature,
                 watts?.let { "%.2f".format(java.util.Locale.ROOT, it) }, orders.limit, orders.shading.ordinal,
             ).plus(memory.take(3)).plus(numbers.fetched).plus(memory.drop(3)).joinToString(",") { it?.toString() ?: "" },
         ).append('\n')

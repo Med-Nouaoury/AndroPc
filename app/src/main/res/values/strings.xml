@@ -288,7 +288,7 @@
     <string name="vibration">Vibration</string>
     <string name="vibration_about">A light tap for every button, and the shaking that games ask for.</string>
     <string name="bar">Number bar</string>
-    <string name="bar_about">Speed, processor, graphics chip, heat and battery, above the game.</string>
+    <string name="bar_about">Speed, processor, graphics chip, heat and battery, above the game. HEAT shows how close Android is to slowing the phone down: the lower, the faster. A cooler belongs where this number falls.</string>
     <string name="bar_all">All</string>
     <string name="bar_speed">FPS only</string>
     <string name="bar_none">Hidden</string>

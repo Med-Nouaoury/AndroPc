@@ -4,11 +4,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.PowerManager
 import android.system.Os
 import android.system.OsConstants
 import com.andropc.app.engine.workOfPrograms
 import java.io.File
 import java.io.IOException
+import kotlin.math.roundToInt
 
 /** The numbers in the bar above a game. Null means that the phone does not tell. */
 data class Numbers(
@@ -19,6 +21,11 @@ data class Numbers(
     val gpu: Int?,
     /** Of the battery, in degrees Celsius. */
     val temperature: Int?,
+    /**
+     * The heat that decides how fast Android lets the chips run, in percent of where it slows them down hard. Three percent
+     * are about one degree. It is not the battery's: a cooler on the battery made that one 7 degrees colder and no game faster.
+     */
+    val heat: Int?,
     val battery: Int?,
     /** Pictures per second that the app has added between the game's own. */
     val between: Int = 0,
@@ -33,6 +40,8 @@ class Meters(private val context: Context) {
     private var frames = Screen.frames()
     private var between = Screen.between()
     private var work = workOfPrograms()
+    private var heat: Int? = null
+    private var heatAsked = 0L
 
     fun read(): Numbers {
         val now = System.nanoTime()
@@ -41,12 +50,18 @@ class Meters(private val context: Context) {
         val betweenNow = Screen.between()
         val workNow = workOfPrograms()
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        // Android does not answer more than once a second.
+        if (now - heatAsked >= HEAT_PAUSE) {
+            heatAsked = now
+            heat = context.getSystemService(PowerManager::class.java).getThermalHeadroom(0).takeUnless(Float::isNaN)?.let { (it * 100).roundToInt() } ?: heat
+        }
         val numbers = Numbers(
             pictures = ((framesNow - frames) / seconds + 0.5).toInt(),
             // Below 0 when a program ended and took its time along.
             cpu = ((workNow.seconds - work.seconds) / seconds / cores * 100).takeIf { it >= 0 }?.toInt()?.coerceAtMost(100),
             gpu = chipBusy(),
             temperature = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)?.takeIf { it > 0 }?.let { (it + 5) / 10 },
+            heat = heat,
             battery = battery?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100) }
                 ?.takeIf { it >= 0 },
             between = ((betweenNow - between) / seconds + 0.5).toInt(),
@@ -60,6 +75,8 @@ class Meters(private val context: Context) {
     }
 
     companion object {
+        private const val HEAT_PAUSE = 3_000_000_000L
+
         /** In percent, or null when the phone does not tell. */
         fun chipBusy(): Int? = gpuFiles.firstNotNullOfOrNull(::busyPercent)
 

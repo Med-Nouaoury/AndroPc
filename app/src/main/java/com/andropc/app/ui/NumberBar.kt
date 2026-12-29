@@ -42,13 +42,20 @@ internal fun NumberBar(numbers: Numbers, short: Boolean, modifier: Modifier, onT
         if (!short) {
             Number("CPU", percent(numbers.cpu), load(numbers.cpu))
             Number("GPU", percent(numbers.gpu), load(numbers.gpu))
-            val heat = numbers.temperature
-            Number("TEMP", heat?.let { "$it°" } ?: "–", if (heat == null || heat < 41) Color.White else if (heat < 45) fair else bad)
+            // What slows the phone down, not the battery's temperature, which says little about it.
+            val heat = numbers.heat
+            val battery = numbers.temperature
+            if (heat != null) Number("HEAT", "$heat%", if (heat < WARM) Color.White else if (heat < HOT) fair else bad)
+            else Number("TEMP", battery?.let { "$it°" } ?: "–", if (battery == null || battery < 41) Color.White else if (battery < 45) fair else bad)
             val left = numbers.battery
             Number("BAT", percent(left), if (left == null || left > 20) Color.White else bad)
         }
     }
 }
+
+/** In the recordings the graphics chip of a Galaxy S24 Ultra ran at 834 MHz and more below the first, and at 629 and less above the second. */
+private const val WARM = 80
+private const val HOT = 90
 
 private fun percent(value: Int?) = value?.let { "$it%" } ?: "–"
 

@@ -287,7 +287,7 @@
     <string name="vibration">الاهتزاز</string>
     <string name="vibration_about">نقرة خفيفة مع كل زر، والاهتزاز الذي تطلبه الألعاب.</string>
     <string name="bar">شريط الأرقام</string>
-    <string name="bar_about">السرعة والمعالج ومعالج الرسوميات والحرارة والبطارية، فوق اللعبة.</string>
+    <string name="bar_about">السرعة والمعالج ومعالج الرسوميات والحرارة والبطارية، فوق اللعبة. يبيّن HEAT كم اقترب أندرويد من إبطاء الهاتف: كلما قلّ الرقم زادت السرعة. ضع المبرّد حيث ينزل هذا الرقم.</string>
     <string name="bar_all">الكل</string>
     <string name="bar_speed">السرعة فقط</string>
     <string name="bar_none">مخفي</string>

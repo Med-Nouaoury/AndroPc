@@ -59,9 +59,10 @@ WAYS = """   /* Playcrest: PLAYCREST_OLD names the ways of the original driver t
    };
    device->old_pages = old_way('p');
    device->old_wide = old_way('w');
+   device->old_hidden = old_way('h');
    device->old_heavy = true; /* 13% slower on an Adreno 750 */
    if (try_ways && *try_ways)
-      fprintf(stderr, "Playcrest: device %u old pages %d wide %d\\n", number, device->old_pages, device->old_wide);
+      fprintf(stderr, "Playcrest: device %u old pages %d wide %d hidden %d\\n", number, device->old_pages, device->old_wide, device->old_hidden);
 
 """
 
@@ -376,17 +377,26 @@ CHANGES = [
      "   cmd->state.shaders[MESA_SHADER_COMPUTE] = shader;\n"),
     ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   tu_emit_compute_driver_params<CHIP>(cmd, cs, info);\n", "   tu_emit_compute_driver_params<CHIP>(cmd, cs, asked);\n"),
     ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   cmd->state.total_dispatches++;\n}", "   cmd->state.shaders[MESA_SHADER_COMPUTE] = bound;\n   cmd->state.total_dispatches++;\n}"),
+    # A coarse picture of the depth lets the chip skip what is hidden, 64 points at a time. The first draw whose pixels write
+    # something besides colours turned that off for the whole pass, and for the next ones, because the driver did not know yet which
+    # way depth goes. But a draw that leaves the depth as it is cannot make the coarse picture wrong: only that draw has to do
+    # without it. The same is true for one that writes depth, as long as the whole pass is recorded in one place: from then on the
+    # way is known here, and tu_lrz_tiling_end() gives the picture up if the chip did not get to know it. In God of War this was the longest pass, 6.6 of 39 thousandths of a second, turned off at its second draw.
+    ("src/freedreno/vulkan/tu_lrz.cc", "      if (cmd->state.lrz.prev_direction != TU_LRZ_UNKNOWN || !cmd->state.lrz.gpu_dir_tracking) {\n",
+     "      if (cmd->state.lrz.prev_direction != TU_LRZ_UNKNOWN || !cmd->state.lrz.gpu_dir_tracking ||\n"
+     "          (!cmd->device->old_hidden && /* Playcrest */\n"
+     "           (!z_write_enable || (cmd->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY && !cmd->state.suspending && !cmd->state.resuming)))) {\n"),
     # See shaders() below.
     ("src/freedreno/vulkan/tu_device.cc", "#include \"tu_wsi.h\"\n", "#include \"tu_wsi.h\"\n#include \"playcrest.h\"\n"),
     # Each of these has its own old way, for the test on the phone (engine/gfxtest64/pace.cpp) and for phones where it is faster.
     ("src/freedreno/vulkan/tu_device.h", "struct tu_device\n{\n   struct vk_device vk;\n   struct tu_instance *instance;\n",
-     "struct tu_device\n{\n   struct vk_device vk;\n   struct tu_instance *instance;\n\n   bool old_pages, old_wide, old_heavy; /* Playcrest, see tu_device.cc */\n"),
+     "struct tu_device\n{\n   struct vk_device vk;\n   struct tu_instance *instance;\n\n   bool old_pages, old_wide, old_hidden, old_heavy; /* Playcrest, see tu_device.cc */\n"),
     ("src/freedreno/vulkan/tu_device.cc", "   device->vk.command_buffer_ops = &tu_cmd_buffer_ops;\n", WAYS + "   device->vk.command_buffer_ops = &tu_cmd_buffer_ops;\n"),
 ]
 
 
 # Changes in these files do not change what a shader becomes.
-NOT_SHADERS = ("tu_knl.cc", "tu_knl_kgsl.cc", "tu_cmd_buffer.cc", "tu_cmd_buffer.h", "tu_device.cc", "tu_device.h", "tu_image.cc", "tu_wsi.h", "libsync.h",
+NOT_SHADERS = ("tu_lrz.cc", "tu_knl.cc", "tu_knl_kgsl.cc", "tu_cmd_buffer.cc", "tu_cmd_buffer.h", "tu_device.cc", "tu_device.h", "tu_image.cc", "tu_wsi.h", "libsync.h",
                "freedreno_layout.h", "fd6_layout.c", "meson.build")
 
 

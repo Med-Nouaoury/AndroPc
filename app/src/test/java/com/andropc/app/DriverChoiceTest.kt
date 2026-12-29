@@ -24,6 +24,10 @@ class DriverChoiceTest {
         assertEquals("p", DriverChoice.compare(output("pictures 0.900 1.080 near 0.920 1.050"), "p"))
         // Only what a way can change counts for it.
         assertEquals("", DriverChoice.compare(output("steps 0.960 0.960 whole 0.800 0.790 rooms 0.890 0.900 atlas 1.300 1.300"), "w"))
+        // Two ways in one test: each is judged by its own parts.
+        assertEquals("w", DriverChoice.compare(output("steps 1.010 1.000 rooms 1.020 1.010 hidden 0.500 0.520 plain 0.500 0.500"), "wh"))
+        assertEquals("h", DriverChoice.compare(output("steps 0.900 0.910 rooms 0.890 0.900 hidden 1.000 0.999"), "wh"))
+        assertEquals("wh", DriverChoice.compare(output("steps 0.900 0.910 hidden 0.500 0.500", "hidden: 9 of 5116800 bytes differ, 5000000 filled"), "wh"))
         assertEquals(DriverChoice.WAYS.toSet(), DriverChoice.QUESTIONS.joinToString("").toSet())
     }
 

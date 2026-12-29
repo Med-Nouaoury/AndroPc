@@ -126,7 +126,7 @@ The app keeps the state of up to four controllers in a small file that Windows s
 
 **Real controllers** on USB or Bluetooth work from the first button you press. The first one takes the place of the buttons on the screen, which come back when it is gone, and up to three more are other players. The button with the maker's sign opens the menu.
 
-The bar at the top shows pictures per second, how busy the processor and the graphics chip are, the battery's temperature and its charge. A tap leaves only the first number, and another tap brings the rest back.
+The bar at the top shows pictures per second, how busy the processor and the graphics chip are, how close the heat is to making Android slow the phone down (HEAT, lower is faster), and the battery's charge. A tap leaves only the first number, and another tap brings the rest back.
 
 For games that know no controller, choose **Keyboard and mouse** in the menu that opens while playing. There the stick is W, A, S and D, and a short tap on the picture clicks the left button. A real controller then presses keys and moves the mouse. **•••** changes the right side to the numbers, the number pad and the less common keys.
 

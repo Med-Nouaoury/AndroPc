@@ -18,6 +18,15 @@
 namespace step {
 #include "pace_step.h"
 }
+namespace gather {
+#include "pace_gather.h"
+}
+namespace mark {
+#include "pace_mark.h"
+}
+namespace prepare {
+#include "pace_prepare.h"
+}
 namespace picture {
 #include "pace_picture.h"
 }
@@ -45,15 +54,31 @@ using Microsoft::WRL::ComPtr;
 namespace {
 
 // ATLAS, NEAR_BY and SCATTERED are about 256 MB of memory, as a large game's shadows and textures are.
-enum Part { PICTURES, SHADOWS, ATLAS, TEXTURES, ROOMS, STEPS, WHOLE, NEAR_BY, SCATTERED, PARTS };
-const char* const NAMES[] = {"pictures", "shadows", "atlas", "textures", "rooms", "steps", "whole", "near", "scattered"};
+// STEPS writes 128 times into the same buffer, so DirectX lets each wait for the one before. The next ones show what that costs
+// and what can be saved: WHOLE is the same work in one step. FREE is STEPS without the waits. SAME is FREE with nothing told to
+// the chip in between. GATHER is what a driver could make of FREE: one step in which every group finds its own constants.
+// HIDDEN draws the depth first and then much that lies behind it, after a small draw whose pixels write into a buffer.
+// PLAIN and TOLD are 1024 draws of two triangles, with nothing told in between and with new constants for each.
+enum Part { PICTURES, SHADOWS, ATLAS, TEXTURES, ROOMS, STEPS, WHOLE, FREE, SAME, GATHER, PLAIN, TOLD, HIDDEN, NEAR_BY, SCATTERED, PARTS };
+const char* const NAMES[] = {"pictures", "shadows", "atlas", "textures", "rooms", "steps", "whole", "free", "same", "gather", "plain", "told", "hidden", "near", "scattered"};
 // How often the work of a part is done, for the time of one of them.
-constexpr UINT STEPS_IN = 128, COUNTS[] = {12, 100, 32, 4, 4, STEPS_IN, 1, 1, 1};
+constexpr UINT STEPS_IN = 128, DRAWS = 1024, COUNTS[] = {12, 100, 32, 4, 4, STEPS_IN, 1, STEPS_IN, STEPS_IN, STEPS_IN, DRAWS, DRAWS, 24, 1, 1};
 constexpr UINT ROUNDS = 10, WIDTH = 1066, HEIGHT = 600, SHADOW = 512, BIG = 2048, SIDE = 64, FOUND = STEPS_IN * 10240, SETS = 4;
 constexpr UINT ATLAS_WIDTH = 8192, ATLAS_HEIGHT = 4096, VALUES = 32 << 20;
 
 struct Constants { float turn[6][16], move[8][4]; UINT which[4]; };
 struct Corner { float at[3], where[2]; };
+
+// Of DXVK: lets steps that write into the same buffer or picture run side by side. Games ask for it through NVIDIA's or AMD's
+// libraries, and DXVK itself does for some games. Only the last one is used here, the others keep its place.
+MIDL_INTERFACE("fd0bca13-5cb6-4c3a-987e-4750de2ca791") Overlap : public IUnknown {
+    virtual void STDMETHODCALLTYPE unused1(UINT, ID3D11Buffer*, UINT, UINT) = 0;
+    virtual void STDMETHODCALLTYPE unused2(UINT, ID3D11Buffer*, UINT, UINT) = 0;
+    virtual void STDMETHODCALLTYPE unused3(UINT, ID3D11Buffer*, UINT, ID3D11Buffer*, UINT, UINT) = 0;
+    virtual void STDMETHODCALLTYPE unused4(UINT, ID3D11Buffer*, UINT, ID3D11Buffer*, UINT, UINT) = 0;
+    virtual void STDMETHODCALLTYPE unused5(BOOL, FLOAT, FLOAT) = 0;
+    virtual void STDMETHODCALLTYPE allow(UINT writesAfterWrites) = 0;
+};
 
 void need(HRESULT result, const char* what) {
     if (SUCCEEDED(result)) return;
@@ -62,22 +87,33 @@ void need(HRESULT result, const char* what) {
     ExitProcess(1);
 }
 
+// What a step or draw is told.
+Constants about(UINT which) {
+    Constants now{};
+    for (int m = 0; m < 6; m++) for (int i = 0; i < 16; i++) now.turn[m][i] = (i % 5 ? 0.02f : 0.9f) + 0.001f * float((which * 7 + m * 3 + i) % 50);
+    for (int m = 0; m < 8; m++) for (int i = 0; i < 4; i++) now.move[m][i] = 0.01f * float((which * 3 + m * 5 + i) % 40);
+    now.which[0] = which;
+    return now;
+}
+
 // Everything on one device, the same for both.
 struct Side {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11ComputeShader> step, picture, room, fill, nearby, scattered;
+    ComPtr<ID3D11ComputeShader> step, gather, prepare, picture, room, fill, nearby, scattered;
     ComPtr<ID3D11VertexShader> mesh;
-    ComPtr<ID3D11PixelShader> layers;
+    ComPtr<ID3D11PixelShader> layers, mark;
+    ComPtr<ID3D11DepthStencilState> asItIs;
     ComPtr<ID3D11InputLayout> input;
     ComPtr<ID3D11SamplerState> reader;
-    ComPtr<ID3D11Buffer> constants, vertices, indices, values, found[PARTS];
-    ComPtr<ID3D11UnorderedAccessView> finds[PARTS], valuesIn, roomsIn[2];
-    ComPtr<ID3D11Texture2D> targets[4], depth, shadow, atlas;
+    ComPtr<ID3D11Buffer> constants, everyones, ready, vertices, indices, values, found[PARTS];
+    ComPtr<ID3D11UnorderedAccessView> finds[PARTS], valuesIn, readyIn, roomsIn[2];
+    ComPtr<Overlap> overlap;
+    ComPtr<ID3D11Texture2D> targets[4], depth, shadow, tiny, atlas, seen;
     ComPtr<ID3D11Texture3D> rooms[2];
-    ComPtr<ID3D11RenderTargetView> drawn[4];
-    ComPtr<ID3D11DepthStencilView> depthView, shadowView, atlasView;
-    ComPtr<ID3D11ShaderResourceView> big, little[SETS], roomsOut[2], atlasOut, valuesOut;
+    ComPtr<ID3D11RenderTargetView> drawn[4], seenView;
+    ComPtr<ID3D11DepthStencilView> depthView, shadowView, tinyView, atlasView;
+    ComPtr<ID3D11ShaderResourceView> big, little[SETS], roomsOut[2], atlasOut, valuesOut, everyonesOut, readyOut;
     ComPtr<ID3D11Query> whole, times[ROUNDS * PARTS * 2];
 
     void make(IDXGIAdapter1* adapter);
@@ -101,6 +137,9 @@ void Side::make(IDXGIAdapter1* adapter) {
     const D3D_FEATURE_LEVEL wanted = D3D_FEATURE_LEVEL_11_0;
     need(D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, &wanted, 1, D3D11_SDK_VERSION, &device, nullptr, &context), "directx11");
     need(device->CreateComputeShader(step::g_main, sizeof(step::g_main), nullptr, &step), "shader");
+    need(device->CreateComputeShader(gather::g_main, sizeof(gather::g_main), nullptr, &gather), "shader");
+    need(device->CreateComputeShader(prepare::g_main, sizeof(prepare::g_main), nullptr, &prepare), "shader");
+    context.As(&overlap);  // not there with Windows' own DirectX
     need(device->CreateComputeShader(fill::g_main, sizeof(fill::g_main), nullptr, &fill), "shader");
     need(device->CreateComputeShader(nearby::g_main, sizeof(nearby::g_main), nullptr, &nearby), "shader");
     need(device->CreateComputeShader(scattered::g_main, sizeof(scattered::g_main), nullptr, &scattered), "shader");
@@ -108,6 +147,11 @@ void Side::make(IDXGIAdapter1* adapter) {
     need(device->CreateComputeShader(room::g_main, sizeof(room::g_main), nullptr, &room), "shader");
     need(device->CreateVertexShader(mesh::g_main, sizeof(mesh::g_main), nullptr, &mesh), "shader");
     need(device->CreatePixelShader(layers::g_main, sizeof(layers::g_main), nullptr, &layers), "shader");
+    need(device->CreatePixelShader(mark::g_main, sizeof(mark::g_main), nullptr, &mark), "shader");
+    D3D11_DEPTH_STENCIL_DESC compares{};
+    compares.DepthEnable = TRUE;
+    compares.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+    need(device->CreateDepthStencilState(&compares, &asItIs), "state");
     const D3D11_INPUT_ELEMENT_DESC parts[] = {{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
                                               {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0}};
     need(device->CreateInputLayout(parts, 2, mesh::g_main, sizeof(mesh::g_main), &input), "layout");
@@ -142,10 +186,17 @@ void Side::make(IDXGIAdapter1* adapter) {
     buffer(UINT(order.size() * 4), D3D11_BIND_INDEX_BUFFER, 0, 0, order.data(), indices);
     buffer(sizeof(Constants), D3D11_BIND_CONSTANT_BUFFER, 0, 0, nullptr, constants);
     const std::vector<UINT> empty(FOUND);
-    for (int part : {TEXTURES, STEPS, WHOLE, NEAR_BY, SCATTERED}) {
+    for (int part : {TEXTURES, STEPS, WHOLE, FREE, SAME, GATHER, HIDDEN, NEAR_BY, SCATTERED}) {
         buffer(FOUND * 4, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4, empty.data(), found[part]);
         need(device->CreateUnorderedAccessView(found[part].Get(), nullptr, &finds[part]), "view");
     }
+    std::vector<Constants> all;
+    for (UINT i = 0; i < STEPS_IN; i++) all.push_back(about(i));
+    buffer(UINT(all.size() * sizeof(Constants)), D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, sizeof(Constants), all.data(), everyones);
+    need(device->CreateShaderResourceView(everyones.Get(), nullptr, &everyonesOut), "view");
+    buffer(STEPS_IN * 16, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 16, nullptr, ready);
+    need(device->CreateUnorderedAccessView(ready.Get(), nullptr, &readyIn), "view");
+    need(device->CreateShaderResourceView(ready.Get(), nullptr, &readyOut), "view");
     buffer(VALUES * 4, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4, nullptr, values);
     need(device->CreateUnorderedAccessView(values.Get(), nullptr, &valuesIn), "view");
     need(device->CreateShaderResourceView(values.Get(), nullptr, &valuesOut), "view");
@@ -157,8 +208,12 @@ void Side::make(IDXGIAdapter1* adapter) {
         texture(WIDTH, HEIGHT, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET, nullptr, targets[i]);
         need(device->CreateRenderTargetView(targets[i].Get(), nullptr, &drawn[i]), "view");
     }
+    texture(WIDTH, HEIGHT, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET, nullptr, seen);
+    need(device->CreateRenderTargetView(seen.Get(), nullptr, &seenView), "view");
     texture(WIDTH, HEIGHT, DXGI_FORMAT_D32_FLOAT, D3D11_BIND_DEPTH_STENCIL, nullptr, depth);
     texture(SHADOW, SHADOW, DXGI_FORMAT_D32_FLOAT, D3D11_BIND_DEPTH_STENCIL, nullptr, shadow);
+    texture(SHADOW, SHADOW, DXGI_FORMAT_D32_FLOAT, D3D11_BIND_DEPTH_STENCIL, nullptr, tiny);
+    need(device->CreateDepthStencilView(tiny.Get(), nullptr, &tinyView), "view");
     texture(ATLAS_WIDTH, ATLAS_HEIGHT, DXGI_FORMAT_R32_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, nullptr, atlas);
     const D3D11_DEPTH_STENCIL_VIEW_DESC asDepth{DXGI_FORMAT_D32_FLOAT, D3D11_DSV_DIMENSION_TEXTURE2D, 0, {}};
     D3D11_SHADER_RESOURCE_VIEW_DESC asTexels{DXGI_FORMAT_R32_FLOAT, D3D11_SRV_DIMENSION_TEXTURE2D, {}};
@@ -192,10 +247,7 @@ void Side::make(IDXGIAdapter1* adapter) {
 }
 
 void Side::tell(UINT which) {
-    Constants now{};
-    for (int m = 0; m < 6; m++) for (int i = 0; i < 16; i++) now.turn[m][i] = (i % 5 ? 0.02f : 0.9f) + 0.001f * float((which * 7 + m * 3 + i) % 50);
-    for (int m = 0; m < 8; m++) for (int i = 0; i < 4; i++) now.move[m][i] = 0.01f * float((which * 3 + m * 5 + i) % 40);
-    now.which[0] = which;
+    const Constants now = about(which);
     D3D11_MAPPED_SUBRESOURCE place;
     need(context->Map(constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &place), "constants");
     memcpy(place.pData, &now, sizeof(now));
@@ -233,6 +285,48 @@ void Side::work(Part part) {
             context->DrawIndexed(SIDE * SIDE * 6, 0, 0);
         }
         context->OMSetRenderTargets(0, nullptr, nullptr);
+    } else if (part == PLAIN || part == TOLD) {
+        // Depth alone, as in shadows. Each draw is another square of the mesh, 8 pixels wide.
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(mesh.Get(), nullptr, 0);
+        context->PSSetShader(nullptr, nullptr, 0);
+        context->ClearDepthStencilView(tinyView.Get(), D3D11_CLEAR_DEPTH, 1, 0);
+        context->OMSetRenderTargets(0, nullptr, tinyView.Get());
+        see(SHADOW, SHADOW);
+        tell(0);
+        for (UINT i = 0; i < DRAWS; i++) {
+            if (part == TOLD && i) tell(i % 64);
+            context->DrawIndexed(6, i * 24, 0);
+        }
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+    } else if (part == HIDDEN) {
+        const auto from = [&](float near_, float far_) {
+            const D3D11_VIEWPORT area{0, 0, float(WIDTH), float(HEIGHT), near_, far_};
+            context->RSSetViewports(1, &area);
+        };
+        const float black[4]{};
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(mesh.Get(), nullptr, 0);
+        context->PSSetShader(nullptr, nullptr, 0);
+        context->ClearDepthStencilView(depthView.Get(), D3D11_CLEAR_DEPTH, 1, 0);
+        context->ClearRenderTargetView(seenView.Get(), black);
+        context->OMSetRenderTargets(0, nullptr, depthView.Get());
+        from(0, 0.4f);
+        tell(0);
+        context->DrawIndexed(SIDE * SIDE * 6, 0, 0);
+        context->OMSetDepthStencilState(asItIs.Get(), 0);
+        context->OMSetRenderTargetsAndUnorderedAccessViews(1, seenView.GetAddressOf(), depthView.Get(), 4, 1, finds[part].GetAddressOf(), nullptr);
+        context->PSSetShader(mark.Get(), nullptr, 0);
+        context->DrawIndexed(6, 0, 0);
+        context->PSSetShader(layers.Get(), nullptr, 0);
+        context->PSSetShaderResources(0, 1, big.GetAddressOf());
+        context->PSSetSamplers(0, 1, reader.GetAddressOf());
+        from(0.6f, 1);
+        for (UINT i = 0; i < COUNTS[part]; i++) context->DrawIndexed(SIDE * SIDE * 6, 0, 0);
+        from(0, 0.4f);
+        context->DrawIndexed(SIDE * SIDE * 6, 0, 0);
+        context->OMSetDepthStencilState(nullptr, 0);
+        context->OMSetRenderTargets(0, nullptr, nullptr);
     } else if (part == TEXTURES) {
         context->CSSetShader(picture.Get(), nullptr, 0);
         context->CSSetShaderResources(0, 1, big.GetAddressOf());
@@ -246,17 +340,37 @@ void Side::work(Part part) {
             context->CSSetShaderResources(0, 1, roomsOut[(i + 1) % 2].GetAddressOf());
             context->Dispatch(32, 32, 16);
         }
-    } else if (part == STEPS || part == WHOLE) {
+    } else if (part == GATHER) {
+        context->CSSetShader(prepare.Get(), nullptr, 0);
+        context->CSSetShaderResources(1, 1, everyonesOut.GetAddressOf());
+        context->CSSetUnorderedAccessViews(0, 1, readyIn.GetAddressOf(), nullptr);
+        context->Dispatch(STEPS_IN / 64, 1, 1);
+        context->CSSetShader(gather.Get(), nullptr, 0);
+        context->CSSetUnorderedAccessViews(0, 1, finds[part].GetAddressOf(), nullptr);
+        ID3D11ShaderResourceView* const from[] = {little[0].Get(), readyOut.Get()};
+        context->CSSetShaderResources(0, 2, from);
+        context->Dispatch(10, 8, 2 * STEPS_IN);
+    } else if (part == SAME) {
+        context->CSSetShader(step.Get(), nullptr, 0);
+        context->CSSetShaderResources(0, 1, little[0].GetAddressOf());
+        context->CSSetUnorderedAccessViews(0, 1, finds[part].GetAddressOf(), nullptr);
+        tell(0);
+        if (overlap) overlap->allow(1);
+        for (UINT i = 0; i < STEPS_IN; i++) context->Dispatch(10, 8, 2);
+        if (overlap) overlap->allow(0);
+    } else if (part == STEPS || part == WHOLE || part == FREE) {
         context->CSSetShader(step.Get(), nullptr, 0);
         context->CSSetShaderResources(0, 1, little[0].GetAddressOf());
         context->CSSetUnorderedAccessViews(0, 1, finds[part].GetAddressOf(), nullptr);
         // As much work in one step as in all of the small ones
+        if (part == FREE && overlap) overlap->allow(1);
         if (part == WHOLE) { tell(0); context->Dispatch(10, 8, 2 * STEPS_IN); }
         else for (UINT i = 0; i < STEPS_IN; i++) {
             tell(i);
             if (i % 8 == 7) context->CSSetShaderResources(0, 1, little[i / 8 % SETS].GetAddressOf());
             context->Dispatch(10, 8, 2);
         }
+        if (part == FREE && overlap) overlap->allow(0);
     } else {
         ID3D11ShaderResourceView* const from[] = {atlasOut.Get(), valuesOut.Get()};
         context->CSSetShader((part == NEAR_BY ? nearby : scattered).Get(), nullptr, 0);
@@ -379,7 +493,10 @@ void Pair::measure(IDXGIAdapter1* adapter) {
     compare("shadows", sides[0]->shadow.Get(), sides[1]->shadow.Get());
     compare("rooms", sides[0]->rooms[0].Get(), sides[1]->rooms[0].Get());
     // What is wrong in ATLAS shows in SCATTERED, which reads it all over.
-    for (int part : {TEXTURES, STEPS, WHOLE, NEAR_BY, SCATTERED}) compare(NAMES[part], sides[0]->found[part].Get(), sides[1]->found[part].Get());
+    compare("hidden", sides[0]->seen.Get(), sides[1]->seen.Get());
+    compare("told", sides[0]->tiny.Get(), sides[1]->tiny.Get());
+    compare("unordered", sides[0]->found[FREE].Get(), sides[0]->found[STEPS].Get());
+    for (int part : {TEXTURES, STEPS, WHOLE, FREE, GATHER, NEAR_BY, SCATTERED}) compare(NAMES[part], sides[0]->found[part].Get(), sides[1]->found[part].Get());
 }
 
 }  // namespace
