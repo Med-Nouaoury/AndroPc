@@ -11,7 +11,7 @@ python -I engine/native.py [dxvk] [vkd3d]     (after wine.py, which unpacks the 
 python -I engine/native.py test               (tests our own changes to DXVK on this PC's graphics card)
 Needs git, the Android NDK and its CMake package for ninja.
 """
-import hashlib, os, pathlib, re, shutil, subprocess, sys, urllib.request, zipfile
+import hashlib, os, pathlib, re, shutil, struct, subprocess, sys, urllib.request, zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 BUILD = HERE / "build/native"
@@ -173,6 +173,37 @@ def build(name, pc=False):
         print(f"{target.name}: {target.stat().st_size / 2**20:.1f} MB")
 
 
+def shaders(folder):
+    """In which order shaders are prepared, with the options that a phone gets."""
+    where = folder / "shaders"
+    shutil.rmtree(where, ignore_errors=True)
+    shutil.copytree(folder / "layer", where, ignore=shutil.ignore_patterns("*.exe", "*.log"))
+    run(BUILD / COMPILER / "bin/x86_64-w64-mingw32-g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-static", "-municode",
+        HERE / "native/shaders_test.cpp", "-o", where / "shaders_test.exe", "-ld3d11", "-ldxgi", "-ld3dcompiler", "-luuid")
+    environment = {**os.environ, "DXVK_CONFIG": "dxvk.trackPipelineLifetime = True; dxvk.numCompilerThreads = 5; dxvk.enableGraphicsPipelineLibrary = True",
+                   "DXVK_SHADER_CACHE_PATH": str(where), "DXVK_LOG_PATH": str(where), "DXVK_LOG_LEVEL": "info", "__GL_SHADER_DISK_CACHE": "0"}
+
+    def go(what):
+        done = subprocess.run([str(where / "shaders_test.exe"), what], cwd=where, env=environment, capture_output=True, text=True)
+        print(f"== order of shaders, {what}: {done.stdout.strip()}", flush=True)
+        return [float(x) for x in re.findall(r"[0-9.]+", done.stdout)]
+
+    playing, loading, *_ = go("play")
+    used = {entry[0] for entry in struct.iter_unpack("<QQ", next(where.glob("*.used")).read_bytes())}
+    # The driver has changed. Once the layer knows what was used, and once it does not.
+    late = []
+    for known in True, False:
+        for file in [*where.glob("*.ready"), *([] if known else where.glob("*.used"))]:
+            file.unlink()
+        go("again")
+        first = {entry[0] for entry in struct.iter_unpack("<QQ40x", next(where.glob("*.ready")).read_bytes()[36:])}
+        late.append(len(used - first))
+    print(f"of {len(used)} used shaders, {late[0]} were not among the first third, and {late[1]} without the list")
+    good = playing < loading / 2 and len(used) > 100 and late[0] == 0 and late[1] > len(used) / 3
+    print("PASSED" if good else "FAILED", flush=True)
+    return good
+
+
 def test():
     """Draws the same with and without our options, and with the DirectX of this PC."""
     objects, folder = build("dxvk", pc=True), BUILD / "test"
@@ -183,12 +214,14 @@ def test():
         (folder / "layer").mkdir(exist_ok=True)
         shutil.copy(objects / dll, folder / "layer")
         shutil.copy(folder / "textures_test.exe", folder / "layer")
+    if sys.argv[2:] == ["shaders"]:
+        sys.exit(0 if shaders(folder) else 1)
     # How much memory the layer takes that no texture is in, with the pieces of 0.8.3 and earlier and those of a phone now.
     for where, chunk in ((folder, ""), (folder / "layer", "64"), (folder / "layer", "16"), (folder / "layer", "8")):
         for what in ("walk", "write"):
             print(f"{'DXVK, pieces of ' + chunk + ' MB' if chunk else 'the DirectX of this PC'}, ", end="", flush=True)
             run(where / "textures_test.exe", "0", what, cwd=where, env={**os.environ, "PLAYCREST_CHUNK": chunk, "DXVK_LOG_PATH": "none"})
-    failed = False
+    failed = not shaders(folder)
     for where, limit in ((folder, 0), (folder / "layer", 0), (folder / "layer", 1024), (folder / "layer", 512)):
         environment = {**os.environ, "DXVK_CONFIG": f"d3d11.maxTextureSize = {limit}", "DXVK_LOG_PATH": str(where), "DXVK_LOG_LEVEL": "info"}
         print(f"== {'DXVK' if where != folder else 'the DirectX of this PC'}, limit {limit}", flush=True)

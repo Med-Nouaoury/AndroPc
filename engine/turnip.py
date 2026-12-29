@@ -98,7 +98,8 @@ CHANGES = [
     # registers. The driver also has the preamble fetch the descriptors, and DXVK finds each sampler by a number that comes with
     # the draw, for which the fetch takes such a register. So one sampler made the whole preamble a late one: in 203 of 295
     # compute shaders of a large game some reason did, in 53 only this. Now the texture is fetched ahead without its sampler.
-    # PLAYCREST_EARLY=0 is the old way, for the comparison on the phone (engine/gfxtest64/early.cpp). Kept shaders know the way.
+    # PLAYCREST_EARLY=0 is the old way. On a Galaxy S24 Ultra the new one was no faster (engine/gfxtest64/early.cpp), so leave it out
+    # when the driver changes for another reason. Any change makes every phone prepare all shaders of all games again.
     ("src/freedreno/ir3/ir3_nir_opt_preamble.c", "static unsigned\nget_preamble_offset(nir_def *def)", EARLY + "static unsigned\nget_preamble_offset(nir_def *def)"),
     ("src/freedreno/ir3/ir3_nir_opt_preamble.c", "         get_descriptors(instr, descs);\n\n         /* Bail unless we found",
      "         get_descriptors(instr, descs);\n         leave_sampler(descs);\n\n         /* Bail unless we found"),

@@ -634,10 +634,10 @@ index 28741ea..f6d26c1 100644
                   | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                   | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 diff --git a/src/dxvk/dxvk_device.cpp b/src/dxvk/dxvk_device.cpp
-index 0ac710c..c5b8730 100644
+index 0ac710c..c705f74 100644
 --- a/src/dxvk/dxvk_device.cpp
 +++ b/src/dxvk/dxvk_device.cpp
-@@ -39,6 +39,17 @@ namespace dxvk {
+@@ -39,6 +39,18 @@ namespace dxvk {
      if (env::getEnvVar("DXVK_SHADER_CACHE") != "0" && DxvkShader::getShaderDumpPath().empty())
        m_shaderCache = DxvkShaderCache::getInstance();
  
@@ -650,11 +650,45 @@ index 0ac710c..c5b8730 100644
 +      std::memcpy(driver.data() + 20u, &core.vendorID, sizeof(uint32_t));
 +      std::memcpy(driver.data() + 24u, &core.deviceID, sizeof(uint32_t));
 +      m_shaderCache->openPrepared(driver);
++      m_shaderCache->openUsed();
 +    }
 +
      logBindingModel();
    }
    
+@@ -570,6 +582,16 @@ namespace dxvk {
+   }
+ 
+ 
++  std::pair<uint64_t, uint64_t> DxvkDevice::getPicturesAndWork() {
++    std::lock_guard<sync::Spinlock> lock(m_statLock);
++
++    return std::make_pair(
++      m_statCounters.getCtr(DxvkStatCounter::QueuePresentCount),
++      m_statCounters.getCtr(DxvkStatCounter::CmdDrawCalls) +
++      m_statCounters.getCtr(DxvkStatCounter::CmdDispatchCalls));
++  }
++
++
+   uint32_t DxvkDevice::getCurrentFrameId() const {
+     return m_statCounters.getCtr(DxvkStatCounter::QueuePresentCount);
+   }
+diff --git a/src/dxvk/dxvk_device.h b/src/dxvk/dxvk_device.h
+index a394c83..bdd0412 100644
+--- a/src/dxvk/dxvk_device.h
++++ b/src/dxvk/dxvk_device.h
+@@ -554,6 +554,11 @@ namespace dxvk {
+      */
+     DxvkStatCounters getStatCounters();
+ 
++    /**
++     * \brief Playcrest: number of pictures so far, and of draws and calculations
++     */
++    std::pair<uint64_t, uint64_t> getPicturesAndWork();
++
+     /**
+      * \brief Queries memory statistics
+      *
 diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
 index 31c1164..3492006 100644
 --- a/src/dxvk/dxvk_memory.cpp
@@ -797,27 +831,153 @@ index a71a77f..9da6c26 100644
        const DxvkMemoryType&       type,
              bool                  mappable) const;
 diff --git a/src/dxvk/dxvk_pipemanager.cpp b/src/dxvk/dxvk_pipemanager.cpp
-index 39e3cf0..f672978 100644
+index 39e3cf0..1a484a0 100644
 --- a/src/dxvk/dxvk_pipemanager.cpp
 +++ b/src/dxvk/dxvk_pipemanager.cpp
-@@ -305,6 +305,12 @@ namespace dxvk {
+@@ -55,6 +55,8 @@ namespace dxvk {
+ 
+       for (uint32_t i = 0; i < m_buckets.size(); i++)
+         m_buckets[i].cond.notify_all();
++
++      m_restCond.notify_all();
+     }
+ 
+     for (auto& worker : m_workers)
+@@ -142,7 +144,13 @@ namespace dxvk {
+         bucket.cond.wait(lock, [this, maxPriorityIndex, &entry] {
+           // Attempt to fetch a work item from the
+           // highest-priority queue that is not empty
+-          for (uint32_t i = 0; i <= maxPriorityIndex; i++) {
++          // Playcrest: while somebody plays, first what makes the things in the
++          // picture faster to draw, then shaders that may never be needed.
++          bool playing = m_playing.load();
++
++          for (uint32_t n = 0; n <= maxPriorityIndex; n++) {
++            uint32_t i = playing && maxPriorityIndex == 2u && n ? 3u - n : n;
++
+             if (!m_buckets[i].queue.empty()) {
+               entry = m_buckets[i].queue.front();
+               m_buckets[i].queue.pop();
+@@ -162,7 +170,11 @@ namespace dxvk {
+       }
+ 
+       if (entry.pipelineLibrary) {
++        auto start = dxvk::high_resolution_clock::now();
+         entry.pipelineLibrary->compilePipeline();
++
++        if (maxPriority != DxvkPipelinePriority::High)
++          rest(dxvk::high_resolution_clock::now() - start);
+       } else if (entry.graphicsPipeline) {
+         entry.graphicsPipeline->compilePipeline(entry.graphicsState);
+         entry.graphicsPipeline->releasePipeline();
+@@ -173,6 +185,48 @@ namespace dxvk {
+   }
+ 
+ 
++  bool DxvkPipelineWorkers::isPlaying() {
++    std::lock_guard lock(m_playLock);
++
++    auto now = dxvk::high_resolution_clock::now();
++    double seconds = std::chrono::duration<double>(now - m_playTime).count();
++
++    if (seconds >= 1.0) {
++      auto counters = m_device->getPicturesAndWork();
++      uint64_t pictures = counters.first - m_playCounters.first;
++      uint64_t work = counters.second - m_playCounters.second;
++
++      // Menus and loading screens have pictures as well, but with little in them.
++      m_playing = pictures >= 5.0 * seconds && work >= 300u * pictures;
++      m_playCounters = counters;
++      m_playTime = now;
++    }
++
++    return m_playing.load();
++  }
++
++
++  // Playcrest: a large game brings 25000 shaders, and draws with a tenth of them.
++  // Preparing them all keeps two cores of a phone busy for ten minutes after the
++  // driver has changed. That heat makes the graphics chip slower, so while somebody
++  // plays, the threads only do this for a sixth of the time. Shaders that are needed
++  // have a higher priority and threads of their own.
++  void DxvkPipelineWorkers::rest(dxvk::high_resolution_clock::duration worked) {
++    auto left = std::min<dxvk::high_resolution_clock::duration>(worked * 5, std::chrono::seconds(1));
++
++    while (left >= std::chrono::milliseconds(1) && isPlaying()) {
++      auto part = std::min<dxvk::high_resolution_clock::duration>(left, std::chrono::milliseconds(200));
++
++      std::unique_lock lock(m_lock);
++
++      if (m_restCond.wait_for(lock, part, [this] { return !m_workersRunning; }))
++        return;
++
++      left -= part;
++    }
++  }
++
++
+   DxvkPipelineManager::DxvkPipelineManager(
+           DxvkDevice*         device)
+   : m_device    (device),
+@@ -305,7 +359,16 @@ namespace dxvk {
      key.addShader(shader);
  
      auto library = createShaderPipelineLibrary(key);
+-    m_workers.compilePipelineLibrary(library, DxvkPipelinePriority::Normal);
 +
 +    // Playcrest: a large game has ten thousand shaders. Without this, every
 +    // start loads all of them from the driver's cache only to free them.
 +    if (library->skipFirstCompile())
 +      return;
 +
-     m_workers.compilePipelineLibrary(library, DxvkPipelinePriority::Normal);
++    // Playcrest: what was drawn with before comes first, while the game still loads
++    m_workers.compilePipelineLibrary(library, shader->wasUsed()
++      ? DxvkPipelinePriority::High
++      : DxvkPipelinePriority::Normal);
    }
  
+ 
+diff --git a/src/dxvk/dxvk_pipemanager.h b/src/dxvk/dxvk_pipemanager.h
+index 1543df7..f5396d4 100644
+--- a/src/dxvk/dxvk_pipemanager.h
++++ b/src/dxvk/dxvk_pipemanager.h
+@@ -139,6 +139,18 @@ namespace dxvk {
+     std::array<PipelineBucket, 3>     m_buckets;
+ 
+     bool                              m_workersRunning = false;
++
++    // Playcrest: see isPlaying and rest
++    dxvk::condition_variable          m_restCond;
++    std::atomic<bool>                 m_playing = { false };
++    dxvk::mutex                       m_playLock;
++    dxvk::high_resolution_clock::time_point m_playTime = dxvk::high_resolution_clock::now();
++    std::pair<uint64_t, uint64_t>     m_playCounters = { };
++
++    bool isPlaying();
++
++    void rest(dxvk::high_resolution_clock::duration worked);
++
+     std::vector<dxvk::thread>         m_workers;
+ 
+     void notifyWorkers(DxvkPipelinePriority priority);
 diff --git a/src/dxvk/dxvk_shader.cpp b/src/dxvk/dxvk_shader.cpp
-index a375b65..6b003b7 100644
+index a375b65..d70f0ba 100644
 --- a/src/dxvk/dxvk_shader.cpp
 +++ b/src/dxvk/dxvk_shader.cpp
-@@ -225,6 +225,36 @@ namespace dxvk {
+@@ -214,6 +214,12 @@ namespace dxvk {
+   DxvkShaderPipelineLibraryHandle DxvkShaderPipelineLibrary::acquirePipelineHandle() {
+     std::lock_guard lock(m_mutex);
+ 
++    // Playcrest: the next start prepares these shaders first
++    if (!std::exchange(m_notedUse, true)) {
++      for (uint32_t i = 0; i < m_shaders.getShaderCount(); i++)
++        m_shaders.getShader(i)->noteUsed();
++    }
++
+     if (m_device->mustTrackPipelineLifetime())
+       m_useCount += 1;
+ 
+@@ -225,6 +231,36 @@ namespace dxvk {
    }
  
  
@@ -854,7 +1014,7 @@ index a375b65..6b003b7 100644
    void DxvkShaderPipelineLibrary::releasePipelineHandle() {
      if (m_device->mustTrackPipelineLifetime()) {
        std::lock_guard lock(m_mutex);
-@@ -298,6 +328,9 @@ namespace dxvk {
+@@ -298,6 +334,9 @@ namespace dxvk {
      if (compiledBefore && canUsePipelineCacheControl())
        pipeline = this->compileShaderPipeline(VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
  
@@ -864,7 +1024,7 @@ index a375b65..6b003b7 100644
      if (!pipeline.handle)
        pipeline = this->compileShaderPipeline(0);
  
-@@ -305,6 +338,16 @@ namespace dxvk {
+@@ -305,6 +344,16 @@ namespace dxvk {
      if (!pipeline.handle)
        return { VK_NULL_HANDLE, 0 };
  
@@ -882,10 +1042,10 @@ index a375b65..6b003b7 100644
    }
  
 diff --git a/src/dxvk/dxvk_shader.h b/src/dxvk/dxvk_shader.h
-index c3628ba..f64d12d 100644
+index c3628ba..be9fb3a 100644
 --- a/src/dxvk/dxvk_shader.h
 +++ b/src/dxvk/dxvk_shader.h
-@@ -326,6 +326,25 @@ namespace dxvk {
+@@ -326,6 +326,35 @@ namespace dxvk {
        const DxvkShaderBindingMap*       bindings,
        const DxvkShaderLinkage*          linkage) = 0;
  
@@ -908,10 +1068,20 @@ index c3628ba..f64d12d 100644
 +     */
 +    virtual void noteMissing() { }
 +
++    /**
++     * \brief Playcrest: tells that something is drawn with this shader
++     */
++    virtual void noteUsed() { }
++
++    /**
++     * \brief Playcrest: whether that was so in this or an earlier start
++     */
++    virtual bool wasUsed() { return false; }
++
      /**
       * \brief Dumps SPIR-V shader
       * 
-@@ -661,6 +680,16 @@ namespace dxvk {
+@@ -661,6 +690,16 @@ namespace dxvk {
       */
      void compilePipeline();
  
@@ -928,19 +1098,20 @@ index c3628ba..f64d12d 100644
    private:
  
      DxvkDevice*                     m_device = nullptr;
-@@ -673,6 +702,7 @@ namespace dxvk {
+@@ -673,6 +712,8 @@ namespace dxvk {
      dxvk::mutex                     m_mutex;
      uint32_t                        m_useCount      = 0u;
      bool                            m_compiledOnce  = false;
 +    bool                            m_skippedOnce   = false;
++    bool                            m_notedUse      = false;
  
      std::optional<DxvkShaderPipelineLibraryHandle> m_pipeline;
  
 diff --git a/src/dxvk/dxvk_shader_cache.cpp b/src/dxvk/dxvk_shader_cache.cpp
-index 7d5ff3c..45a63b0 100644
+index 7d5ff3c..ab3a4da 100644
 --- a/src/dxvk/dxvk_shader_cache.cpp
 +++ b/src/dxvk/dxvk_shader_cache.cpp
-@@ -57,16 +57,141 @@ namespace dxvk {
+@@ -57,16 +57,208 @@ namespace dxvk {
      auto shader = loadCachedShaderLocked(entry->first, entry->second);
  
      if (!shader) {
@@ -953,17 +1124,17 @@ index 7d5ff3c..45a63b0 100644
 +    return shader;
 +  }
 +
-+
-+  std::shared_ptr<const std::vector<uint8_t>> DxvkShaderCache::readIr(const DxvkStoredIr& stored) {
-+    auto data = std::make_shared<std::vector<uint8_t>>(stored.size);
-+    bool status = false;
  
 -      m_lut.clear();
 -      if (!openWriteOnlyLocked())
 -        Logger::warn(str::format("Failed to re-initialize shader cache ", name));
-+    ensureStatus(Status::OpenWriteOnly);
++  std::shared_ptr<const std::vector<uint8_t>> DxvkShaderCache::readIr(const DxvkStoredIr& stored) {
++    auto data = std::make_shared<std::vector<uint8_t>>(stored.size);
++    bool status = false;
  
 -      m_status.store(Status::OpenWriteOnly);
++    ensureStatus(Status::OpenWriteOnly);
++
 +    { std::unique_lock lock(m_fileMutex);
 +      status = stored.size && m_binFile.read(stored.offset, stored.size, data->data());
      }
@@ -1084,10 +1255,77 @@ index 7d5ff3c..45a63b0 100644
 +      Logger::warn("The driver does not have the shaders that were prepared before.");
 +      restartPreparedLocked();
 +    }
++  }
++
++
++  void DxvkShaderCache::openUsed() {
++    if (m_filePaths.directory.empty() || m_filePaths.binFile.empty())
++      return;
++
++    std::lock_guard lock(m_preparedMutex);
++
++    if (m_usedFile)
++      return;
++
++    openUsedLocked(false);
++
++    // Only an existing file can be opened like that
++    if (!m_usedFile)
++      openUsedLocked(true);
++
++    size_t size = m_usedFile ? m_usedFile.size() : 0u;
++    std::vector<Used> entries(size / sizeof(Used));
++
++    // A part at the end is what was written when Android ended the game.
++    if (size % sizeof(Used) || (size && !m_usedFile.read(0u, size, entries.data()))) {
++      openUsedLocked(true);
++      return;
++    }
++
++    for (const auto& e : entries)
++      m_used.insert_or_assign(e.offset, e.checksum);
++
++    Logger::info(str::format("Used before: ", m_used.size(), " shaders"));
++  }
++
++
++  void DxvkShaderCache::openUsedLocked(bool restart) {
++    auto flags = util::FileFlags(util::FileFlag::AllowRead, util::FileFlag::AllowWrite, util::FileFlag::Exclusive);
++
++    if (restart)
++      flags = util::FileFlags(util::FileFlag::AllowRead, util::FileFlag::AllowWrite, util::FileFlag::Truncate, util::FileFlag::Exclusive);
++
++    m_used.clear();
++    m_usedFile.open(m_filePaths.directory + env::PlatformDirSlash + m_filePaths.binFile + ".used", flags);
++  }
++
++
++  void DxvkShaderCache::addUsed(const DxvkStoredIr& stored) {
++    std::lock_guard lock(m_preparedMutex);
++
++    Used entry = { };
++    entry.offset = stored.offset;
++    entry.checksum = stored.checksum;
++
++    auto known = m_used.find(entry.offset);
++
++    if (!m_usedFile || (known != m_used.end() && known->second == entry.checksum))
++      return;
++
++    m_used.insert_or_assign(entry.offset, entry.checksum);
++    m_usedFile.append(sizeof(entry), &entry);
++  }
++
++
++  bool DxvkShaderCache::findUsed(const DxvkStoredIr& stored) {
++    std::lock_guard lock(m_preparedMutex);
++
++    auto known = m_used.find(stored.offset);
++    return known != m_used.end() && known->second == stored.checksum;
    }
  
  
-@@ -83,8 +208,11 @@ namespace dxvk {
+@@ -83,8 +275,11 @@ namespace dxvk {
        m_writeQueue.push(std::move(shader));
        m_writeCond.notify_one();
  
@@ -1100,7 +1338,7 @@ index 7d5ff3c..45a63b0 100644
      }
    }
  
-@@ -156,7 +284,15 @@ namespace dxvk {
+@@ -156,7 +351,18 @@ namespace dxvk {
      // Didn't have a lot of success so far, nuke the files and retry.
      auto path = m_filePaths.directory + env::PlatformDirSlash;
  
@@ -1108,6 +1346,9 @@ index 7d5ff3c..45a63b0 100644
 +
 +      if (m_preparedFile)
 +        restartPreparedLocked();
++
++      if (m_usedFile)
++        openUsedLocked(true);
 +    }
 +
 +    // Playcrest: also for reading, because shaders get their IR from here
@@ -1116,7 +1357,7 @@ index 7d5ff3c..45a63b0 100644
        util::FileFlag::AllowWrite,
        util::FileFlag::Truncate,
        util::FileFlag::Exclusive);
-@@ -198,12 +334,31 @@ namespace dxvk {
+@@ -198,12 +404,31 @@ namespace dxvk {
    }
  
  
@@ -1148,7 +1389,7 @@ index 7d5ff3c..45a63b0 100644
      if (!readBytes(m_lutFile, header.magic.data(), offset, header.magic.size())
       || !readString(m_lutFile, offset, header.versionString)) {
        Logger::warn("Failed to parse cache file header.");
-@@ -220,14 +375,24 @@ namespace dxvk {
+@@ -220,14 +445,24 @@ namespace dxvk {
        LutKey k;
        LutEntry e;
  
@@ -1175,7 +1416,7 @@ index 7d5ff3c..45a63b0 100644
      auto cacheSize = m_binFile.size();;
  
      std::stringstream message;
-@@ -273,19 +438,9 @@ namespace dxvk {
+@@ -273,19 +508,9 @@ namespace dxvk {
  
  
    Rc<DxvkIrShader> DxvkShaderCache::loadCachedShaderLocked(const LutKey& key, const LutEntry& entry) {
@@ -1198,7 +1439,7 @@ index 7d5ff3c..45a63b0 100644
  
      DxvkShaderMetadata metadata;
  
-@@ -301,7 +456,12 @@ namespace dxvk {
+@@ -301,7 +526,12 @@ namespace dxvk {
        return nullptr;
      }
  
@@ -1212,7 +1453,7 @@ index 7d5ff3c..45a63b0 100644
    }
  
  
-@@ -315,10 +475,16 @@ namespace dxvk {
+@@ -315,10 +545,16 @@ namespace dxvk {
    bool DxvkShaderCache::writeShaderToCache(DxvkIrShader& shader) {
      auto entry = writeShaderBinary(m_binFile, shader);
  
@@ -1231,7 +1472,7 @@ index 7d5ff3c..45a63b0 100644
    }
  
  
-@@ -489,6 +655,8 @@ namespace dxvk {
+@@ -489,6 +725,8 @@ namespace dxvk {
        auto entry = std::move(m_writeQueue.front());
        m_writeQueue.pop();
  
@@ -1240,7 +1481,7 @@ index 7d5ff3c..45a63b0 100644
        lock.unlock();
  
        stop = !entry;
-@@ -496,7 +664,8 @@ namespace dxvk {
+@@ -496,7 +734,8 @@ namespace dxvk {
  
        if (entry) {
          localQueue.push_back(std::move(entry));
@@ -1250,7 +1491,7 @@ index 7d5ff3c..45a63b0 100644
        }
  
        if (drain) {
-@@ -510,10 +679,9 @@ namespace dxvk {
+@@ -510,10 +749,9 @@ namespace dxvk {
            }
          }
  
@@ -1263,7 +1504,7 @@ index 7d5ff3c..45a63b0 100644
        }
      }
    }
-@@ -585,7 +753,9 @@ namespace dxvk {
+@@ -585,7 +823,9 @@ namespace dxvk {
  
  
    std::optional<DxvkShaderCache::LutEntry> DxvkShaderCache::writeShaderBinary(util::File& stream, DxvkIrShader& shader) {
@@ -1275,7 +1516,7 @@ index 7d5ff3c..45a63b0 100644
      LutEntry entry = { };
      entry.offset = stream.size();
 diff --git a/src/dxvk/dxvk_shader_cache.h b/src/dxvk/dxvk_shader_cache.h
-index 2392dda..0edf70b 100644
+index 2392dda..313ba01 100644
 --- a/src/dxvk/dxvk_shader_cache.h
 +++ b/src/dxvk/dxvk_shader_cache.h
 @@ -1,6 +1,7 @@
@@ -1286,7 +1527,7 @@ index 2392dda..0edf70b 100644
  #include <optional>
  #include <string>
  #include <queue>
-@@ -66,6 +67,26 @@ namespace dxvk {
+@@ -66,6 +67,38 @@ namespace dxvk {
       */
      void addShader(Rc<DxvkIrShader> shader);
  
@@ -1310,10 +1551,22 @@ index 2392dda..0edf70b 100644
 +
 +    void missPrepared();
 +
++    /**
++     * \brief Playcrest: opens the list of shaders that something was drawn with
++     *
++     * Large games have ten times as many as they use. When the driver
++     * changes, these are the ones that are prepared again at once.
++     */
++    void openUsed();
++
++    void addUsed(const DxvkStoredIr& stored);
++
++    bool findUsed(const DxvkStoredIr& stored);
++
      /**
       * \brief Determines cache file path based on current environment and executable
       * \returns File paths and file names for cache files
-@@ -135,6 +156,27 @@ namespace dxvk {
+@@ -135,6 +168,37 @@ namespace dxvk {
  
      dxvk::thread                  m_writer;
  
@@ -1336,12 +1589,22 @@ index 2392dda..0edf70b 100644
 +
 +    void restartPreparedLocked();
 +
++    struct Used {
++      uint64_t offset = 0u;
++      uint64_t checksum = 0u;
++    };
++
++    util::File                    m_usedFile;
++    std::unordered_map<uint64_t, uint64_t> m_used;
++
++    void openUsedLocked(bool restart);
++
 +    void dropLutLocked();
 +
      DxvkShaderCache();
  
      bool ensureStatus(Status status);
-@@ -149,6 +191,8 @@ namespace dxvk {
+@@ -149,6 +213,8 @@ namespace dxvk {
  
      bool parseLut();
  
@@ -1351,7 +1614,7 @@ index 2392dda..0edf70b 100644
  
      bool writeShaderLutEntry(DxvkIrShader& shader, const LutEntry& entry);
 diff --git a/src/dxvk/dxvk_shader_ir.cpp b/src/dxvk/dxvk_shader_ir.cpp
-index 853806d..c2382c6 100644
+index 853806d..552a025 100644
 --- a/src/dxvk/dxvk_shader_ir.cpp
 +++ b/src/dxvk/dxvk_shader_ir.cpp
 @@ -5,6 +5,7 @@
@@ -1375,7 +1638,7 @@ index 853806d..c2382c6 100644
      m_convertedIr (true),
      m_metadata    (std::move(metadata)) {
  
-@@ -2170,10 +2171,63 @@ namespace dxvk {
+@@ -2170,10 +2171,83 @@ namespace dxvk {
    }
  
  
@@ -1415,6 +1678,9 @@ index 853806d..c2382c6 100644
 +
 +    if (m_prepared.identifierSize)
 +      cache.addPrepared(m_stored, m_prepared);
++
++    if (m_used)
++      cache.addUsed(m_stored);
 +  }
 +
 +
@@ -1438,10 +1704,27 @@ index 853806d..c2382c6 100644
 +
 +  void DxvkIrShader::noteMissing() {
 +    DxvkShaderCache::getInstance()->missPrepared();
++  }
++
++
++  void DxvkIrShader::noteUsed() {
++    std::lock_guard lock(m_irMutex);
++
++    // If the file does not have the shader yet, setStored goes on from here
++    m_used = true;
++
++    if (m_stored.size)
++      DxvkShaderCache::getInstance()->addUsed(m_stored);
++  }
++
++
++  bool DxvkIrShader::wasUsed() {
++    std::lock_guard lock(m_irMutex);
++    return m_used || (m_stored.size && DxvkShaderCache::getInstance()->findUsed(m_stored));
    }
  
  
-@@ -2298,12 +2352,15 @@ namespace dxvk {
+@@ -2298,12 +2372,15 @@ namespace dxvk {
      std::vector<uint8_t> data(serializer.computeSerializedSize());
      serializer.serialize(data.data(), data.size());
  
@@ -1460,7 +1743,7 @@ index 853806d..c2382c6 100644
      if (!deserializer.deserialize(builder))
        throw DxvkError("Failed to deserialize shader");
 diff --git a/src/dxvk/dxvk_shader_ir.h b/src/dxvk/dxvk_shader_ir.h
-index a97992f..a811e26 100644
+index a97992f..bdb545e 100644
 --- a/src/dxvk/dxvk_shader_ir.h
 +++ b/src/dxvk/dxvk_shader_ir.h
 @@ -1,6 +1,7 @@
@@ -1499,7 +1782,7 @@ index a97992f..a811e26 100644
  
      ~DxvkIrShader();
  
-@@ -171,7 +184,18 @@ namespace dxvk {
+@@ -171,7 +184,22 @@ namespace dxvk {
      /**
       * \brief Queries serialized IR
       */
@@ -1516,10 +1799,14 @@ index a97992f..a811e26 100644
 +    bool wasPrepared(VkShaderModuleIdentifierEXT& identifier);
 +
 +    void noteMissing();
++
++    void noteUsed();
++
++    bool wasUsed();
  
      /**
       * \brief Retrieves debug name for this shader
-@@ -189,7 +213,13 @@ namespace dxvk {
+@@ -189,7 +217,14 @@ namespace dxvk {
  
      dxvk::mutex                   m_mutex;
  
@@ -1530,11 +1817,12 @@ index a97992f..a811e26 100644
 +    std::shared_ptr<const std::vector<uint8_t>> m_ir;
 +    DxvkStoredIr                  m_stored = { };
 +    VkShaderModuleIdentifierEXT   m_prepared = { VK_STRUCTURE_TYPE_SHADER_MODULE_IDENTIFIER_EXT };
++    bool                          m_used = false;
 +
      std::atomic<bool>             m_convertedIr = { false };
  
      DxvkShaderMetadata            m_metadata = { };
-@@ -202,6 +232,8 @@ namespace dxvk {
+@@ -202,6 +237,8 @@ namespace dxvk {
  
      void deserializeIr(dxbc_spv::ir::Builder& builder) const;
  
