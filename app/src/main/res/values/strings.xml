@@ -190,8 +190,8 @@
     <string name="rows_auto">Balanced, and fewer pixels for games that ran slowly</string>
     <string name="smooth">Smooth motion</string>
     <string name="smooth_about">The app adds one picture between every two of the game, so movement looks smoother. The game itself does not get faster, and reacts a little later.</string>
-    <string name="steady">Steady 30</string>
-    <string name="steady_about">When a game keeps falling below 30, the app holds it at 30 while you play. If that is not enough, it tries lighter shading for half a minute and keeps it only when it helps.</string>
+    <string name="steady">Steady speed</string>
+    <string name="steady_about">When a game keeps falling below 40, the app holds it at 40 while you play, or at 30 when 40 is too much. If that is not enough, it tries lighter shading for half a minute and keeps it only when it helps.</string>
     <string name="sharp">Clear edges</string>
     <string name="sharp_about">Draws a smaller picture larger with sharper edges. Best with 720 or 800 rows of pixels.</string>
     <string name="rows_600">Fastest, clearly softer</string>

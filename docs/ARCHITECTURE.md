@@ -241,7 +241,7 @@ The goal for God of War on the Galaxy S24 Ultra is 40 real pictures a second for
 | Turns for a picture | Clock | Pictures |
 |---|---|---|
 | 27.1 million, as with 0.8.8 | 637 MHz, as then | 23.5 |
-| 27.1 million | 1000 MHz, the most the chip can do | 37 |
+| 27.1 million | 1000 MHz, the most the chip can do | 37, which was wrong: about 30, see "What 0.9.0 showed" |
 | 16 million, 41% less work | 637 MHz | 40 |
 | 17 million, 37% less work | 680 MHz | 40 |
 
@@ -266,6 +266,31 @@ Mesa's makers found on a relative of this chip that 128 at a time pays for 32-bi
 | Both, with a slightly cooler chip | 27 to 31 pictures in the heavy places |
 
 So 40 is not yet in sight from what is known. If the session shows that joining pays, shapes and shadows are next, which take about 41% of a picture.
+
+**What 0.9.0 showed.** Nothing gained: 22 pictures on average in 687 seconds, 87% of them below 28, against 23.3 with 0.8.8 and 22 with 0.8.5. The phone's own test before that session gave the reasons, as new time over old:
+
+| Change of 0.9.0 | Measured on the phone | What happened to it |
+|---|---|---|
+| Joining light groups | Rooms 0.89, one large step 0.80, small steps 0.96, small textures 1.02 | Faster, but refused by the app because of a fault in the test, see below |
+| Joining heavy groups, which was meant for the fog | 1.13 | Slower, rightly refused, taken out of use in 0.9.1 |
+| Telling the chip only what changed | Steps 1.00, draws 1.00 | No gain, removed in 0.9.1 |
+| Memory out of the processor's caches | No clear difference | Asked again in 0.9.1 with a sharper test |
+
+So in play the driver did what 0.8.9 did, and the first session with a new driver prepares all shaders again (7151 of 25067 were ready at its end, `kept 0` as expected).
+
+The fault: one part of the test wrote 128 results to each place, so the last one won, and that depends on the order. Both ways were right and the app read a difference. The test was also too weak in another way. Two devices that do the same in the same way differed by 4 to 8%, because their memory lies elsewhere. 0.9.1 measures twice, the second time with the other way first, and keeps a new way only if it is faster both times and by 1.5% on average.
+
+**What a picture waits for.** The recorded sessions, taken together, show how the time for a picture follows the chip's clock: 63% of it does (95% sure: 52 to 75%), 37% does not. That part, 13 to 16 ms of a picture, is most probably waiting for memory. The fog agrees: 384 small steps take about 6 ms, and more points in a step hardly cost more. Two things follow. At its full 1000 MHz the chip would draw about 30 pictures here, not 37. And 25 ms for a picture leave only 9 for everything else as long as the waiting stays. Neither a cooler phone nor fewer instructions are enough: the waiting has to shrink.
+
+Shares of the recorded picture (39.4 ms): calculations 20.7, the main pass 6.7, shadows 6.2, other passes 3.4, pauses between two pieces of work 1.1, and the rest small passes. Smooth motion adds about 4%. The pauses and the smooth motion are the engine's own, together 7%. The rest is work that the game asks for, made longer by heat and memory. How much shorter another driver would make it is not known: the phone's own one did not run the test.
+
+**The hold at 30** is a choice of the app, not a fault, and not what makes the heavy scenes slow. Counted from the recordings, it cost 0.1 pictures on average with 0.8.5, 0.7 with 0.8.8, and at most 2.5 with 0.8.7. But it was only lifted for games that could almost do 60, so a game able to do 45 would have stayed at 30. Since 0.9.1 the conductor first holds at 40, then at 30, and goes back as soon as the chip has time left. It now counts the clock as well, because a chip with little to do slows down and looks busy.
+
+**Pages of 2 MB (0.9.1).** Before the chip reads or writes, it looks up where a page of memory really lies, and it remembers only the last ones. Its tables know pages of 4 KB, 2 MB and 1 GB. The kernel driver that hands out graphics memory takes it in pieces of at most 1 MB (read in the published source for this chip's generation, not Samsung's own), so all of a game's memory ends up in pages of 4 KB: the shadows of God of War alone in 33,000 of them. Android has another store, `/dev/dma_heap/system`, made for cameras and videos, which hands out pieces of 2 MB while there are any. Apps may use it, and the driver already did for memory it shares. Since 0.9.1 memory that only the chip uses, from 2 MB on, comes from there.
+
+Whether that shortens the waiting is **not known**. It is the only cause found so far that would explain a part of this size and concerns every game. In the small ARM machine the driver took the right memory, gave all of it back, and went on in the usual way when the store was empty, the kernel refused, or the address did not fit. There is no chip in it, so no time. `gfxtest64.exe pace` has three new parts for the phone: shadows of 8192x4096, and reading 256 MB in neighbouring and in scattered places, where each answer tells where to look next. If the phone does not find it faster twice, games do not use it.
+
+`tools/visit.py` can now let the app run these tests, about a minute, without a game. So the next step is decided by the phone's numbers, before anybody plays.
 
 Ideas are kept only with a result. Each has a test, and a point at which it is dropped:
 

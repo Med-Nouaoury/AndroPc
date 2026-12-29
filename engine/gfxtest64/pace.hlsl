@@ -24,28 +24,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float4 v = texels.Load(uint3((id.xy + id.z * 5 + which.x) & 63, 0)) * 0.5 + saturate(prepare()) * 0.5;
     [loop] for (uint i = 0; i < 40; i++) v = frac(v.yzwx * 1.37 + v * 0.61 + 0.013 * (id.z & 7));
     const uint4 n = uint4(v * 15 + 0.5);
-    found[(which.x % 64) * 10240 + (id.z * 1280 + id.y * 40 + id.x) % 10240] = n.x | n.y << 8 | n.z << 16 | n.w << 24;
-}
-#elif defined(FOG)  // a step with much in hand at once, and that knows its group: a wrong place anywhere changes the result
-Texture2D<float4> texels : register(t0);
-RWStructuredBuffer<uint> found : register(u0);
-
-[numthreads(4, 4, 4)]
-void main(uint3 id : SV_DispatchThreadID, uint3 inside : SV_GroupThreadID, uint3 group : SV_GroupID, uint number : SV_GroupIndex) {
-    const float4 start = saturate(prepare()) * 0.25;
-    float4 v[7];
-    [unroll] for (uint k = 0; k < 7; k++) v[k] = texels.Load(uint3((id.xy + inside.yz * k + group.xz * 3 + id.z + which.x) & 63, 0)) * 0.75 + start;
-    [loop] for (uint i = 0; i < 24; i++) {
-        const float4 first = v[0];
-        [unroll] for (uint n = 0; n < 6; n++) v[n] = frac(v[n + 1].yzwx * 1.37 + v[n] * 0.61 + 0.013 * (number & 7));
-        v[6] = frac(first.wxyz * 1.21 + v[6] * 0.53 + 0.017 * (group.x & 7));
-        // Now and then something from far away, as light in fog is looked up
-        if (i % 8 == 7) v[i / 8] = lerp(v[i / 8], texels.Load(uint3(uint2(v[3].xy * 255 + 0.5) & 63, 0)), 0.5);
-    }
-    float4 sum = 0;
-    [unroll] for (uint m = 0; m < 7; m++) sum += v[m] * (m + 1) / 28;
-    const uint4 n = uint4(sum * 15 + 0.5);
-    found[(which.x % 64) * 10240 + (id.z * 1280 + id.y * 40 + id.x) % 10240] = n.x | n.y << 4 | n.z << 8 | n.w << 12 | number << 16 | (group.x * 7 + group.y * 3 + group.z) << 24;
+    found[which.x * 10240 + id.z * 1280 + id.y * 40 + id.x] = n.x | n.y << 8 | n.z << 16 | n.w << 24;
 }
 #elif defined(PICTURE)  // reads a large picture all over
 Texture2D<float4> texels : register(t0);
@@ -87,17 +66,34 @@ Out main(float4 at : SV_Position, float2 where : TEXCOORD) {
     result.d = float4(which.x / 32.0, texel.xy, 1);
     return result;
 }
-#elif defined(CORNERS)  // squares of 8 pixels, 64 in a row
-float4 main(uint n : SV_VertexID) : SV_Position {
-    const float2 corner = float2(n & 1, n >> 1) + float2(which.x % 64, which.x / 64 % 64);
-    return float4(corner.x / 32 - 1, 1 - corner.y / 32, 0.5, 1);
-}
-#else  // a small thing, with a texture of its own
-Texture2D<float4> texels : register(t0);
-Texture2D<float4> others : register(t1);
+#elif defined(FILL)  // makes a large list without any order
+RWStructuredBuffer<uint> values : register(u0);
 
-float4 main(float4 at : SV_Position) : SV_Target {
-    const uint2 place = uint2(at.xy) + which.x & 63;
-    return texels.Load(uint3(place, 0)) * 0.4 + others.Load(uint3(place.yx, 0)) * 0.3 + saturate(prepare()) * 0.3;
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint n = id.y * 32768 + id.x;
+    values[n] = (n ^ 0x5bd1e995) * 1664525 + (n >> 7) * 1013904223;
+}
+#else  // reads the large list and the large shadows. Each answer is where to look next, so the chip can only wait for it
+Texture2D<float> shadows : register(t0);
+StructuredBuffer<uint> values : register(t1);
+RWStructuredBuffer<uint> found : register(u0);
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID) {
+#if defined(NEAR)  // neighbours look in the same neighbourhood, as for light and shadows
+    const uint start = ((group.y * 64 + group.x) * 1664525 + 1013904223) * 2654435769u, reach = 0xff;
+#else
+    const uint start = 0, reach = 0xffffffff;
+#endif
+    uint at = (id.y * 512 + id.x) * 2654435769u + 12345, sum = 0;
+    [loop] for (uint i = 0; i < 12; i++) {
+        const uint place = start + (at & reach);
+        const uint value = values[(place * 61 + (at >> 24 & 7)) & 0x1ffffff];
+        const float depth = shadows.Load(uint3((start >> 8) + (value & reach) & 8191, (start >> 19) + (value >> 13 & reach) & 4095, 0));
+        sum += uint(depth * 4095 + 0.5);
+        at = value ^ sum * 2654435769u;
+    }
+    found[id.y * 512 + id.x] = at ^ sum;
 }
 #endif

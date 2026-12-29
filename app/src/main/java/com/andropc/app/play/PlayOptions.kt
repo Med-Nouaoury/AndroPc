@@ -68,7 +68,7 @@ data class PlayOptions(
     val shape: PictureShape = PictureShape.FULL,
     /** The most pictures per second. A light scene that ran faster would only heat the phone for the next heavy one. */
     val speedLimit: Int = 60,
-    /** Let the app hold a heavy game at [STEADY] pictures per second, or shade it less finely, while it runs. See [Conductor]. */
+    /** Let the app hold a heavy game at [GOOD] or [STEADY] pictures per second, or shade it less finely, while it runs. See [Conductor]. */
     val steady: Boolean = true,
     /** Show one more picture between every two of the game, made by the app, while the screen has time for them. */
     val smooth: Boolean = true,
@@ -128,12 +128,15 @@ data class PlayOptions(
         }
     }
 
-    /** How often the phone's screen should change, so that every picture stays equally long, also with those that [smooth] adds. */
-    fun screenHertz(held: Boolean = false): Int {
-        val limit = if (held) minOf(speedLimit, STEADY) else speedLimit
-        val shown = if (smooth) limit * 2 else limit
+    /** How often the phone's screen should change, so that every picture stays equally long, also with those that [smooth] adds. [hold] as in [Conductor]. */
+    fun screenHertz(hold: Int = 0): Int {
+        val limit = if (hold > 0) minOf(speedLimit, hold) else speedLimit
+        val shown = if (smooth && !unevenWithMore(hold)) limit * 2 else limit
         return listOf(60, 90, 120).firstOrNull { it % shown == 0 } ?: 120
     }
+
+    /** At [GOOD], one more picture would have to come after one and a half changes of the screen. Motion is more even without it. */
+    fun unevenWithMore(hold: Int) = hold == GOOD && speedLimit >= GOOD
 
     /**
      * What Wine, the translators, the DirectX layers and the app's own libraries read when a game starts.
@@ -258,6 +261,9 @@ data class PlayOptions(
 
         /** The least pictures per second that every game should keep up. */
         const val STEADY = 30
+
+        /** What a heavy game should reach on a fast phone. Every picture then stays for three changes of a screen with 120 Hz. */
+        const val GOOD = 40
         private const val MOST_VIDEO_MEMORY = 4096
 
         /** A phone with this much memory, in bytes, has room for a heavy game and everything prepared for it. */

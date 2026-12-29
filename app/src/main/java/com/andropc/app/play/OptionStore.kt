@@ -46,7 +46,7 @@ private val Context.mainDisplay get() = getSystemService(DisplayManager::class.j
 private val Display.fastest get() = supportedModes.maxOf { it.refreshRate }.roundToInt()
 
 /** What [Screen.smoothen] needs to know on this phone. */
-fun PlayOptions.smoothHertz(context: Context, held: Boolean) = if (smooth) minOf(screenHertz(held), context.mainDisplay.fastest) else 0
+fun PlayOptions.smoothHertz(context: Context, hold: Int) = if (smooth && !unevenWithMore(hold)) minOf(screenHertz(hold), context.mainDisplay.fastest) else 0
 
 /** The Windows screen that these options give on this phone. */
 fun PlayOptions.screenMode(context: Context, auto: Set<AutoSetting> = emptySet()): ScreenMode {

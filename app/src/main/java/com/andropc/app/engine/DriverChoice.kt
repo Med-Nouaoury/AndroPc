@@ -1,5 +1,8 @@
 package com.andropc.app.engine
 
+import kotlin.math.exp
+import kotlin.math.ln
+
 /**
  * What the app's own graphics driver does on this phone, found out by tests that the app runs before the first game after an
  * update. [rows] is how short the rows of small textures may be and [reading] what that costs, see engine/gfxtest64/textures.cpp.
@@ -14,28 +17,24 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
     fun write() = listOf(rows, reading, old, measured).joinToString("\n") { it.replace('\n', ' ') }
 
     companion object {
-        /** Ways of the driver that each have an old one: memory, joined groups, joined heavy groups, steps, draws. */
-        const val WAYS = "mwxsd"
+        /** Ways of the driver that each have an old one: large pages, memory, joined groups. */
+        const val WAYS = "pmw"
 
         /** The questions for the chip, one after the other, each with what is already known. */
-        val QUESTIONS = listOf("m", "wx", "sd")
+        val QUESTIONS = listOf("p", "m", "w")
 
-        /** A new way may take this much longer before the old one stays: a measurement is never exact. */
-        private const val SLOWER = 1.02
+        /**
+         * A new way has to be this much faster on average, and faster both times it was measured. Two devices that do the same
+         * in the same way differ by some percent already, because their memory lies elsewhere.
+         */
+        private const val FASTER = 0.985
 
-        /** What shows whether a way is good. Memory is behind everything. */
+        /** What shows whether a way is good, as far as it can change it. */
         private val PARTS = mapOf(
-            'm' to listOf("pictures", "shadows", "textures", "rooms", "steps", "fog", "draws"),
-            'w' to listOf("textures", "rooms", "steps"),
-            'x' to listOf("fog"),
-            's' to listOf("steps"),
-            'd' to listOf("draws"),
+            'p' to listOf("pictures", "shadows", "atlas", "textures", "rooms", "near", "scattered"),
+            'm' to listOf("pictures", "shadows", "atlas", "textures", "rooms", "steps", "near", "scattered"),
+            'w' to listOf("textures", "rooms", "steps", "whole"),
         )
-
-        /** What each way could spoil. */
-        private val TOUCHES = listOf("steps", "fog", "textures", "rooms").let { calculated ->
-            mapOf('m' to PARTS.getValue('m'), 'w' to calculated, 'x' to calculated, 's' to calculated, 'd' to listOf("draws", "pictures", "shadows"))
-        }
 
         fun read(text: String): DriverChoice {
             val lines = text.split('\n') + listOf("", "", "", "")
@@ -44,22 +43,27 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
 
         /** Which of the ways in [tried] stay the old ones after "gfxtest64.exe pace" wrote [output] about them. */
         fun compare(output: String, tried: String): String {
+            // Without an answer nothing is known, also not whether games would run. And both ways have to draw the same.
+            if ("pace, same result=ok" !in output) return tried
             val ratios = numbers(output, "new to old")
-            // Without an answer nothing is known, also not whether games would run.
-            if ("pace, same result=" !in output) return tried
-            val wrong = Regex("""^(\w+): \d+ of \d+ bytes differ""", RegexOption.MULTILINE).findAll(output).map { it.groupValues[1] }.toSet()
-            return tried.filter { way ->
-                val found = PARTS.getValue(way).mapNotNull { ratios[it]?.firstOrNull() }
-                found.isEmpty() || found.average() > SLOWER || TOUCHES.getValue(way).any { it in wrong }
+            return tried.filterNot { way ->
+                val found = PARTS.getValue(way).mapNotNull { part -> ratios[part]?.takeIf { it.size == 2 } }
+                val times = (0..1).map { time -> exp(found.map { ln(it[time]) }.average()) }
+                found.isNotEmpty() && times.all { it < 1 } && times.average() <= FASTER
             }
         }
 
-        /** What a session's report tells about the test: the chip's time for each kind of work, new way and old way. */
+        /**
+         * What a session's report tells about the test: for each kind of work the chip's time the new way, the old way, and how
+         * long the new one took of the old one's time, measured twice. Or how the test ended when it did not measure anything.
+         */
         fun summary(output: String): String {
             val times = numbers(output, "millionths of a second")
-            if (times.isEmpty()) return "no times"
-            val beside = output.lineSequence().firstOrNull { it.startsWith("pace, side by side:") }?.substringAfter(':')?.trim()?.replace(' ', '/')
-            return times.entries.joinToString(" ") { (name, both) -> "$name ${both.joinToString("/")}" } + " side by side ${beside ?: "?"}"
+            if (times.isEmpty()) return "no times, " + (output.lineSequence().lastOrNull { '=' in it }?.trim()?.take(80) ?: "no answer")
+            val ratios = numbers(output, "new to old")
+            val wrong = Regex("""^(\w+): \d+ of \d+ bytes differ""", RegexOption.MULTILINE).findAll(output).map { it.groupValues[1] }.toSet()
+            return times.entries.joinToString(" ") { (name, both) -> (both + ratios[name].orEmpty()).joinToString("/", "$name ") } +
+                if (wrong.isEmpty()) "" else ", different: ${wrong.joinToString(" ")}"
         }
 
         /** Reads "pace, TITLE: name 1.0 2.0 other 3.0 4.0". */

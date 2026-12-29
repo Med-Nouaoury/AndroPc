@@ -165,7 +165,11 @@ class PlayOptionsTest {
         assertEquals(listOf(60, 120, 60, 90, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it, smooth = false).screenHertz() })
         // Room for one more picture between every two.
         assertEquals(listOf(60, 120, 120, 120, 120), PlayOptions.SPEED_LIMITS.map { PlayOptions(speedLimit = it).screenHertz() })
-        assertEquals(60, PlayOptions().screenHertz(held = true))
+        assertEquals(60, PlayOptions().screenHertz(hold = 30))
+        // 40 pictures for three changes each. A made one between them could not be in the middle.
+        assertEquals(120, PlayOptions().screenHertz(hold = 40))
+        assertEquals(listOf(true, false, false), listOf(40, 30, 0).map { PlayOptions().unevenWithMore(it) })
+        assertEquals(60, PlayOptions(speedLimit = 30).screenHertz(hold = 40))
     }
 
     @Test

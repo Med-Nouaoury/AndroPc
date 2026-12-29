@@ -14,6 +14,7 @@ if line == "devices": print("List of devices attached" + os.environ.get("PHONES"
 elif "ps -A" in line: print("ARGS\\nC:\\\\windows\\\\system32\\\\services.exe\\n" + os.environ.get("GAME", ""))
 elif "ls files/sessions" in line: print("one.csv\\ntwo.csv")
 elif " du " in line: print("4 .")
+elif "cat files/ways.txt" in line: print(os.environ.get("WAYS", "Playcrest 1\\nchosen: own, old ways: m"))
 elif " cat " in line: print("time,pictures")
 elif " tar " in line: print("x" * 5000)
 elif "logcat" in line: print("Numbers")
@@ -43,7 +44,8 @@ out, calls, took, code = visit(f)
 assert "2 new" in out and "MB copied" in out and "install -r" in calls and "notification" in calls, out + calls
 assert calls.index(" tar ") < calls.index("rm -f") < calls.index("install -r"), calls
 starts = [x for x in calls.splitlines() if "am start" in x]
-assert len(starts) == 1 and "/.MainActivity" in starts[0], calls
+assert len(starts) == 2 and all("/.MainActivity" in x for x in starts) and "find-ways" in starts[1], calls
+assert "ways: chosen: own, old ways: m" in out and calls.index("install -r") < calls.index("find-ways") < calls.index("notification"), out + calls
 assert "facts: 8 of 8" in out and "is open" in out, out
 out, calls, took, code = visit(f)
 assert "less than half a day ago" in out and not calls and code, out + calls
@@ -58,4 +60,6 @@ out, calls, took, code = visit(fresh(), BREAK=" tar ")
 assert "without a copy" in out and "rm -f" not in calls and "install" not in calls and code, out + calls
 out, calls, took, code = visit(fresh(), "--limit", "6", SLOW="install -r")
 assert "time for this visit is over" in out and took < 9 and code, f"{out} {took}"
+out, calls, took, code = visit(fresh(), "--limit", "24", WAYS="")
+assert "not finished yet" in out and "notification" in calls and took < 24, f"{out} {took}"
 print("TEST passed")

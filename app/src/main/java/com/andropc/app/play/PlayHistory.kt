@@ -73,7 +73,9 @@ class SessionSpeed {
         const val BUSY = 80
 
         /** The seconds of the app and those of the game do not begin together, so a picture or two may be counted in the next one. */
-        const val ALMOST_STEADY = PlayOptions.STEADY - 2
+        const val UNEVEN = 2
+        const val ALMOST_STEADY = PlayOptions.STEADY - UNEVEN
+        const val ALMOST_GOOD = PlayOptions.GOOD - UNEVEN
 
         /** Faster ones are counted together. */
         private const val MOST = 240

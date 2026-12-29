@@ -13,13 +13,13 @@ fxc /nologo /O3 /T cs_5_0 /E main /D LAYERS=1 /Fh "%OUT%\layers.h" "%~dp0texture
 fxc /nologo /O3 /T cs_5_0 /E main /D CUBE=1 /Fh "%OUT%\cube.h" "%~dp0textures.hlsl" >nul || exit /b 1
 fxc /nologo /O3 /T cs_5_0 /E main /Fh "%OUT%\speed.h" "%~dp0speed.hlsl" >nul || exit /b 1
 fxc /nologo /O3 /T cs_5_0 /E main /D STEP=1 /Fh "%OUT%\pace_step.h" "%~dp0pace.hlsl" >nul || exit /b 1
-fxc /nologo /O3 /T cs_5_0 /E main /D FOG=1 /Fh "%OUT%\pace_fog.h" "%~dp0pace.hlsl" >nul || exit /b 1
 fxc /nologo /O3 /T cs_5_0 /E main /D PICTURE=1 /Fh "%OUT%\pace_picture.h" "%~dp0pace.hlsl" >nul || exit /b 1
 fxc /nologo /O3 /T cs_5_0 /E main /D ROOM=1 /Fh "%OUT%\pace_room.h" "%~dp0pace.hlsl" >nul || exit /b 1
 fxc /nologo /O3 /T vs_5_0 /E main /D MESH=1 /Fh "%OUT%\pace_mesh.h" "%~dp0pace.hlsl" >nul || exit /b 1
 fxc /nologo /O3 /T ps_5_0 /E main /D LAYERS=1 /Fh "%OUT%\pace_layers.h" "%~dp0pace.hlsl" >nul || exit /b 1
-fxc /nologo /O3 /T vs_5_0 /E main /D CORNERS=1 /Fh "%OUT%\pace_corners.h" "%~dp0pace.hlsl" >nul || exit /b 1
-fxc /nologo /O3 /T ps_5_0 /E main /D THING=1 /Fh "%OUT%\pace_thing.h" "%~dp0pace.hlsl" >nul || exit /b 1
+fxc /nologo /O3 /T cs_5_0 /E main /D FILL=1 /Fh "%OUT%\pace_fill.h" "%~dp0pace.hlsl" >nul || exit /b 1
+fxc /nologo /O3 /T cs_5_0 /E main /D NEAR=1 /Fh "%OUT%\pace_near.h" "%~dp0pace.hlsl" >nul || exit /b 1
+fxc /nologo /O3 /T cs_5_0 /E main /D FAR=1 /Fh "%OUT%\pace_far.h" "%~dp0pace.hlsl" >nul || exit /b 1
 dxc -nologo -O3 -T vs_6_0 -E vertex -Fh "%OUT%\vertex12.h" "%IN%" >nul || exit /b 1
 dxc -nologo -O3 -T ps_6_0 -E pixel -Fh "%OUT%\pixel12.h" "%IN%" >nul || exit /b 1
 dxc -nologo -O3 -T cs_6_0 -E compute -Fh "%OUT%\compute12.h" "%IN%" >nul || exit /b 1

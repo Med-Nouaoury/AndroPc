@@ -78,7 +78,7 @@ internal fun sessionTable(lines: List<String>): String {
     fun shown(value: Double?) = value?.let { "%.0f".format(Locale.ROOT, it) } ?: "-"
     fun List<Map<String, Double?>>.all(name: String) = mapNotNull { it[name] }
     fun List<Double>.mean() = if (isEmpty()) null else average()
-    fun List<Map<String, Double?>>.slow() = 100.0 * count { it["pictures"]!! < SessionSpeed.ALMOST_STEADY } / size
+    fun List<Map<String, Double?>>.slow(least: Int = SessionSpeed.ALMOST_STEADY) = 100.0 * count { it["pictures"]!! < least } / size
 
     val step = (rows.last()["second"]!!.toInt() / 60 / MOST_ROWS + 1) * 60
     val out = StringBuilder()
@@ -86,7 +86,7 @@ internal fun sessionTable(lines: List<String>): String {
     val (graphics, others) = about.partition { it.startsWith("graphics memory") }
     val (sleeping, rest) = others.partition { it.startsWith("sleeping memory") }
     (rest + listOf(graphics, sleeping).flatMap { it.take(1) + it.drop(1).takeLast(3) }).forEach { out.append(it).append('\n') }
-    out.append("${rows.size} s of play, ${shown(rows.all("pictures").mean())} pictures, ${shown(rows.slow())}% of it below ${SessionSpeed.ALMOST_STEADY}\n")
+    out.append("${rows.size} s of play, ${shown(rows.all("pictures").mean())} pictures, ${shown(rows.slow())}% of it below ${SessionSpeed.ALMOST_STEADY}, ${shown(rows.slow(SessionSpeed.ALMOST_GOOD))}% below ${SessionSpeed.ALMOST_GOOD}\n")
     out.append("min pictures lowest slow% cpu chip mhz battery watts limit shading free swap graphics fetched own packed reserved\n")
     rows.groupBy { it["second"]!!.toInt() / step }.forEach { (part, some) ->
         val pictures = some.all("pictures")

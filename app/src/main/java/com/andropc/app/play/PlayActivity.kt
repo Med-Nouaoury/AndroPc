@@ -46,6 +46,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 
+/** What [Windows.chooseWays] found out, for tools/visit.py. */
+private const val WAYS_LOG = "ways.txt"
+
 /** Shows a running Windows program, or one of the app's own tests when no program is given. */
 class PlayActivity : ComponentActivity() {
     private val model: PlayViewModel by viewModels()
@@ -68,16 +71,16 @@ class PlayActivity : ComponentActivity() {
         val program = intent.getStringExtra(PROGRAM)
         val measures = intent.getBooleanExtra(SPEED, false)
         val setup = intent.getBooleanExtra(SETUP, false)
-        model.start(folder, program, intent.getStringExtra(GAME), auto, measures, setup)
+        model.start(folder, program, intent.getStringExtra(GAME), auto, measures, setup, intent.getBooleanExtra(WAYS, false))
         val title = intent.getStringExtra(TITLE)
         controllers = Controllers(applicationContext, { model.options.value }, onBackPressedDispatcher::onBackPressed)
         // Sticks then come as soon as they move, instead of once for every picture of the app.
         window.decorView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK)
         lifecycleScope.launch { model.menu.collect { if (it) release() } }
         lifecycleScope.launch {
-            combine(model.options, model.held, ::Pair).collect { (options, held) ->
-                Screen.smoothen(options.smoothHertz(applicationContext, held))
-                val hertz = options.screenHertz(held).toFloat()
+            combine(model.options, model.hold, ::Pair).collect { (options, hold) ->
+                Screen.smoothen(options.smoothHertz(applicationContext, hold))
+                val hertz = options.screenHertz(hold).toFloat()
                 if (window.attributes.preferredRefreshRate != hertz) window.attributes = window.attributes.apply { preferredRefreshRate = hertz }
             }
         }
@@ -130,6 +133,7 @@ class PlayActivity : ComponentActivity() {
         private const val AUTO = "auto"
         private const val SPEED = "speed"
         private const val SETUP = "setup"
+        private const val WAYS = "ways"
 
         /** [auto] is what the app knows about the game and the phone, without what it learned from play. */
         fun forGame(context: Context, folder: String, game: Game, auto: Set<AutoSetting>): Intent =
@@ -143,6 +147,9 @@ class PlayActivity : ComponentActivity() {
 
         /** The check of what games need, or with [speed] how fast the engine is. */
         fun forTest(context: Context, speed: Boolean = false): Intent = Intent(context, PlayActivity::class.java).putExtra(SPEED, speed)
+
+        /** See [Windows.chooseWays]. */
+        fun forWays(context: Context): Intent = Intent(context, PlayActivity::class.java).putExtra(WAYS, true)
     }
 }
 
@@ -163,9 +170,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     /** Those for the controls and the bar also change a running game. */
     val options: StateFlow<PlayOptions> = mutableOptions
 
-    /** Whether the game is held at [PlayOptions.STEADY] pictures per second now. */
-    private val mutableHeld = MutableStateFlow(false)
-    val held: StateFlow<Boolean> = mutableHeld
+    /** See [Conductor.hold]. */
+    private val mutableHold = MutableStateFlow(0)
+    val hold: StateFlow<Int> = mutableHold
     private var conductor = Conductor()
     private val recorder = SessionRecorder(app)
     private val mutableCover = MutableStateFlow<Cover?>(null)
@@ -180,7 +187,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private var savedSeconds = 0
     private var started = false
 
-    fun start(folder: String?, program: String?, game: String?, auto: Set<AutoSetting>, measures: Boolean, setup: Boolean) {
+    fun start(folder: String?, program: String?, game: String?, auto: Set<AutoSetting>, measures: Boolean, setup: Boolean, ways: Boolean) {
         if (started) return
         started = true
         gameId = game
@@ -206,6 +213,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 when {
                     setup -> windows.install(File(folder!!), program!!, show).also { installedStore(getApplication()).add(it.installed.orEmpty()) }
                     folder != null && program != null -> play(File(folder), program, show)
+                    ways -> windows.chooseWays(show).also { File(app.filesDir, WAYS_LOG).writeText(it.log) }
                     measures -> windows.speedTest(show)
                     else -> windows.needsTest(show, NeedsStore(getApplication())::write)
                 }
@@ -281,7 +289,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     /** Watches the game that starts now, and changes how it draws. */
     private fun conduct(conductor: Conductor) {
         Live.orders = conductor.orders
-        mutableHeld.value = conductor.holds
+        mutableHold.value = conductor.hold
         conducting = viewModelScope.launch(Dispatchers.Default) {
             var time = System.nanoTime()
             var frames = Screen.frames()
@@ -295,10 +303,10 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                         !options.value.steady -> Orders()
                         // The menu over the game says nothing about it, nor do ordinary windows.
                         menu.value || Screen.showsWindows() -> Live.orders
-                        else -> conductor.step((now - time) / 1e9, shown - frames, Meters.chipBusy(), Live.canShade)
+                        else -> conductor.step((now - time) / 1e9, shown - frames, Meters.chipBusy(), Live.canShade, Meters.chipClock())
                     }
                     if (orders != Live.orders) Live.orders = orders
-                    mutableHeld.value = options.value.steady && conductor.holds
+                    mutableHold.value = if (options.value.steady) conductor.hold else 0
                 }
                 time = now
                 frames = shown

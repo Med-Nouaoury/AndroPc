@@ -5,8 +5,9 @@
 
 In this order: read what the app recorded while its owner played, its log and settings
 and the phone's heat and memory, copy the saved games to this computer, remove what
-earlier measuring left behind, install the app if the phone has another build and open
-its own page once. Then a notification says that the cable can go.
+earlier measuring left behind, install the app if the phone has another build, open its
+own page once, and let the app find out with its own small test programs which ways of its
+graphics driver are fast here. Then a notification says that the cable can go.
 
 Rules that are kept here, and not left to whoever runs it:
   - the whole visit ends after LIMIT seconds, whatever is still open;
@@ -159,6 +160,22 @@ def opens(phone, _):
     return f"{version} is open" if phone.shell(f"pidof {APP}") else "failed, the app does not stay open"
 
 
+def ways(phone, folder):
+    """What the app would do before the first game after an update, about a minute: compares the ways of its graphics driver.
+    The owner's first game then starts at once, and what was measured is known without a game."""
+    if phone.playing():
+        return "not tried, a game started"
+    phone.shell(f"run-as {APP} sh -c 'rm -f files/ways.txt; touch files/find-ways'; am start -S -n {APP}/.MainActivity >/dev/null", most=12)
+    while phone.left() > 12:
+        time.sleep(3)
+        text = phone.shell(f"run-as {APP} cat files/ways.txt 2>/dev/null; true", most=8)
+        if text:
+            (folder / "ways.txt").write_text(text, encoding="utf-8")
+            chosen = [x for x in text.splitlines() if x.startswith("chosen: ")]
+            return chosen[0] if chosen else "failed, see ways.txt"
+    return "not finished yet. The app goes on by itself, and the next recording has the result"
+
+
 def main():
     ask = argparse.ArgumentParser()
     ask.add_argument("--look", action="store_true")
@@ -180,7 +197,7 @@ def main():
         folder = a.keep / datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
         folder.mkdir(parents=True)
         stamp.touch()
-        for step in [recordings, facts, saves] if a.look else [recordings, facts, saves, clean, install, opens]:
+        for step in [recordings, facts, saves] if a.look else [recordings, facts, saves, clean, install, opens, ways]:
             result = step(phone, folder)
             bad += "failed" in result
             print(f"{time.monotonic() - start:5.0f} s  {step.__name__}: {result}", flush=True)

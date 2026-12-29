@@ -1,7 +1,9 @@
 // Part of gfxtest64.exe: "gfxtest64.exe pace". The app's own graphics driver does some things in another way than Mesa's
 // (engine/turnip.py), and which one is faster only a phone can tell. With PLAYCREST_TRY the driver gives every second device
 // of a program the old way. So this makes two, lets them do the same work in turns, and compares the chip's time. Because they
-// take turns, it does not matter that the chip's clock changes with the heat. Both have to draw exactly the same.
+// take turns, it does not matter that the chip's clock changes with the heat. Both have to draw exactly the same. Then it
+// makes two more, of which the first has the old way: two devices are never quite as fast as each other, and only what is
+// faster both times is faster because of its way.
 #define NOMINMAX
 #include <windows.h>
 #include <d3d11_1.h>
@@ -16,9 +18,6 @@
 namespace step {
 #include "pace_step.h"
 }
-namespace fog {
-#include "pace_fog.h"
-}
 namespace picture {
 #include "pace_picture.h"
 }
@@ -31,23 +30,27 @@ namespace mesh {
 namespace layers {
 #include "pace_layers.h"
 }
-namespace corners {
-#include "pace_corners.h"
+namespace fill {
+#include "pace_fill.h"
 }
-namespace thing {
-#include "pace_thing.h"
+namespace nearby {
+#include "pace_near.h"
+}
+namespace scattered {
+#include "pace_far.h"
 }
 
 using Microsoft::WRL::ComPtr;
 
 namespace {
 
-// The last one is SHADOWS and WHOLE right after each other. Neither needs the other, so a chip can do both at the same time.
-enum Part { PICTURES, SHADOWS, TEXTURES, ROOMS, STEPS, FOG, WHOLE, DRAWS, TOGETHER, PARTS };
-const char* const NAMES[] = {"pictures", "shadows", "textures", "rooms", "steps", "fog", "whole", "draws", "together"};
+// ATLAS, NEAR_BY and SCATTERED are about 256 MB of memory, as a large game's shadows and textures are.
+enum Part { PICTURES, SHADOWS, ATLAS, TEXTURES, ROOMS, STEPS, WHOLE, NEAR_BY, SCATTERED, PARTS };
+const char* const NAMES[] = {"pictures", "shadows", "atlas", "textures", "rooms", "steps", "whole", "near", "scattered"};
 // How often the work of a part is done, for the time of one of them.
-constexpr UINT STEPS_IN = 128, FOGS_IN = 64, DRAWS_IN = 1000, COUNTS[] = {12, 100, 4, 4, STEPS_IN, FOGS_IN, 1, DRAWS_IN, 1};
-constexpr UINT ROUNDS = 16, WIDTH = 1066, HEIGHT = 600, SHADOW = 512, BIG = 2048, SIDE = 64, FOUND = 64 * 10240, SETS = 4;
+constexpr UINT STEPS_IN = 128, COUNTS[] = {12, 100, 32, 4, 4, STEPS_IN, 1, 1, 1};
+constexpr UINT ROUNDS = 10, WIDTH = 1066, HEIGHT = 600, SHADOW = 512, BIG = 2048, SIDE = 64, FOUND = STEPS_IN * 10240, SETS = 4;
+constexpr UINT ATLAS_WIDTH = 8192, ATLAS_HEIGHT = 4096, VALUES = 32 << 20;
 
 struct Constants { float turn[6][16], move[8][4]; UINT which[4]; };
 struct Corner { float at[3], where[2]; };
@@ -63,20 +66,19 @@ void need(HRESULT result, const char* what) {
 struct Side {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11ComputeShader> step, fog, picture, room;
-    ComPtr<ID3D11VertexShader> mesh, corners;
-    ComPtr<ID3D11PixelShader> layers, thing;
+    ComPtr<ID3D11ComputeShader> step, picture, room, fill, nearby, scattered;
+    ComPtr<ID3D11VertexShader> mesh;
+    ComPtr<ID3D11PixelShader> layers;
     ComPtr<ID3D11InputLayout> input;
     ComPtr<ID3D11SamplerState> reader;
-    ComPtr<ID3D11Buffer> constants, vertices, indices, found, foundInFog, foundInPicture;
-    ComPtr<ID3D11UnorderedAccessView> finds, findsInFog, findsInPicture, roomsIn[2];
-    ComPtr<ID3D11Texture2D> targets[4], depth, shadow, tiles;
+    ComPtr<ID3D11Buffer> constants, vertices, indices, values, found[PARTS];
+    ComPtr<ID3D11UnorderedAccessView> finds[PARTS], valuesIn, roomsIn[2];
+    ComPtr<ID3D11Texture2D> targets[4], depth, shadow, atlas;
     ComPtr<ID3D11Texture3D> rooms[2];
-    ComPtr<ID3D11RenderTargetView> drawn[4], drawnTiles;
-    ComPtr<ID3D11DepthStencilView> depthView, shadowView;
-    ComPtr<ID3D11ShaderResourceView> big, little[SETS], roomsOut[2];
+    ComPtr<ID3D11RenderTargetView> drawn[4];
+    ComPtr<ID3D11DepthStencilView> depthView, shadowView, atlasView;
+    ComPtr<ID3D11ShaderResourceView> big, little[SETS], roomsOut[2], atlasOut, valuesOut;
     ComPtr<ID3D11Query> whole, times[ROUNDS * PARTS * 2];
-    double taken[PARTS], processor[PARTS];  // millionths of a second for one of a part's things
 
     void make(IDXGIAdapter1* adapter);
     void tell(UINT which);
@@ -99,13 +101,13 @@ void Side::make(IDXGIAdapter1* adapter) {
     const D3D_FEATURE_LEVEL wanted = D3D_FEATURE_LEVEL_11_0;
     need(D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, &wanted, 1, D3D11_SDK_VERSION, &device, nullptr, &context), "directx11");
     need(device->CreateComputeShader(step::g_main, sizeof(step::g_main), nullptr, &step), "shader");
-    need(device->CreateComputeShader(fog::g_main, sizeof(fog::g_main), nullptr, &fog), "shader");
+    need(device->CreateComputeShader(fill::g_main, sizeof(fill::g_main), nullptr, &fill), "shader");
+    need(device->CreateComputeShader(nearby::g_main, sizeof(nearby::g_main), nullptr, &nearby), "shader");
+    need(device->CreateComputeShader(scattered::g_main, sizeof(scattered::g_main), nullptr, &scattered), "shader");
     need(device->CreateComputeShader(picture::g_main, sizeof(picture::g_main), nullptr, &picture), "shader");
     need(device->CreateComputeShader(room::g_main, sizeof(room::g_main), nullptr, &room), "shader");
     need(device->CreateVertexShader(mesh::g_main, sizeof(mesh::g_main), nullptr, &mesh), "shader");
-    need(device->CreateVertexShader(corners::g_main, sizeof(corners::g_main), nullptr, &corners), "shader");
     need(device->CreatePixelShader(layers::g_main, sizeof(layers::g_main), nullptr, &layers), "shader");
-    need(device->CreatePixelShader(thing::g_main, sizeof(thing::g_main), nullptr, &thing), "shader");
     const D3D11_INPUT_ELEMENT_DESC parts[] = {{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
                                               {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0}};
     need(device->CreateInputLayout(parts, 2, mesh::g_main, sizeof(mesh::g_main), &input), "layout");
@@ -140,12 +142,16 @@ void Side::make(IDXGIAdapter1* adapter) {
     buffer(UINT(order.size() * 4), D3D11_BIND_INDEX_BUFFER, 0, 0, order.data(), indices);
     buffer(sizeof(Constants), D3D11_BIND_CONSTANT_BUFFER, 0, 0, nullptr, constants);
     const std::vector<UINT> empty(FOUND);
-    buffer(FOUND * 4, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4, empty.data(), found);
-    buffer(FOUND * 4, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4, empty.data(), foundInFog);
-    buffer(FOUND * 4, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4, empty.data(), foundInPicture);
-    need(device->CreateUnorderedAccessView(found.Get(), nullptr, &finds), "view");
-    need(device->CreateUnorderedAccessView(foundInFog.Get(), nullptr, &findsInFog), "view");
-    need(device->CreateUnorderedAccessView(foundInPicture.Get(), nullptr, &findsInPicture), "view");
+    for (int part : {TEXTURES, STEPS, WHOLE, NEAR_BY, SCATTERED}) {
+        buffer(FOUND * 4, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4, empty.data(), found[part]);
+        need(device->CreateUnorderedAccessView(found[part].Get(), nullptr, &finds[part]), "view");
+    }
+    buffer(VALUES * 4, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4, nullptr, values);
+    need(device->CreateUnorderedAccessView(values.Get(), nullptr, &valuesIn), "view");
+    need(device->CreateShaderResourceView(values.Get(), nullptr, &valuesOut), "view");
+    context->CSSetShader(fill.Get(), nullptr, 0);
+    context->CSSetUnorderedAccessViews(0, 1, valuesIn.GetAddressOf(), nullptr);
+    context->Dispatch(512, VALUES / 32768, 1);
 
     for (int i = 0; i < 4; i++) {
         texture(WIDTH, HEIGHT, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET, nullptr, targets[i]);
@@ -153,10 +159,14 @@ void Side::make(IDXGIAdapter1* adapter) {
     }
     texture(WIDTH, HEIGHT, DXGI_FORMAT_D32_FLOAT, D3D11_BIND_DEPTH_STENCIL, nullptr, depth);
     texture(SHADOW, SHADOW, DXGI_FORMAT_D32_FLOAT, D3D11_BIND_DEPTH_STENCIL, nullptr, shadow);
-    texture(512, 512, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET, nullptr, tiles);
+    texture(ATLAS_WIDTH, ATLAS_HEIGHT, DXGI_FORMAT_R32_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, nullptr, atlas);
+    const D3D11_DEPTH_STENCIL_VIEW_DESC asDepth{DXGI_FORMAT_D32_FLOAT, D3D11_DSV_DIMENSION_TEXTURE2D, 0, {}};
+    D3D11_SHADER_RESOURCE_VIEW_DESC asTexels{DXGI_FORMAT_R32_FLOAT, D3D11_SRV_DIMENSION_TEXTURE2D, {}};
+    asTexels.Texture2D.MipLevels = 1;
+    need(device->CreateDepthStencilView(atlas.Get(), &asDepth, &atlasView), "view");
+    need(device->CreateShaderResourceView(atlas.Get(), &asTexels, &atlasOut), "view");
     need(device->CreateDepthStencilView(depth.Get(), nullptr, &depthView), "view");
     need(device->CreateDepthStencilView(shadow.Get(), nullptr, &shadowView), "view");
-    need(device->CreateRenderTargetView(tiles.Get(), nullptr, &drawnTiles), "view");
     const std::vector<UINT64> nothing(128 * 128 * 64);
     const D3D11_SUBRESOURCE_DATA zeros{nothing.data(), 128 * 8, 128 * 128 * 8};
     for (int i = 0; i < 2; i++) {
@@ -193,18 +203,13 @@ void Side::tell(UINT which) {
 }
 
 void Side::work(Part part) {
-    if (part == TOGETHER) {
-        work(SHADOWS);
-        work(WHOLE);
-        return;
-    }
     ID3D11ShaderResourceView* const none[2]{};
     ID3D11UnorderedAccessView* const nowhere = nullptr;
-    const auto see = [&](UINT width, UINT height) {
-        const D3D11_VIEWPORT all{0, 0, float(width), float(height), 0, 1};
+    const auto see = [&](UINT width, UINT height, UINT left = 0, UINT top = 0) {
+        const D3D11_VIEWPORT all{float(left), float(top), float(width), float(height), 0, 1};
         context->RSSetViewports(1, &all);
     };
-    if (part == PICTURES || part == SHADOWS) {
+    if (part == PICTURES || part == SHADOWS || part == ATLAS) {
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(mesh.Get(), nullptr, 0);
         context->PSSetShader(part == PICTURES ? layers.Get() : nullptr, nullptr, 0);
@@ -216,17 +221,22 @@ void Side::work(Part part) {
             context->PSSetShaderResources(0, 1, big.GetAddressOf());
             see(WIDTH, HEIGHT);
         } else {
-            context->ClearDepthStencilView(shadowView.Get(), D3D11_CLEAR_DEPTH, 1, 0);
-            context->OMSetRenderTargets(0, nullptr, shadowView.Get());
+            ID3D11DepthStencilView* const into = (part == ATLAS ? atlasView : shadowView).Get();
+            context->ClearDepthStencilView(into, D3D11_CLEAR_DEPTH, 1, 0);
+            context->OMSetRenderTargets(0, nullptr, into);
             see(SHADOW, SHADOW);
         }
         // From the back to the front, so that every one is drawn in full
-        for (UINT i = COUNTS[part]; i--;) { tell(i); context->DrawIndexed(SIDE * SIDE * 6, 0, 0); }
+        for (UINT i = COUNTS[part]; i--;) {
+            if (part == ATLAS) see(ATLAS_WIDTH / 8, ATLAS_HEIGHT / 4, i % 8 * ATLAS_WIDTH / 8, i / 8 * ATLAS_HEIGHT / 4);
+            tell(i);
+            context->DrawIndexed(SIDE * SIDE * 6, 0, 0);
+        }
         context->OMSetRenderTargets(0, nullptr, nullptr);
     } else if (part == TEXTURES) {
         context->CSSetShader(picture.Get(), nullptr, 0);
         context->CSSetShaderResources(0, 1, big.GetAddressOf());
-        context->CSSetUnorderedAccessViews(0, 1, findsInPicture.GetAddressOf(), nullptr);
+        context->CSSetUnorderedAccessViews(0, 1, finds[part].GetAddressOf(), nullptr);
         for (UINT i = 0; i < COUNTS[part]; i++) context->Dispatch(64, 64, 1);
     } else if (part == ROOMS) {
         context->CSSetShader(room.Get(), nullptr, 0);
@@ -236,16 +246,10 @@ void Side::work(Part part) {
             context->CSSetShaderResources(0, 1, roomsOut[(i + 1) % 2].GetAddressOf());
             context->Dispatch(32, 32, 16);
         }
-    } else if (part == FOG) {
-        context->CSSetShader(fog.Get(), nullptr, 0);
-        context->CSSetShaderResources(0, 1, little[1].GetAddressOf());
-        context->CSSetUnorderedAccessViews(0, 1, findsInFog.GetAddressOf(), nullptr);
-        // Every fourth with an odd number of groups next to each other
-        for (UINT i = 0; i < FOGS_IN; i++) { tell(i); context->Dispatch(i % 4 == 3 ? 9 : 10, 8, 2); }
     } else if (part == STEPS || part == WHOLE) {
         context->CSSetShader(step.Get(), nullptr, 0);
         context->CSSetShaderResources(0, 1, little[0].GetAddressOf());
-        context->CSSetUnorderedAccessViews(0, 1, finds.GetAddressOf(), nullptr);
+        context->CSSetUnorderedAccessViews(0, 1, finds[part].GetAddressOf(), nullptr);
         // As much work in one step as in all of the small ones
         if (part == WHOLE) { tell(0); context->Dispatch(10, 8, 2 * STEPS_IN); }
         else for (UINT i = 0; i < STEPS_IN; i++) {
@@ -254,23 +258,13 @@ void Side::work(Part part) {
             context->Dispatch(10, 8, 2);
         }
     } else {
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        context->VSSetShader(corners.Get(), nullptr, 0);
-        context->PSSetShader(thing.Get(), nullptr, 0);
-        context->ClearRenderTargetView(drawnTiles.Get(), std::vector<float>(4).data());
-        context->OMSetRenderTargets(1, drawnTiles.GetAddressOf(), nullptr);
-        see(512, 512);
-        for (UINT i = 0; i < DRAWS_IN; i++) {
-            // Often only the constants are new, sometimes one texture or both, and now and then nothing is drawn.
-            if (i % 4 == 0) context->PSSetShaderResources(0, 1, little[i / 4 % SETS].GetAddressOf());
-            if (i % 12 == 0) context->PSSetShaderResources(1, 1, little[i / 12 % SETS].GetAddressOf());
-            tell(i);
-            if (i % 50 == 49) context->DrawInstanced(4, 0, 0, 0);
-            else context->Draw(4, 0);
-        }
-        context->OMSetRenderTargets(0, nullptr, nullptr);
+        ID3D11ShaderResourceView* const from[] = {atlasOut.Get(), valuesOut.Get()};
+        context->CSSetShader((part == NEAR_BY ? nearby : scattered).Get(), nullptr, 0);
+        context->CSSetShaderResources(0, 2, from);
+        context->CSSetUnorderedAccessViews(0, 1, finds[part].GetAddressOf(), nullptr);
+        context->Dispatch(64, 64, 1);
     }
-    context->CSSetShaderResources(0, 1, none);
+    context->CSSetShaderResources(0, 2, none);
     context->CSSetUnorderedAccessViews(0, 1, &nowhere, nullptr);
 }
 
@@ -319,10 +313,14 @@ double middle(std::vector<double> all) {
     return all[all.size() / 2];
 }
 
-}  // namespace
+struct Pair {
+    std::vector<double> taken[2][PARTS], processor[2][PARTS];
+    int failures = 0;
 
-int testPace(IDXGIAdapter1* adapter) {
-    // The driver counts devices, so the first is the new way and the second the old one.
+    void measure(IDXGIAdapter1* adapter);
+};
+
+void Pair::measure(IDXGIAdapter1* adapter) {
     const std::unique_ptr<Side> sides[] = {std::make_unique<Side>(), std::make_unique<Side>()};
     for (auto& side : sides) side->make(adapter);
     // Shaders are finished in the background, and a slower one is used until then.
@@ -331,18 +329,16 @@ int testPace(IDXGIAdapter1* adapter) {
             for (int part = 0; part < PARTS; part++) side->work(Part(part));
             side->context->Flush();
         }
-        Sleep(again ? 200 : 1500);
+        Sleep(again ? 200 : 1000);
     }
 
     LARGE_INTEGER second, before, after;
     QueryPerformanceFrequency(&second);
-    std::vector<double> processor[2][PARTS];
     for (auto& side : sides) side->context->Begin(side->whole.Get());
     for (UINT round = 0; round < ROUNDS; round++) for (int part = 0; part < PARTS; part++) for (int turn = 0; turn < 2; turn++) {
         // Who comes first changes, so that neither always works on a chip the other one woke up.
         Side& side = *sides[(turn + round) % 2];
-        ID3D11Query* const* times = side.times[(round * PARTS + part) * 2].GetAddressOf();
-        side.context->End(times[0]);
+        side.context->End(side.times[(round * PARTS + part) * 2].Get());
         QueryPerformanceCounter(&before);
         side.work(Part(part));
         QueryPerformanceCounter(&after);
@@ -353,7 +349,6 @@ int testPace(IDXGIAdapter1* adapter) {
         while (side.context->GetData(side.times[(round * PARTS + part) * 2 + 1].Get(), &at, sizeof(at), 0) == S_FALSE) Sleep(0);
         processor[(turn + round) % 2][part].push_back(double(after.QuadPart - before.QuadPart) * 1e6 / double(second.QuadPart) / COUNTS[part]);
     }
-    std::vector<double> taken[2][PARTS];
     for (int i = 0; i < 2; i++) {
         Side& side = *sides[i];
         side.context->End(side.whole.Get());
@@ -371,32 +366,7 @@ int testPace(IDXGIAdapter1* adapter) {
             taken[i][part].push_back(double(at[1] - at[0]) * 1e6 / double(clock.Frequency) / COUNTS[part]);
         }
     }
-    printf("pace, millionths of a second:");
-    for (int part = 0; part < PARTS; part++) printf(" %s %.2f %.2f", NAMES[part], middle(taken[0][part]), middle(taken[1][part]));
-    printf("\npace, processor:");
-    for (int part = 0; part < PARTS; part++) printf(" %s %.2f %.2f", NAMES[part], middle(processor[0][part]), middle(processor[1][part]));
-    // Each round for itself, because the clock is the same only within one.
-    printf("\npace, new to old:");
-    double all = 0;
-    for (int part = 0; part < PARTS; part++) {
-        std::vector<double> ratios;
-        for (UINT round = 0; round < ROUNDS; round++) if (taken[1][part][round] > 0) ratios.push_back(taken[0][part][round] / taken[1][part][round]);
-        const double ratio = ratios.empty() ? 1 : middle(ratios);
-        printf(" %s %.3f", NAMES[part], ratio);
-        all += ratio / PARTS;
-    }
-    printf(" all %.3f\n", all);
-    // How much of the time of both the two take when nothing keeps them apart. 1 is one after the other.
-    printf("pace, side by side:");
-    for (int i = 0; i < 2; i++) {
-        std::vector<double> parts;
-        for (UINT round = 0; round < ROUNDS; round++)
-            parts.push_back(taken[i][TOGETHER][round] / std::max(0.001, taken[i][SHADOWS][round] * COUNTS[SHADOWS] + taken[i][WHOLE][round]));
-        printf(" %.2f", middle(parts));
-    }
-    puts("");
 
-    int failures = 0;
     const auto compare = [&](const char* name, ID3D11Resource* one, ID3D11Resource* two) {
         const std::vector<BYTE> a = sides[0]->read(one), b = sides[1]->read(two);
         size_t different = 0, filled = 0;
@@ -407,11 +377,35 @@ int testPace(IDXGIAdapter1* adapter) {
     };
     for (int i = 0; i < 4; i++) compare("pictures", sides[0]->targets[i].Get(), sides[1]->targets[i].Get());
     compare("shadows", sides[0]->shadow.Get(), sides[1]->shadow.Get());
-    compare("textures", sides[0]->foundInPicture.Get(), sides[1]->foundInPicture.Get());
     compare("rooms", sides[0]->rooms[0].Get(), sides[1]->rooms[0].Get());
-    compare("steps", sides[0]->found.Get(), sides[1]->found.Get());
-    compare("fog", sides[0]->foundInFog.Get(), sides[1]->foundInFog.Get());
-    compare("draws", sides[0]->tiles.Get(), sides[1]->tiles.Get());
-    printf("pace, same result=%s\n", failures ? "failed" : "ok");
+    // What is wrong in ATLAS shows in SCATTERED, which reads it all over.
+    for (int part : {TEXTURES, STEPS, WHOLE, NEAR_BY, SCATTERED}) compare(NAMES[part], sides[0]->found[part].Get(), sides[1]->found[part].Get());
+}
+
+}  // namespace
+
+int testPace(IDXGIAdapter1* adapter) {
+    // The driver counts devices: the first and the fourth have the new way, the second and the third the old one.
+    Pair pairs[2];
+    for (auto& pair : pairs) pair.measure(adapter);
+    printf("pace, millionths of a second:");
+    for (int part = 0; part < PARTS; part++)
+        printf(" %s %.2f %.2f", NAMES[part], (middle(pairs[0].taken[0][part]) + middle(pairs[1].taken[1][part])) / 2, (middle(pairs[0].taken[1][part]) + middle(pairs[1].taken[0][part])) / 2);
+    printf("\npace, processor:");
+    for (int part = 0; part < PARTS; part++)
+        printf(" %s %.2f %.2f", NAMES[part], (middle(pairs[0].processor[0][part]) + middle(pairs[1].processor[1][part])) / 2, (middle(pairs[0].processor[1][part]) + middle(pairs[1].processor[0][part])) / 2);
+    // Each round for itself, because the clock is the same only within one. Two numbers: of the first pair and of the second.
+    printf("\npace, new to old:");
+    for (int part = 0; part < PARTS; part++) {
+        printf(" %s", NAMES[part]);
+        for (int i = 0; i < 2; i++) {
+            const auto &made = pairs[i].taken[i][part], &old = pairs[i].taken[1 - i][part];
+            std::vector<double> ratios;
+            for (UINT round = 0; round < ROUNDS; round++) if (old[round] > 0) ratios.push_back(made[round] / old[round]);
+            printf(" %.3f", ratios.empty() ? 1 : middle(ratios));
+        }
+    }
+    const int failures = pairs[0].failures + pairs[1].failures;
+    printf("\npace, same result=%s\n", failures ? "failed" : "ok");
     return failures;
 }

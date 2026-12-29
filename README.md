@@ -23,7 +23,7 @@ The goal is an app that runs PC games in general, not a list of them. [Architect
 | Settings by themselves: the app finds out what a game was made with, and sets what that engine needs | Works on sample folders. Unity, Unreal, Godot, GameMaker, RPG Maker, Ren'Py and XNA are recognised; no game of theirs has been played yet |
 | Picture size by itself: smaller from the first start for heavy games and slower graphics chips, and one or two sizes up or down after 90 seconds of play. Smaller pictures are drawn larger with clear edges | Works in tests of the code. The smaller picture was seen with one game on a Galaxy S24 Ultra |
 | Translated code of 64-bit games is kept for the next start, by a newer FEX. The app first checks that it works on the phone, and otherwise uses the older one | Works on a Galaxy S24 Ultra. In the app's test program, kept code was ready about four times as fast. How much smoother it makes a game has not been measured |
-| Steady 30: while a heavy game runs, the app holds it at 30, tries lighter shading for half a minute, and keeps that only if it made the pictures faster. The next start begins with what it learned | Works in God of War on a Galaxy S24 Ultra: it held the game at 30 and found that lighter shading saves too little there |
+| Steady speed: while a heavy game runs, the app holds it at 40, or at 30 if that is too much, then tries lighter shading for half a minute, and keeps that only if it made the pictures faster. The next start begins with what it learned | Works in God of War on a Galaxy S24 Ultra: it held the game at 30 and found that lighter shading saves too little there |
 | Smooth motion: the app adds one picture of its own between every two of the game, while the screen has time for them. The number bar shows both, like 30 → 60 | Works in God of War on a Galaxy S24 Ultra, 30 → 60. In a still scene it cost the graphics chip nothing that could be measured |
 | Lighter shading of solid things, as an option for heavy games of every kind | Right to the pixel with DirectX 11 and 12 test programs on a PC. In God of War's first menu it saved 1 to 4%, which is next to nothing. Other games have not been measured |
 | Less work for the graphics chip in every DirectX game, and faster memory for what games write into it (see [the architecture](docs/ARCHITECTURE.md#speed-for-heavy-games)) | In the app's test program on a Galaxy S24 Ultra, 64-bit programs write into graphics memory at about 12,400 MB per second instead of 26. The rest has not been measured on its own |
@@ -109,7 +109,7 @@ The panel of a phone stands upright, so Android turns every picture of a game by
 
 | Page | What can be set |
 |---|---|
-| Picture | Resolution from 600 to 1080 rows; full screen, 16:9 or 4:3; a limit of 30, 40, 60, 90 or 120 pictures per second; steady 30; smooth motion |
+| Picture | Resolution from 600 to 1080 rows; full screen, 16:9 or 4:3; a limit of 30, 40, 60, 90 or 120 pictures per second; steady speed; smooth motion |
 | Graphics | Texture filtering and sharpness, half-precision effects, lighter shading, tile rendering, quick reaction, and the graphics card and video memory that games see |
 | Processor | Safe, balanced or fast translation, or Box64's switches one by one. FEX, which translates 64-bit games, has fewer switches and gets the nearest ones |
 | Sound | Volume, and how much sound is prepared ahead |

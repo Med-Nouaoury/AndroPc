@@ -149,6 +149,16 @@ class Windows(
         return runs.find { it.judge() !is EngineTest.Passed } ?: runs.last()
     }
 
+    /**
+     * Only does what else would come before the first game after an update: makes the Windows folder ready and finds out which
+     * ways are right for this phone. For tools/visit.py, so that this does not need a game nor its player's time.
+     */
+    fun chooseWays(onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
+        val text = if (driver.exists()) driver.readText() else OLDER_DRIVER
+        log.append("chosen: ${DriverChoice.read(text).describe()}\n")
+        ProgramRun(0, 0, "result=ok")
+    }
+
     private fun graphics(need: Need, log: StringBuilder, program: String, vararg arguments: String): ProgramRun {
         val file = context.unpackAsset("engine/$program", File(home, program))
         return run(Step("$need", 60, file.path, *arguments, graphics = true, debug = GAME_DEBUG), log)
@@ -413,7 +423,7 @@ class Windows(
      * The app has its own graphics driver, engine/turnip.py, which keeps small textures in a sixth of the memory and does some
      * things in another way than the original. What is right for this phone's chip is only known from trying. First, how short
      * the rows of small textures may be: a test compares many textures with ones that are kept the usual way. Then each new way
-     * against the old one: they do the same work in turns, and the new one stays unless it is slower or draws anything else.
+     * against the old one: they do the same work in turns, and the new one is only used if it is faster and draws the same.
      * After that the driver has to draw with DirectX 11 and 12. If it cannot, it goes on with the old ways, and if that does
      * not help either, the ready-made driver does it, as before.
      */

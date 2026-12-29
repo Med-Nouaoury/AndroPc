@@ -1,21 +1,25 @@
 package com.andropc.app.play
 
+import com.andropc.app.play.PlayOptions.Companion.GOOD
 import com.andropc.app.play.PlayOptions.Companion.STEADY
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.sqrt
 
 /**
- * Keeps a running game at [STEADY] real pictures per second or more, when the graphics chip lets it fall below that.
+ * Keeps a running game at an even speed when the graphics chip cannot keep up its full one: at [GOOD] real pictures per
+ * second, or at [STEADY] if that is too much.
  *
- * First it holds the game at [STEADY]. That costs no detail, and lets the chip rest in light scenes, so that it is cooler and
- * faster in the heavy ones. If that is not enough, it tries lighter shading. How much that saves differs between games and
- * chips, and it may save nothing. So it is not assumed but tried, see [Trial], and only kept when it helps.
+ * Holding a game back costs no detail, and lets the chip rest in light scenes, so that it is cooler and faster in the heavy
+ * ones. If [STEADY] is still too much, it tries lighter shading. How much that saves differs between games and chips, and it
+ * may save nothing. So it is not assumed but tried, see [Trial], and only kept when it helps.
  *
  * [learned] is what earlier sessions found out, and [least] the shading that the player chose.
  */
 class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shading = Shading.FULL, private val say: (String) -> Unit = {}) {
-    private var held = AutoSetting.STEADY in learned
+    /** Pictures per second that the game is held at now: 0 for none, [GOOD] or [STEADY]. Stays the same during a trial, unlike the limit in [orders]. */
+    var hold = if (AutoSetting.STEADY in learned) STEADY else 0
+        private set
     private var shading = maxOf(
         least,
         when {
@@ -35,36 +39,38 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
     private var seconds = 0.0
     private var pictures = 0
     private var chipTime = 0.0
+    private var workTime = 0.0
+
+    /** The clock in MHz that the chip can keep up while it has no pause: from the last such second, or the fastest so far. */
+    private var fullClock = 0
+    private var hadNoPause = false
     private var calm = 0
     private var patience = FIRST_PATIENCE
     private var relaxed = false
     private var sinceChange = 0
-    private var slowSinceChange = 0
+    private var missedSinceChange = 0
 
-    val orders get() = Orders(if (held && trial == null) STEADY else 0, trial?.shading ?: shading)
-
-    /** Stays the same during a trial, unlike the limit in [orders]. */
-    val holds get() = held
+    val orders get() = Orders(if (trial == null) hold else 0, trial?.shading ?: shading)
 
     /** Whether the game would be drawn otherwise without the conductor. */
-    val eased get() = held || shading > least
+    val eased get() = hold > 0 || shading > least
 
-    /** Whether everything that was done did not keep the game at [STEADY]. */
-    val stillSlow get() = sinceChange >= WINDOW && slowSinceChange > sinceChange * 0.1
+    /** Whether everything that was done did not keep the game at the speed it is held at. */
+    val stillSlow get() = sinceChange >= WINDOW && missedSinceChange > sinceChange * 0.1
 
     /** For the next start of the game. */
     val learned: Set<AutoSetting>
         get() = buildSet {
-            if (held) add(AutoSetting.STEADY)
+            if (hold == STEADY) add(AutoSetting.STEADY)
             if (shading > least) add(if (shading == Shading.HALF) AutoSetting.LIGHTER else AutoSetting.LIGHTEST)
             if (useless) add(AutoSetting.FULL_SHADING)
         }
 
     /**
      * Called several times in a second, with the time since the last call in [elapsed], the [shown] pictures of the game in it, and
-     * how busy the graphics chip is in percent, or null when the phone does not tell.
+     * how busy the graphics chip was in percent and its [clock] in MHz, or null when the phone does not tell.
      */
-    fun step(elapsed: Double, shown: Int, chip: Int?, canShade: Boolean): Orders {
+    fun step(elapsed: Double, shown: Int, chip: Int?, canShade: Boolean, clock: Int? = null): Orders {
         trial?.let { now ->
             when (val result = now.step(elapsed, shown, chip)) {
                 null -> return orders
@@ -74,24 +80,42 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
         seconds += elapsed
         pictures += shown
         chipTime += elapsed * (chip ?: 100)
+        workTime += elapsed * workOf(chip ?: 100, clock)
         if (seconds >= 1) {
-            if (pictures > 0) judge((pictures / seconds + 0.5).toInt(), chipTime / seconds, canShade)
+            if (pictures > 0) judge((pictures / seconds + 0.5).toInt(), chipTime / seconds, workTime / seconds, canShade)
             seconds = 0.0
             pictures = 0
             chipTime = 0.0
+            workTime = 0.0
         }
         return orders
     }
 
-    private fun judge(speed: Int, busy: Double, canShade: Boolean) {
-        val slow = busy >= SessionSpeed.BUSY && speed < SessionSpeed.ALMOST_STEADY
+    /**
+     * How much of what the chip can do the game takes, in percent. A chip with little to do goes slower and then looks almost as
+     * busy as before, which would hide that there is time left.
+     */
+    private fun workOf(busy: Int, clock: Int?): Double {
+        if (clock == null || clock <= 0) return busy.toDouble()
+        if (busy >= NO_PAUSE) {
+            fullClock = clock
+            hadNoPause = true
+        } else if (!hadNoPause) fullClock = maxOf(fullClock, clock)
+        return if (fullClock == 0) busy.toDouble() else busy * minOf(1.0, clock.toDouble() / fullClock)
+    }
+
+    private fun judge(speed: Int, busy: Double, work: Double, canShade: Boolean) {
+        fun below(goal: Int) = busy >= SessionSpeed.BUSY && speed < goal - SessionSpeed.UNEVEN
+        // Held at GOOD, a game that comes close to it is better off than at STEADY.
+        val slow = below(if (hold == 0) GOOD else STEADY)
         recent.addLast(Second(speed, slow))
         sinceChange++
-        if (slow) slowSinceChange++
+        if (below(if (hold == STEADY) STEADY else GOOD)) missedSinceChange++
         if (recent.size >= ENOUGH && recent.count { it.slow } >= recent.size / 4.0) return worsen(recent.map { it.speed }.average(), canShade)
         if (recent.size == WINDOW) recent.removeFirst()
-        calm = if (slow) 0 else if (busy < CALM) calm + 1 else maxOf(calm - 1, 0)
-        if (calm >= patience && (held || shading > least)) relax()
+        val calmAt = if (shading > least) CALM else if (hold == STEADY) CALM_FOR_GOOD else CALM_FOR_ALL
+        calm = if (slow) 0 else if (work < calmAt) calm + 1 else maxOf(calm - 1, 0)
+        if (calm >= patience && eased) relax()
     }
 
     /** The game is too slow. */
@@ -100,10 +124,11 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
         relaxed = false
         val next = Shading.entries.getOrNull(shading.ordinal + 1)
         // Holding a game back is not enough for one that is always slower.
-        val needsMore = held || speed < STEADY
-        if (!held) say("held at $STEADY pictures per second")
-        val changed = !held
-        held = true
+        val needsMore = hold == STEADY || speed < STEADY
+        val before = hold
+        hold = if (needsMore || hold == GOOD) STEADY else GOOD
+        val changed = hold != before
+        if (changed) say("held at $hold pictures per second")
         if (needsMore && next != null) {
             if (next <= proven) {
                 shading = next
@@ -120,7 +145,7 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
 
     /** The chip has had much time left for a while. */
     private fun relax() {
-        if (shading > least) shading = Shading.entries[shading.ordinal - 1] else held = false
+        if (shading > least) shading = Shading.entries[shading.ordinal - 1] else hold = if (hold == STEADY) GOOD else 0
         say("time left, so back to $orders")
         relaxed = true
         forget(changed = true)
@@ -145,7 +170,7 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
         calm = 0
         if (changed) {
             sinceChange = 0
-            slowSinceChange = 0
+            missedSinceChange = 0
         }
     }
 
@@ -159,8 +184,16 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
         const val FIRST_PATIENCE = 45
         const val MOST_PATIENCE = 720
 
-        /** Held at [STEADY] with the chip busy for less of the time than this, a game could nearly run at twice the speed. */
+        /** The chip does not get more to do than it can, from here on. In percent. */
+        const val NO_PAUSE = 95
+
+        /**
+         * How much of what the chip can do a held game may take, in percent, before it is held less: with lighter shading, at
+         * [STEADY], and at [GOOD]. The faster speed then takes at most nine tenths.
+         */
         const val CALM = 45.0
+        const val CALM_FOR_GOOD = 67.0
+        const val CALM_FOR_ALL = 60.0
     }
 }
 

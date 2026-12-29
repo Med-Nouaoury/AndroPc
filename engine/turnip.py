@@ -48,21 +48,21 @@ TIGHT = """      /* Playcrest: small textures that are only read, see engine/tur
 
 
 WAYS = """   /* Playcrest: PLAYCREST_OLD names the ways of the original driver to keep, see engine/turnip.py. With PLAYCREST_TRY every
-    * second device of a program has those of its letters, so that a test compares both ways while the chip's clock is the same.
+    * second device of a program has those of its letters, so that a test compares both ways while the chip's clock is the same:
+    * new, old, old, new, because where things lie in memory gives the first and the second one different speeds by itself.
     */
    static uint32_t playcrest_devices;
-   const char *old_ways = getenv("PLAYCREST_OLD"), *try_ways = getenv("PLAYCREST_TRY"), *tuning = getenv("TU_AUTOTUNE_ALGO");
+   const char *old_ways = getenv("PLAYCREST_OLD"), *try_ways = getenv("PLAYCREST_TRY");
    const uint32_t number = p_atomic_inc_return(&playcrest_devices);
    const auto old_way = [&](char letter) {
-      return (old_ways && strchr(old_ways, letter)) || (try_ways && number % 2 == 0 && strchr(try_ways, letter));
+      return (old_ways && strchr(old_ways, letter)) || (try_ways && (number % 4 == 2 || number % 4 == 3) && strchr(try_ways, letter));
    };
    device->old_memory = old_way('m');
-   device->old_steps = old_way('s');
+   device->old_pages = old_way('p');
    device->old_wide = old_way('w');
-   device->old_heavy = old_way('x');
-   device->old_draws = old_way('d') || !tuning || strcmp(tuning, "prefer_sysmem") || getenv("TU_AUTOTUNE_FLAGS");
+   device->old_heavy = true; /* 13% slower on an Adreno 750 */
    if (try_ways && *try_ways)
-      fprintf(stderr, "Playcrest: device %u old memory %d wide %d heavy %d steps %d draws %d\\n", number, device->old_memory, device->old_wide, device->old_heavy, device->old_steps, device->old_draws);
+      fprintf(stderr, "Playcrest: device %u old memory %d pages %d wide %d\\n", number, device->old_memory, device->old_pages, device->old_wide);
 
 """
 
@@ -179,23 +179,78 @@ tu_step_form(const struct tu_device *dev, struct tu_shader *shader)
 """
 
 
-SETS = """/* Playcrest: the sets of descriptors that are not the ones the chip was last told about, see engine/turnip.py. An address
- * counts only if tu6_emit_descriptor_sets writes it: others can be left over from what the command buffer was used for before.
+PAGES = """/* Playcrest: memory for the chip alone, in pages of 2 MB, see engine/turnip.py. Not every phone allows this, and none
+ * has always got such pages left: false is the usual way then.
  */
-static uint32_t
-tu_changed_sets(struct tu_cmd_buffer *cmd, struct tu_descriptor_state *state, bool all)
+static const uint64_t LARGE_PAGE = 2 << 20;
+
+static bool
+kgsl_large_pages(struct tu_device *dev, struct vk_object_base *base, struct tu_bo **out_bo, uint64_t size, const char *name)
 {
-   const int reserved = state->max_dynamic_offset_size ? cmd->device->physical_device->reserved_set_idx : -1;
-   uint32_t changed = 0;
-   for (int i = 0; i < MAX_SETS; i++) {
-      const uint64_t iova = i < (int) state->max_sets_bound || i == reserved ? state->set_iova[i] : 0;
-      changed |= (state->told_iova[i] != iova) << i;
-      state->told_iova[i] = iova;
+   static uint32_t taken, refused; /* in MB */
+   const int chip = dev->physical_device->local_fd;
+   struct dma_heap_allocation_data heap = {
+      .len = size,
+      .fd_flags = O_RDWR | O_CLOEXEC,
+   };
+   if (dev->physical_device->kgsl_dma_type != TU_KGSL_DMA_TYPE_DMAHEAP ||
+       safe_ioctl(dev->physical_device->kgsl_dma_fd, DMA_HEAP_IOCTL_ALLOC, &heap)) {
+      p_atomic_add(&refused, size >> 20);
+      return false;
    }
-   if (all || !state->told)
-      changed = BITFIELD_MASK(MAX_SETS);
-   state->told = true;
-   return changed;
+
+   /* The newer way to do this (GPUOBJ_IMPORT) puts it at an address that fits pages of 1 MB only, which the chip does not have,
+    * and makes the chip ask the processor's caches at every access.
+    */
+   struct kgsl_map_user_mem map = {
+      .fd = static_cast<int>(heap.fd),
+      .len = size,
+      .memtype = KGSL_USER_MEM_TYPE_DMABUF,
+   };
+   struct kgsl_gpumem_get_info info = {};
+   bool good = !safe_ioctl(chip, IOCTL_KGSL_MAP_USER_MEM, &map);
+   if (good) {
+      info.gpuaddr = map.gpuaddr;
+      good = !safe_ioctl(chip, IOCTL_KGSL_GPUMEM_GET_INFO, &info) && info.id;
+      if (!good) {
+         struct kgsl_sharedmem_free free_req = { .gpuaddr = map.gpuaddr };
+         safe_ioctl(chip, IOCTL_KGSL_SHAREDMEM_FREE, &free_req);
+      } else if (map.gpuaddr % LARGE_PAGE) {
+         struct kgsl_gpumem_free_id free_req = { .id = info.id };
+         safe_ioctl(chip, IOCTL_KGSL_GPUMEM_FREE_ID, &free_req);
+         good = false;
+      }
+   }
+   if (good) {
+      /* The kernel emptied it with the processor. Nothing of that may reach it later, over what the chip has written. */
+      struct dma_buf_sync sync = { .flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW };
+      safe_ioctl(heap.fd, DMA_BUF_IOCTL_SYNC, &sync);
+   }
+   close(heap.fd);
+   const uint32_t before = good ? p_atomic_fetch_add(&taken, size >> 20) : p_atomic_read(&taken);
+   if (!good)
+      p_atomic_add(&refused, size >> 20);
+   /* Now and then, for the report of a session */
+   if (good && util_logbase2(before + 1) != util_logbase2(before + (size >> 20) + 1))
+      fprintf(stderr, "Playcrest: large pages asked for %u MB, refused for %u\\n", before + static_cast<uint32_t>(size >> 20), p_atomic_read(&refused));
+   if (!good)
+      return false;
+
+   struct tu_bo *bo = tu_device_lookup_bo(dev, info.id);
+   assert(bo && bo->gem_handle == 0);
+   *bo = (struct tu_bo) {
+      .gem_handle = info.id,
+      .size = size,
+      .iova = map.gpuaddr,
+      .name = tu_debug_bos_add(dev, size, name),
+      .refcnt = 1,
+      .shared_fd = -1,
+      .base = base,
+   };
+   tu_dump_bo_init(dev, bo);
+   *out_bo = bo;
+   TU_RMV(bo_allocate, dev, bo);
+   return true;
 }
 
 """
@@ -250,7 +305,22 @@ CHANGES = [
      "      result = tu_bo_init_new_explicit_iova(\n         device, &mem->vk.base, &mem->bo, size, align,"),
     ("src/freedreno/vulkan/tu_knl.cc", "   if (dev->physical_device->preferred_uncached_as_cached_index >= 0 &&\n      (mem_property & replace_flags_mask) == replace_flags_match) {",
      "   if (dev->physical_device->preferred_uncached_as_cached_index >= 0 && dev->old_memory &&\n"
+     "       (dev->old_pages || size < (2 << 20) || mem_property != VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&\n"
      "       ((mem_property & replace_flags_mask) == replace_flags_match || mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {"),
+    # How large the pages of that memory are. Before every access the chip looks up where a page really lies. It remembers the
+    # last ones, but a page has 4 KB, and the shadows of a large game alone are 33,000 of them. The chip's other size is 2 MB. It
+    # never gets that from its own kernel driver, which takes pieces of at most 1 MB and splits them. (Read in the source for
+    # this chip's generation, kgsl_shmem_alloc_pages and arm_lpae_pgsize.) But Android keeps a store of memory for cameras and videos,
+    # /dev/dma_heap/system, that hands out pieces of 2 MB as long as there are any, and an app may use it. So what only the chip
+    # uses now comes from there. The rest at least starts at addresses that fit, as the kernel does for others' memory.
+    ("src/freedreno/vulkan/tu_knl_kgsl.cc", "#include <linux/dma-heap.h>\n", "#include <linux/dma-buf.h>\n#include <linux/dma-heap.h>\n"),
+    ("src/freedreno/vulkan/tu_knl_kgsl.cc", "static VkResult\nkgsl_bo_init(struct tu_device *dev,", PAGES + "static VkResult\nkgsl_bo_init(struct tu_device *dev,"),
+    ("src/freedreno/vulkan/tu_knl_kgsl.cc", "   struct kgsl_gpumem_alloc_id req = {\n      .size = size,\n   };\n\n   if (mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {",
+     "   if (!dev->old_pages && !align && !client_iova && !lazy_vma && !(flags & ~(TU_BO_ALLOC_ALLOW_DUMP | TU_BO_ALLOC_IMPLICIT_SYNC))) {\n"
+     "      if (mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && size >= LARGE_PAGE && kgsl_large_pages(dev, base, out_bo, size, name))\n"
+     "         return VK_SUCCESS;\n"
+     "      align = size >= (1 << 20) ? 1 << 20 : size >= (1 << 16) ? 1 << 16 : 0;\n   }\n\n"
+     "   struct kgsl_gpumem_alloc_id req = {\n      .size = size,\n   };\n\n   if (mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {"),
     # Programs announce what they wrote, also in coherent memory, where there is nothing to do. The driver walked through all of it.
     ("src/freedreno/vulkan/tu_device.cc", "      tu_bo_sync_cache(device, mem->bo, ranges[i].offset, ranges[i].size, op);",
      "      if (mem->bo->cached_non_coherent)\n         tu_bo_sync_cache(device, mem->bo, ranges[i].offset, ranges[i].size, op);"),
@@ -303,58 +373,17 @@ CHANGES = [
      "   cmd->state.shaders[MESA_SHADER_COMPUTE] = shader;\n"),
     ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   tu_emit_compute_driver_params<CHIP>(cmd, cs, info);\n", "   tu_emit_compute_driver_params<CHIP>(cmd, cs, asked);\n"),
     ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   cmd->state.total_dispatches++;\n}", "   cmd->state.shaders[MESA_SHADER_COMPUTE] = bound;\n   cmd->state.total_dispatches++;\n}"),
-    # What small draws and steps cost. The chip keeps the descriptors of textures and buffers it has read. Whenever a game changed one of
-    # its eight sets of them, or only the shader, the driver made it forget all eight. Now it forgets those whose address changed.
-    # That holds only if the chip sees every change. In tiles it skips draws that are not visible there, together with what
-    # they set, and it may do so with draws that turn out to be empty or are switched off by a condition. So draws keep the old way
-    # unless pictures are always drawn directly, and after each draw of that sort.
-    ("src/freedreno/vulkan/tu_cmd_buffer.h", "   uint64_t set_iova[MAX_SETS];\n   uint32_t max_sets_bound;",
-     "   uint64_t set_iova[MAX_SETS];\n   uint64_t told_iova[MAX_SETS]; /* Playcrest: what the chip was last told, once told is set */\n   bool told;\n   uint32_t max_sets_bound;"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "      cmd_buffer->descriptors[i].max_sets_bound = 0;",
-     "      cmd_buffer->descriptors[i].max_sets_bound = 0;\n      cmd_buffer->descriptors[i].told = false;"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "template <chip CHIP>\nstatic void\ntu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,", SETS + "template <chip CHIP>\nstatic void\ntu6_emit_descriptor_sets(struct tu_cmd_buffer *cmd,"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   struct tu_cs *cs, state_cs;\n\n   if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {\n      sp_bindless_base_reg",
-     "   struct tu_cs *cs, state_cs;\n\n   const bool graphics = bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS;\n"
-     "   const bool all = cmd->state.predication_active ||\n"
-     "      (graphics ? cmd->device->old_draws || TU_DEBUG(GMEM) || (cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE) : cmd->device->old_steps);\n"
-     "   const uint32_t changed = tu_changed_sets(cmd, descriptors_state, all);\n"
-     "   if (!changed)\n      return;\n\n"
-     "   if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {\n      sp_bindless_base_reg"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "      .cs_bindless = bind_point == VK_PIPELINE_BIND_POINT_COMPUTE ? CHIP == A6XX ? 0x1f : 0xff : 0,\n"
-     "      .gfx_bindless = bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS ? CHIP == A6XX ? 0x1f : 0xff : 0,\n",
-     "      .cs_bindless = bind_point == VK_PIPELINE_BIND_POINT_COMPUTE ? CHIP == A6XX ? 0x1f : changed : 0,\n"
-     "      .gfx_bindless = bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS ? CHIP == A6XX ? 0x1f : changed : 0,\n"),
-    # A pass starts with everything, and so does what follows a draw that the chip may have skipped.
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   struct tu_render_pass_state *rp = &cmd->state.rp;\n\n   trace_start_draw(",
-     "   struct tu_render_pass_state *rp = &cmd->state.rp;\n\n"
-     "   if (cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)\n      cmd->state.dirty |= TU_CMD_DIRTY_DESC_SETS;\n\n   trace_start_draw("),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   cmd->state.dirty &= TU_CMD_DIRTY_COMPUTE_DESC_SETS;\n   BITSET_ZERO(cmd->vk.dynamic_graphics_state.dirty);\n   return VK_SUCCESS;",
-     "   cmd->state.dirty &= TU_CMD_DIRTY_COMPUTE_DESC_SETS;\n   BITSET_ZERO(cmd->vk.dynamic_graphics_state.dirty);\n"
-     "   if (!draw_count || cmd->state.predication_active)\n      cmd->descriptors[VK_PIPELINE_BIND_POINT_GRAPHICS].told = false;\n   return VK_SUCCESS;"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   if (!dynamic_draw_state_dirty && !(dirty & ~TU_CMD_DIRTY_COMPUTE_DESC_SETS))\n      return VK_SUCCESS;",
-     "   if (!dynamic_draw_state_dirty && !(dirty & ~TU_CMD_DIRTY_COMPUTE_DESC_SETS)) {\n"
-     "      if (!draw_count || cmd->state.predication_active)\n         cmd->descriptors[VK_PIPELINE_BIND_POINT_GRAPHICS].told = false;\n      return VK_SUCCESS;\n   }"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   tu6_draw_common<CHIP>(cmd, cs, false, vertexCount);", "   tu6_draw_common<CHIP>(cmd, cs, false, instanceCount ? vertexCount : 0);"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   tu6_draw_common<CHIP>(cmd, cs, true, indexCount);", "   tu6_draw_common<CHIP>(cmd, cs, true, instanceCount ? indexCount : 0);"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "         tu6_draw_common<CHIP>(cmd, cs, false, max_vertex_count);", "         tu6_draw_common<CHIP>(cmd, cs, false, instanceCount ? max_vertex_count : 0);"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "         tu6_draw_common<CHIP>(cmd, cs, true, max_index_count);", "         tu6_draw_common<CHIP>(cmd, cs, true, instanceCount ? max_index_count : 0);"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   uint32_t max_vertex_count = 0;\n   if (has_tess) {", "   uint32_t max_vertex_count = 0;\n   /* Playcrest: always, to know whether there is anything to draw. */ {"),
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   uint32_t max_index_count = 0;\n   if (has_tess) {", "   uint32_t max_index_count = 0;\n   /* Playcrest: always, to know whether there is anything to draw. */ {"),
-    # Lists of commands inside of others leave their own descriptors behind.
-    ("src/freedreno/vulkan/tu_cmd_buffer.cc", "   assert(commandBufferCount > 0);\n\n   /* Emit any pending flushes. */\n   if (cmd->state.pass) {",
-     "   assert(commandBufferCount > 0);\n\n   for (unsigned i = 0; i < MAX_BIND_POINTS; i++)\n      cmd->descriptors[i].told = false;\n   cmd->state.dirty |= TU_CMD_DIRTY_COMPUTE_DESC_SETS | TU_CMD_DIRTY_DESC_SETS;\n\n"
-     "   /* Emit any pending flushes. */\n   if (cmd->state.pass) {"),
     # See shaders() below.
     ("src/freedreno/vulkan/tu_device.cc", "#include \"tu_wsi.h\"\n", "#include \"tu_wsi.h\"\n#include \"playcrest.h\"\n"),
     # Each of these has its own old way, for the test on the phone (engine/gfxtest64/pace.cpp) and for phones where it is faster.
     ("src/freedreno/vulkan/tu_device.h", "struct tu_device\n{\n   struct vk_device vk;\n   struct tu_instance *instance;\n",
-     "struct tu_device\n{\n   struct vk_device vk;\n   struct tu_instance *instance;\n\n   bool old_memory, old_wide, old_heavy, old_steps, old_draws; /* Playcrest, see tu_device.cc */\n"),
+     "struct tu_device\n{\n   struct vk_device vk;\n   struct tu_instance *instance;\n\n   bool old_memory, old_pages, old_wide, old_heavy; /* Playcrest, see tu_device.cc */\n"),
     ("src/freedreno/vulkan/tu_device.cc", "   device->vk.command_buffer_ops = &tu_cmd_buffer_ops;\n", WAYS + "   device->vk.command_buffer_ops = &tu_cmd_buffer_ops;\n"),
 ]
 
 
 # Changes in these files do not change what a shader becomes.
-NOT_SHADERS = ("tu_knl.cc", "tu_cmd_buffer.cc", "tu_cmd_buffer.h", "tu_device.cc", "tu_device.h", "tu_image.cc", "tu_wsi.h", "libsync.h",
+NOT_SHADERS = ("tu_knl.cc", "tu_knl_kgsl.cc", "tu_cmd_buffer.cc", "tu_cmd_buffer.h", "tu_device.cc", "tu_device.h", "tu_image.cc", "tu_wsi.h", "libsync.h",
                "freedreno_layout.h", "fd6_layout.c", "meson.build")
 
 

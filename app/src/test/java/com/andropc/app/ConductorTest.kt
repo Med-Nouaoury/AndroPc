@@ -76,9 +76,36 @@ class ConductorTest {
 
     @Test
     fun leavesFluentGamesAlone() {
-        for (seed in 1L..20) for (work in listOf(4.0, 9.0, 14.0)) assertEquals("$seed $work", setOf(none), Session(Phone(work, seed = seed), Conductor()).play(600).seconds.map { it.third }.toSet())
+        for (seed in 1L..20) for (work in listOf(4.0, 7.0, 10.0)) assertEquals("$seed $work", setOf(none), Session(Phone(work, seed = seed), Conductor()).play(600).seconds.map { it.third }.toSet())
         // The processor holds this one back. Work saved on the graphics chip would not help.
         for (seed in 1L..20) assertEquals(setOf(none), Session(Phone(12.0, seed = seed, processor = 22.0), Conductor()).play(600).seconds.map { it.third }.toSet())
+    }
+
+    /** A game that a phone can draw at 40, but not at 60, gets there and does not stay at 30. */
+    @Test
+    fun holdsAtFortyWhatCanDoIt() {
+        for (work in listOf(12.5, 13.5, 14.5)) {
+            val sessions = (1L..20).map { Session(Phone(work, seed = it), Conductor()).play(900) }
+            val short = sessions.map { session -> session.seconds.drop(90).count { it.first < 38 } / 810.0 }.average()
+            println("work $work: below 38 in %.0f%% of the time, held at ${sessions.map { it.conductor.hold }}, changes ${sessions.map { it.changes }}".format(short * 100))
+            assertTrue("$work", short < 0.35 && sessions.count { it.conductor.hold != 30 } >= 17)
+        }
+        // What was too heavy yesterday may not be today: a better version of the app, or a cooler phone.
+        val later = (1L..20).map { Session(Phone(11.0, seed = it), Conductor(setOf(AutoSetting.STEADY))).play(600) }
+        assertTrue("${later.map { it.conductor.hold }}", later.all { it.conductor.hold != 30 })
+    }
+
+    /** A chip with little to do goes slower, so that it looks busy. The recorded case: 71% at 446 MHz, where it could do 637. */
+    @Test
+    fun seesTimeLeftBehindASlowClock() {
+        fun after(seconds: Int, clock: Int?) = Conductor(setOf(AutoSetting.STEADY)).apply {
+            repeat(20) { step(1.0, 25, 99, canShade = false, clock = clock?.let { 637 }) }
+            repeat(seconds) { step(1.0, 30, 71, canShade = false, clock = clock) }
+        }.hold
+        assertEquals(30, after(30, 446))
+        assertEquals(40, after(60, 446))
+        assertEquals(30, after(600, null))
+        assertEquals(30, after(600, 637))
     }
 
     /** What the user of a heavy game gets out of it in the first ten minutes, compared with a phone that is left to itself. */

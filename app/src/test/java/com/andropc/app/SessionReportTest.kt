@@ -22,7 +22,7 @@ class SessionReportTest {
             (60 until 120).map { "$it,${if (it % 2 == 0) 20 else 24},0,25,99,700,,35,,30,1,${600 - it},100,${2500 + it},5000,${3000 + it},1400,512" }
         val report = sessionTable(lines).lines()
         assertEquals("app 0.8.2, rows 600", report[0])
-        assertEquals("120 s of play, 26 pictures, 50% of it below 28", report[1])
+        assertEquals("120 s of play, 26 pictures, 50% of it below 28, 100% below 38", report[1])
         assertEquals(report[2].split(' ').size, report[3].split(' ').size)
         assertEquals("0 30 30 0 20 90 900 30 9.0 30 0 3000 2000 2500 10 2900 900 512", report[3])
         // Without power, because the phone was plugged in.
@@ -47,7 +47,7 @@ class SessionReportTest {
     fun tellsWhatTheGraphicsMemoryIsFor() {
         val lines = listOf("# a", names, "0,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10", "# graphics memory after 1 s: taken 2560", "1,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10")
         val report = sessionTable(lines).lines()
-        assertEquals(listOf("a", "graphics memory after 1 s: taken 2560", "2 s of play, 30 pictures, 0% of it below 28"), report.take(3))
+        assertEquals(listOf("a", "graphics memory after 1 s: taken 2560", "2 s of play, 30 pictures, 0% of it below 28, 100% below 38"), report.take(3))
         GraphicsMemory.read("info:  Playcrest memory: taken 512 used 400")
         assertEquals(" taken 512 used 400", GraphicsMemory.said)
         SleepingMemory.read("Playcrest aside: moved 640 refused 2")
