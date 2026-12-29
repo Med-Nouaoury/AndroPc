@@ -146,7 +146,7 @@ def opens(phone, _):
     if phone.playing():
         return "not tried, a game started"
     phone.shell(f"am start -n {APP}/.MainActivity >/dev/null; sleep 4", most=12)
-    version = phone.shell(f"dumpsys package {APP} | grep -m1 versionName | cut -d= -f2")
+    version = phone.shell(f"dumpsys package {APP} 2>/dev/null | grep -m1 versionName | cut -d= -f2")
     return f"{version} is open" if phone.shell(f"pidof {APP}") else "failed, the app does not stay open"
 
 
