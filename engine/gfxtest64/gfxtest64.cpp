@@ -27,7 +27,7 @@ namespace dxc {
 
 using Microsoft::WRL::ComPtr;
 
-int testEarly(IDXGIAdapter1* adapter);  // early.cpp
+int testPace(IDXGIAdapter1* adapter);  // pace.cpp
 int testTextures(IDXGIAdapter1* adapter);
 
 namespace {
@@ -500,7 +500,7 @@ private:
 
 int main(int count, char** words) {
     bool twelve = count > 1 && !strcmp(words[1], "12"), textures = count > 1 && !strcmp(words[1], "textures");
-    const bool early = count > 1 && !strcmp(words[1], "early");
+    const bool pace = count > 1 && !strcmp(words[1], "pace");
     if (count > 2) duration = atof(words[2]);
     printf("screen=%dx%d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     WNDCLASSW about{};
@@ -520,7 +520,7 @@ int main(int count, char** words) {
         printf("adapter name: %ls, video memory: %llu MB\n", card.Description, static_cast<unsigned long long>(card.DedicatedVideoMemory >> 20));
         fflush(stdout);
         if (textures) failures += testTextures(adapter.Get());
-        else if (early) failures += testEarly(adapter.Get());
+        else if (pace) failures += testPace(adapter.Get());
         else if (twelve) Test12().go(window, factory.Get(), adapter.Get());
         else test11(window, factory.Get(), adapter.Get());
     }

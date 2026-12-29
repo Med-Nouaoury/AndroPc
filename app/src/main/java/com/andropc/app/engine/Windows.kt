@@ -59,8 +59,7 @@ class Windows(
     /** Exists when [checkSleepingMemory] failed. */
     private val keepsMemory = File(drive, "playcrest-keeps-memory")
 
-    /** Holds how the app's own graphics driver may keep small textures on this phone and how long the chip then needs to
-     * read them, or [OLDER_DRIVER]. See [chooseDriver]. */
+    /** Holds the [DriverChoice] for this phone, or [OLDER_DRIVER]. See [chooseDriver]. */
     private val driver = File(drive, "playcrest-driver")
 
     /** Holds the version of the app that filled [drive] with its DirectX and controller libraries. */
@@ -411,36 +410,55 @@ class Windows(
     }
 
     /**
-     * The app has its own graphics driver, engine/turnip.py, which keeps small textures in a sixth of the memory. How short their
-     * rows may be is only known from trying: a test compares many textures with ones that are kept the usual way. After
-     * that the driver has to draw with DirectX 11 and 12. If it cannot, the ready-made one does it, as before.
+     * The app has its own graphics driver, engine/turnip.py, which keeps small textures in a sixth of the memory and does some
+     * things in another way than the original. What is right for this phone's chip is only known from trying. First, how short
+     * the rows of small textures may be: a test compares many textures with ones that are kept the usual way. Then each new way
+     * against the old one: they do the same work in turns, and the new one stays unless it is slower or draws anything else.
+     * After that the driver has to draw with DirectX 11 and 12. If it cannot, it goes on with the old ways, and if that does
+     * not help either, the ready-made driver does it, as before.
      */
     private fun chooseDriver(log: StringBuilder) {
         val program = context.unpackAsset("engine/gfxtest64.exe", File(home, "gfxtest64.exe"))
+        fun test(name: String, vararg words: String, extra: Map<String, String> = emptyMap()) =
+            run(Step("the app's graphics driver, $name", 40, program.path, *words, graphics = true, debug = GAME_DEBUG, extra = extra), log)
+        fun passes(run: ProgramRun) = run.judge() is EngineTest.Passed
         for (rows in listOf("64", "256")) {
-            driver.writeText(rows)
-            var time = ""
-            val works = listOf(arrayOf("textures"), arrayOf("11", "2"), arrayOf("12", "2")).all { words ->
-                val name = "the app's graphics driver, rows of $rows bytes, ${words.first()}"
-                val run = run(Step(name, 40, program.path, *words, graphics = true, debug = GAME_DEBUG), log)
-                Regex("time to read small textures=([0-9.]+)").find(run.output)?.let { time = " ${it.groupValues[1]}" }
-                run.judge() is EngineTest.Passed
+            var choice = DriverChoice(rows, old = DriverChoice.WAYS)
+            driver.writeText(choice.write())
+            val textures = test("rows of $rows bytes", "textures")
+            if (stopReport != null) return
+            if (!passes(textures)) continue
+            Regex("time to read small textures=([0-9.]+)").find(textures.output)?.let { choice = choice.copy(reading = it.groupValues[1]) }
+            for (tried in DriverChoice.QUESTIONS) {
+                val others = choice.old.filterNot { it in tried }
+                val output = test("new ways $tried", "pace", extra = mapOf(OLD_WAYS to others, TRY_WAYS to tried)).output
+                if (stopReport != null) return
+                choice = choice.copy(old = others + DriverChoice.compare(output, tried), measured = "${choice.measured} $tried: ${DriverChoice.summary(output)}".trim())
             }
-            driver.writeText(rows + time)
-            // What the test drew says nothing about the game.
-            GraphicsMemory.forget()
-            if (works || stopReport != null) return
+            // The same work with the driver that came with the phone, as far as that one can run it. Only for the report: it shows
+            // what this chip is able to do, and so what is still to be gained here.
+            val phones = run(Step("the phone's own graphics driver", 15, program.path, "pace", graphics = true, extra = mapOf("ANDROPC_VULKAN" to PHONES_DRIVER)), log)
+            if (stopReport != null) return
+            choice = choice.copy(measured = "${choice.measured} phone: ${DriverChoice.summary(phones.output)}")
+            for (old in listOf(choice.old, DriverChoice.WAYS).distinct()) {
+                choice = choice.copy(old = old)
+                driver.writeText(choice.write())
+                val works = listOf("11", "12").all { passes(test("old ways ${old.ifEmpty { "none" }}, DirectX $it", it, "2")) }
+                // What the tests drew says nothing about the game.
+                GraphicsMemory.forget()
+                if (works || stopReport != null) return
+            }
         }
         driver.writeText(OLDER_DRIVER)
         log.append("the app's own graphics driver does not work here, so the older one is used\n")
     }
 
-    /** What the driver is told about small textures, or null for the ready-made one. */
-    private fun smallTextures(): String? =
-        if (options.olderDriver || AutoSetting.OTHER_DRIVER in auto || !driver.exists()) null else driver.readText().substringBefore(' ').takeIf { it != OLDER_DRIVER }
+    /** What the driver was found to be good at here, or null for the ready-made one. */
+    private fun ownDriver(): DriverChoice? =
+        if (options.olderDriver || AutoSetting.OTHER_DRIVER in auto || !driver.exists()) null else DriverChoice.read(driver.readText()).takeIf { it.rows != OLDER_DRIVER }
 
     /** For the report of a session. */
-    val driverName get() = smallTextures()?.let { "own, rows of $it bytes, reading them takes ${driver.readText().substringAfter(' ', "?")}" } ?: "older"
+    val driverName get() = ownDriver()?.describe() ?: "older"
 
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
     private fun prepare(log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
@@ -583,9 +601,9 @@ class Windows(
         // Read by windows_vulkan.cpp and windows_side.cpp.
         "ANDROPC_SCREEN" to screen.path,
         "ANDROPC_LIVE" to live.path,
-        "ANDROPC_VULKAN" to if (smallTextures() == null) File(wine, "lib/libvulkan_freedreno.so").path else File(programs, "libturnip.so").path,
-        "PLAYCREST_SMALL" to smallTextures().orEmpty(),
-        EARLY to "1",
+        "ANDROPC_VULKAN" to if (ownDriver() == null) File(wine, "lib/libvulkan_freedreno.so").path else File(programs, "libturnip.so").path,
+        "PLAYCREST_SMALL" to ownDriver()?.rows.orEmpty(),
+        OLD_WAYS to ownDriver()?.old.orEmpty(),
         "MESA_SHADER_CACHE_DIR" to preparedShaders(context).path,
         // Mesa keeps nothing on Android unless it is told to. Up to 0.8.8 our own driver forgot all shaders when a game ended.
         // A shader takes about 9 KB, and a large game has 25,000 of them for each of the two drivers.
@@ -711,8 +729,10 @@ class Windows(
         /** Read by engine/aside.h. */
         private const val ASIDE = "PLAYCREST_ASIDE"
 
-        /** Read by the app's graphics driver, see engine/turnip.py. With another value the driver would prepare all shaders of all games again. */
-        private const val EARLY = "PLAYCREST_EARLY"
+        /** Read by the app's graphics driver, see engine/turnip.py: the ways of [DriverChoice.old], and those that are being compared. */
+        private const val OLD_WAYS = "PLAYCREST_OLD"
+        private const val TRY_WAYS = "PLAYCREST_TRY"
+        private const val PHONES_DRIVER = "/system/lib64/libvulkan.so"
 
         /** In place of a length of rows in [driver]. */
         private const val OLDER_DRIVER = "older"
