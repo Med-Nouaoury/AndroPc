@@ -3,9 +3,10 @@
     python tools/visit.py              everything below, at most three minutes in all
     python tools/visit.py --look       only read the recordings
 
-In this order: read what the app recorded while its owner played, copy the saved
-games to this computer, remove what earlier measuring left behind, install the
-app if the phone has another build. Then a notification says that the cable can go.
+In this order: read what the app recorded while its owner played, its log and settings
+and the phone's heat and memory, copy the saved games to this computer, remove what
+earlier measuring left behind, install the app if the phone has another build and open
+its own page once. Then a notification says that the cable can go.
 
 Rules that are kept here, and not left to whoever runs it:
   - the whole visit ends after LIMIT seconds, whatever is still open;
@@ -87,6 +88,28 @@ def recordings(phone, folder):
     return f"{len(new[-8:])} new"
 
 
+# What one visit has to bring, so that no second one is needed. Only about our app and the
+# phone's heat, clocks and memory: other apps, their crashes and their messages are not read.
+FACTS = {
+    "log.txt": "logcat -d -v time -s AndroPC",
+    "options.xml": f"run-as {APP} cat shared_prefs/options.xml",
+    "learned.xml": f"run-as {APP} cat shared_prefs/learned.xml",
+    "phone.txt": "getprop ro.build.version.release; cat /proc/meminfo; df /data; dumpsys battery; dumpsys thermalservice;"
+                 " for f in gpu_available_frequencies thermal_pwrlevel num_pwrlevels gpuclk; do echo $f; cat /sys/class/kgsl/kgsl-3d0/$f; done",
+}
+
+
+def facts(phone, folder):
+    missing = []
+    for name, line in FACTS.items():
+        text = phone.shell(line + " 2>/dev/null; true", most=10)
+        if text:
+            (folder / name).write_text(text, encoding="utf-8")
+        else:
+            missing.append(name)
+    return f"{len(FACTS) - len(missing)} of {len(FACTS)}" + (", without " + " ".join(missing) if missing else "")
+
+
 def saves(phone, folder):
     """The saved games of every Windows program. Prepared shaders and crash dumps are most of
     this folder (600 of 630 MB once), and the phone makes them again, so they stay there."""
@@ -118,6 +141,15 @@ def install(phone, _):
     return "installed" if (phone.shell(sum_) or "").startswith(want) else "failed, the old build stays"
 
 
+def opens(phone, _):
+    """Opens the app's own page, not a game, so that a build that cannot start is not left behind unseen."""
+    if phone.playing():
+        return "not tried, a game started"
+    phone.shell(f"am start -n {APP}/.MainActivity >/dev/null; sleep 4", most=12)
+    version = phone.shell(f"dumpsys package {APP} | grep -m1 versionName | cut -d= -f2")
+    return f"{version} is open" if phone.shell(f"pidof {APP}") else "failed, the app does not stay open"
+
+
 def main():
     ask = argparse.ArgumentParser()
     ask.add_argument("--look", action="store_true")
@@ -139,7 +171,7 @@ def main():
         folder = a.keep / datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
         folder.mkdir(parents=True)
         stamp.touch()
-        for step in [recordings] if a.look else [recordings, saves, clean, install]:
+        for step in [recordings] if a.look else [recordings, facts, saves, clean, install, opens]:
             result = step(phone, folder)
             bad += "failed" in result
             print(f"{time.monotonic() - start:5.0f} s  {step.__name__}: {result}", flush=True)

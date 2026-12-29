@@ -15,6 +15,8 @@ elif "ps -A" in line: print("ARGS\\nC:\\\\windows\\\\system32\\\\services.exe\\n
 elif "ls files/sessions" in line: print("one.csv\\ntwo.csv")
 elif " cat " in line: print("time,pictures")
 elif " tar " in line: print("x" * 5000)
+elif "logcat" in line: print("Numbers")
+elif "pidof" in line: print("77")
 elif "rm -f" in line: print("done")
 elif "sha256sum" in line: print("0" * 64)
 '''
@@ -39,7 +41,9 @@ f = fresh()
 out, calls, took, code = visit(f)
 assert "2 new" in out and "MB copied" in out and "install -r" in calls and "notification" in calls, out + calls
 assert calls.index(" tar ") < calls.index("rm -f") < calls.index("install -r"), calls
-assert "am start" not in calls, calls
+starts = [x for x in calls.splitlines() if "am start" in x]
+assert len(starts) == 1 and "/.MainActivity" in starts[0], calls
+assert "facts: 4 of 4" in out and "is open" in out, out
 out, calls, took, code = visit(f)
 assert "less than half a day ago" in out and not calls and code, out + calls
 out, calls, took, code = visit(f, "--again", "--look")
