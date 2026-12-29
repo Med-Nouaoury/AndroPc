@@ -163,6 +163,7 @@ python -I engine/wine.py
 | `dotnet.py` | .NET |
 | `wowbox64.py` | The translator for 32-bit programs |
 | `native.py` | DXVK and VKD3D-Proton for 64-bit games, built for ARM processors. Downloads a compiler, about 190 MB |
+| `turnip.py` | The graphics driver for Adreno chips, with small textures in less memory. Its first lines say which two files to download by hand |
 
 After `win32u.py`, `winebus.py`, `opengl.py`, `video.py` or `secure.py`, run `python -I engine/added.py`, which packs their results for the app.
 
@@ -196,7 +197,7 @@ To look for a fault in a game, add variables under **Advanced** in the settings.
 
 - [Box64](https://github.com/ptitSeb/box64) 0.4.5 (MIT) translates x86_64 code to ARM64.
 - [wowbox64](https://github.com/ptitSeb/box64/tree/1ae1ea7e1b17f6a82cfafd98f76ec03537239476/wine/wow64), also from Box64 (MIT), translates 32-bit programs inside Wine. `engine/wowbox64.py` builds it.
-- [Mesa's Turnip](https://docs.mesa3d.org/drivers/freedreno.html) (MIT) is the Vulkan driver for Adreno chips, packaged by Termux together with the libraries it needs. Mesa's [Zink](https://docs.mesa3d.org/drivers/zink.html) turns OpenGL into Vulkan.
+- [Mesa's Turnip](https://docs.mesa3d.org/drivers/freedreno.html) (MIT) is the Vulkan driver for Adreno chips. The app has it twice: built by `engine/turnip.py` with small changes of its own, and as packaged by Termux together with the libraries it needs, for phones or games on which the first one fails. Mesa's [Zink](https://docs.mesa3d.org/drivers/zink.html) turns OpenGL into Vulkan.
 - [Wine Mono](https://gitlab.winehq.org/mono/wine-mono) 11.3.0 (MIT, LGPL 2.1 and others) runs .NET Framework programs.
 - [FFmpeg](https://ffmpeg.org) (GPL 3 or later in this build) plays videos, and [GnuTLS](https://www.gnutls.org) 3.8.14 (LGPL 2.1 or later) opens secure connections. Both are packaged by Termux, with the libraries they need.
 - [FEX](https://github.com/FEX-Emu/FEX) (MIT) translates 64-bit programs inside Wine. There are two versions: FEX 2612.1 from [Hangover 12.0-rc3](https://github.com/AndreRH/hangover/releases/tag/hangover-12.0-rc3), and FEX 2608 from Hangover 11.16, packaged by Termux, for phones or games on which the newer one fails. `engine/fex.py` packs both, with a small helper of our own.

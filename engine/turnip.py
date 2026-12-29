@@ -1,6 +1,6 @@
 """Builds Mesa's Turnip, the driver for Adreno chips, for the app:
 
-    python engine/turnip.py            configures once, then builds what changed
+    python engine/turnip.py            configures once, builds what changed, and puts it into the app
 
 The source and flex/bison come from their official pages, by hand and once:
   engine/build/mesa/src/mesa-26.3.3        https://archive.mesa3d.org/mesa-26.3.3.tar.xz
@@ -26,6 +26,27 @@ OPTIONS = """
 """.split()
 
 
+TIGHT = """      /* Playcrest: small textures that are only read, see engine/turnip.py. The app says how short their rows may be. */
+      static const char *rows = getenv("PLAYCREST_SMALL");
+      static const unsigned tight_rows = !rows ? 0 : !strcmp(rows, "64") ? 1 : !strcmp(rows, "256") ? 2 : 0;
+      if (tight_rows && image->vk.image_type == VK_IMAGE_TYPE_2D && !plane_layouts && modifier == DRM_FORMAT_MOD_INVALID && tile_mode == TILE6_3 &&
+          tu6_plane_count(image->vk.format) == 1 && !params.is_3d && !params.sparse && params.nr_samples == 1 &&
+          !util_format_is_depth_or_stencil(format) &&
+          !((image->vk.usage | pCreateInfo->usage) & ~(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) &&
+          !vk_find_struct_const(pCreateInfo->pNext, EXTERNAL_MEMORY_IMAGE_CREATE_INFO)) {
+         struct fdl_layout tight;
+
+         params.tile_mode = TILE6_LINEAR;
+         params.ubwc = false;
+         params.tight = tight_rows;
+         fdl6_layout_image(&tight, &device->physical_device->dev_info, &params, NULL);
+         if (tight.size <= 32768 && tight.size * 2 <= layout->size)
+            *layout = tight;
+      }
+
+"""
+
+
 # Small changes to the source, each made once: file, what is there, what comes in its place.
 CHANGES = [
     # A check of the style of its own source, which does not know Windows' paths.
@@ -37,6 +58,21 @@ CHANGES = [
      "#if 0\n      const native_handle_t *handle"),
     # Android keeps sync_wait from apps. Mesa has its own, for kernels since 4.7, and Android 11 needs a newer one.
     ("src/util/libsync.h", "#if DETECT_OS_ANDROID\n/* On Android, rely", "#if 0\n/* On Android, rely"),
+    # Small textures. Tiles need rows of 1024 bytes for most compressed formats, but a row of a texture with 64 x 64 texels has
+    # 256 or less, and its smaller levels even less. So it took 36 KB instead of 6, and large games hold more than ten thousand
+    # of them. Without tiles the chip reads rows of 64 bytes, according to the names of its registers. Mesa itself goes down to
+    # 256 for the largest texels only, in pictures from other programs. So the app tries both ways with a test on every phone
+    # (engine/gfxtest64/textures.cpp), and sets PLAYCREST_SMALL to the one that works. Without it nothing changes.
+    ("src/freedreno/fdl/freedreno_layout.h", "   bool sparse;\n\n   bool force_disable_linear_fallback;",
+     "   bool sparse;\n\n   /* Playcrest: short rows, only for textures that nothing is drawn to. 1: of 64 bytes, 2: of at least 4 texels or blocks. */\n   unsigned tight;\n\n"
+     "   bool force_disable_linear_fallback;"),
+    ("src/freedreno/fdl/fd6_layout.c", "         if (!explicit_layout)\n            layout->pitchalign = fdl_cpp_shift(layout);",
+     "         if (params->tight == 1)\n            layout->pitchalign = 0;\n         else if (!explicit_layout && !params->tight)\n            layout->pitchalign = fdl_cpp_shift(layout);"),
+    ("src/freedreno/fdl/fd6_layout.c", "      if (level == params->mip_levels - 1)\n         nblocksy",
+     "      if (level == params->mip_levels - 1 && !params->tight)\n         nblocksy"),
+    ("src/freedreno/fdl/fd6_layout.c", "      layout->size = layout->layer_size * params->array_size;",
+     "      layout->size = params->tight && params->array_size == 1 ? align64(layout->size, 64) : layout->layer_size * params->array_size;"),
+    ("src/freedreno/vulkan/tu_image.cc", "      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);", TIGHT + "      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);"),
 ]
 
 
@@ -104,7 +140,11 @@ def main():
                 sys.exit("not configured, see engine/build/mesa/build.log")
         jobs = str(max(2, (os.cpu_count() or 4) - 4))
         done = subprocess.run([ninja, "-C", str(out), "-j", jobs, "-k", "0", *sys.argv[1:]], env=environment, stdout=log, stderr=log)
-    sys.exit("not built, see engine/build/mesa/build.log" if done.returncode else 0)
+    if done.returncode:
+        sys.exit("not built, see engine/build/mesa/build.log")
+    app = HERE.parent / "app/src/main/jniLibs/arm64-v8a/libturnip.so"
+    subprocess.run([NDK / "bin/llvm-strip.exe", "--strip-unneeded", "-o", app, out / "src/freedreno/vulkan/libvulkan_freedreno.so"], check=True)
+    print(f"{app}: {app.stat().st_size} bytes")
 
 
 if __name__ == "__main__":

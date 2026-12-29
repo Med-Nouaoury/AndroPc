@@ -8,8 +8,11 @@ if not exist "%OUT%" mkdir "%OUT%"
 fxc /nologo /O3 /T vs_5_0 /E vertex /Fh "%OUT%\vertex11.h" "%IN%" >nul || exit /b 1
 fxc /nologo /O3 /T ps_5_0 /E pixel /Fh "%OUT%\pixel11.h" "%IN%" >nul || exit /b 1
 fxc /nologo /O3 /T cs_5_0 /E compute /Fh "%OUT%\compute11.h" "%IN%" >nul || exit /b 1
+fxc /nologo /O3 /T cs_5_0 /E main /Fh "%OUT%\textures.h" "%~dp0textures.hlsl" >nul || exit /b 1
+fxc /nologo /O3 /T cs_5_0 /E main /D LAYERS=1 /Fh "%OUT%\layers.h" "%~dp0textures.hlsl" >nul || exit /b 1
+fxc /nologo /O3 /T cs_5_0 /E main /D CUBE=1 /Fh "%OUT%\cube.h" "%~dp0textures.hlsl" >nul || exit /b 1
 dxc -nologo -O3 -T vs_6_0 -E vertex -Fh "%OUT%\vertex12.h" "%IN%" >nul || exit /b 1
 dxc -nologo -O3 -T ps_6_0 -E pixel -Fh "%OUT%\pixel12.h" "%IN%" >nul || exit /b 1
 dxc -nologo -O3 -T cs_6_0 -E compute -Fh "%OUT%\compute12.h" "%IN%" >nul || exit /b 1
-cl /nologo /std:c++17 /EHsc /O2 /W4 /MT /I"%OUT%" "%~dp0gfxtest64.cpp" /Fo"%OUT%\\" /Fe"%OUT%\gfxtest64.exe" d3d11.lib d3d12.lib dxgi.lib user32.lib || exit /b 1
+cl /nologo /std:c++17 /EHsc /O2 /W4 /MT /I"%OUT%" "%~dp0gfxtest64.cpp" "%~dp0textures.cpp" /Fo"%OUT%\\" /Fe"%OUT%\gfxtest64.exe" d3d11.lib d3d12.lib dxgi.lib user32.lib || exit /b 1
 copy /y "%OUT%\gfxtest64.exe" "%~dp0..\..\app\src\main\assets\engine\" >nul

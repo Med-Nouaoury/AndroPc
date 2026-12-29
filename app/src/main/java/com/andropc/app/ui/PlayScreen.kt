@@ -118,7 +118,7 @@ fun PlayScreen(
             numbers = now
             frames = Screen.frames()
             // The pictures of ordinary windows say nothing about the game.
-            if (frames != before && !windows) model.count(now)
+            if (frames > before && state !is PlayState.MakingWindows && !windows) model.count(now)
         }
     }
 
@@ -141,7 +141,8 @@ fun PlayScreen(
         var height by remember { mutableIntStateOf(0) }
         val lift = Modifier.fillMaxSize().onSizeChanged { height = it.height }.offset { IntOffset(0, -liftFor(clicked, height, keyboard)) }
         AndroidView(gameView, lift)
-        if (frames == before || state is PlayState.Stopping) {
+        // While it makes Windows, the app may test its graphics driver, which draws too.
+        if (frames <= before || state is PlayState.MakingWindows || state is PlayState.Stopping) {
             Loading(state, title, cover)
         } else {
             if (title != null) Box(lift) { TouchControls(options, windows, holdsController, { typing = true }, { clicked = it.y }) { model.menu.value = true } }

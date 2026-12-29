@@ -18,6 +18,7 @@ import com.andropc.app.plan.NeedsReport
 import com.andropc.app.plan.Redistributable
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Gamepad
+import com.andropc.app.play.GraphicsMemory
 import com.andropc.app.play.Live
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
@@ -57,6 +58,9 @@ class Windows(
 
     /** Exists when [checkSleepingMemory] failed. */
     private val keepsMemory = File(drive, "playcrest-keeps-memory")
+
+    /** Holds how the app's own graphics driver may keep small textures on this phone, or [OLDER_DRIVER]. See [chooseDriver]. */
+    private val driver = File(drive, "playcrest-driver")
 
     /** Holds the version of the app that filled [drive] with its DirectX and controller libraries. */
     private val libraries = File(drive, "andropc-libraries")
@@ -359,6 +363,7 @@ class Windows(
         }
         chooseTranslator(log)
         checkSleepingMemory(log)
+        chooseDriver(log)
         // VKD3D-Proton keeps finished shaders here, see environment(). Otherwise it writes into the game's folder.
         File(drive, "drive_c/$SHADER_FOLDER").mkdirs()
         link(File(drive, DOTNET_FOLDER), dotnet)
@@ -403,6 +408,34 @@ class Windows(
         keepsMemory.writeText("")
         log.append("moving memory to a file does not work here, so games keep all of theirs\n")
     }
+
+    /**
+     * The app has its own graphics driver, engine/turnip.py, which keeps small textures in a sixth of the memory. How short their
+     * rows may be is only known from trying: a test compares many textures with ones that are kept the usual way. After
+     * that the driver has to draw with DirectX 11 and 12. If it cannot, the ready-made one does it, as before.
+     */
+    private fun chooseDriver(log: StringBuilder) {
+        val program = context.unpackAsset("engine/gfxtest64.exe", File(home, "gfxtest64.exe"))
+        for (rows in listOf("64", "256")) {
+            driver.writeText(rows)
+            val works = listOf(arrayOf("textures"), arrayOf("11", "2"), arrayOf("12", "2")).all { words ->
+                val name = "the app's graphics driver, rows of $rows bytes, ${words.first()}"
+                run(Step(name, 40, program.path, *words, graphics = true, debug = GAME_DEBUG), log).judge() is EngineTest.Passed
+            }
+            // What the test drew says nothing about the game.
+            GraphicsMemory.forget()
+            if (works || stopReport != null) return
+        }
+        driver.writeText(OLDER_DRIVER)
+        log.append("the app's own graphics driver does not work here, so the older one is used\n")
+    }
+
+    /** What the driver is told about small textures, or null for the ready-made one. */
+    private fun smallTextures(): String? =
+        if (options.olderDriver || AutoSetting.OTHER_DRIVER in auto || !driver.exists()) null else driver.readText().takeIf { it != OLDER_DRIVER }
+
+    /** For the report of a session. */
+    val driverName get() = smallTextures()?.let { "own, rows of $it bytes" } ?: "older"
 
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
     private fun prepare(log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
@@ -545,7 +578,8 @@ class Windows(
         // Read by windows_vulkan.cpp and windows_side.cpp.
         "ANDROPC_SCREEN" to screen.path,
         "ANDROPC_LIVE" to live.path,
-        "ANDROPC_VULKAN" to File(wine, "lib/libvulkan_freedreno.so").path,
+        "ANDROPC_VULKAN" to if (smallTextures() == null) File(wine, "lib/libvulkan_freedreno.so").path else File(programs, "libturnip.so").path,
+        "PLAYCREST_SMALL" to smallTextures().orEmpty(),
         "MESA_SHADER_CACHE_DIR" to preparedShaders(context).path,
         // Games write vertices and values straight into the graphics chip's memory. Without this it is memory that the
         // processor does not cache. Translated programs keep every write in order, and there each one would have to arrive
@@ -666,6 +700,9 @@ class Windows(
     companion object {
         /** Read by engine/aside.h. */
         private const val ASIDE = "PLAYCREST_ASIDE"
+
+        /** In place of a length of rows in [driver]. */
+        private const val OLDER_DRIVER = "older"
 
         fun driveC(context: Context) = File(context.filesDir, "windows/drive_c")
 

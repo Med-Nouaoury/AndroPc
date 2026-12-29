@@ -369,6 +369,7 @@ private fun GraphicsPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) 
             (listOf(0) + PlayOptions.LARGEST_TEXTURES).map { Option(it, textureName(it), if (it == 0) stringResource(R.string.textures_auto) else null) },
             options.largestTexture,
         ) { onChange(options.copy(largestTexture = it)) }
+        SwitchRow(stringResource(R.string.driver), stringResource(R.string.driver_about), options.olderDriver) { onChange(options.copy(olderDriver = it)) }
     }
 }
 

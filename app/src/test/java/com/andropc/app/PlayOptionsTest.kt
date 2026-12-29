@@ -21,7 +21,7 @@ import org.junit.Test
 class PlayOptionsTest {
     private val changed = PlayOptions(
         rows = 720, sharp = true, steady = false, smooth = false, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
-        tiles = Tiles.NEVER, shading = Shading.QUARTER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, largestTexture = 512, translation = Translation.OWN,
+        tiles = Tiles.NEVER, shading = Shading.QUARTER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, largestTexture = 512, olderDriver = true, translation = Translation.OWN,
         details = TranslationDetails(3, 0, 1, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true),
         volume = 35, soundDelay = SoundDelay.LONG, controls = Controls.KEYBOARD, buttonSize = 85, buttonOpacity = 50, mouseSpeed = 150,
         vibration = false, bar = Bar.NONE, extra = "BOX64_LOG=1\nA=b = c",

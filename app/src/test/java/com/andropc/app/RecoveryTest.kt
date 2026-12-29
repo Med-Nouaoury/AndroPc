@@ -23,7 +23,8 @@ class RecoveryTest {
     @Test
     fun hasOneAnswerForEachReason() {
         assertEquals(again, next(Problem.Crash("a.exe")))
-        assertEquals(again.copy(auto = setOf(AutoSetting.CAREFUL)), next(Problem.Crash("a.exe"), again))
+        assertEquals(again.copy(auto = setOf(AutoSetting.OTHER_DRIVER)), next(Problem.Crash("a.exe"), again))
+        assertEquals(again.copy(auto = setOf(AutoSetting.CAREFUL)), next(Problem.Crash("a.exe"), again, PlayOptions(olderDriver = true)))
         assertEquals(Attempt(setOf(AutoSetting.OTHER_LAYER)), next(Problem.NoGraphics(false)))
         assertEquals(Attempt(libraries = setOf("openal32.dll")), next(Problem.MissingLibraries(setOf("openal32.dll"))))
         for (problem in listOf(null, Problem.NoGraphics(true), Problem.MissingFunction("a.dll.B"))) assertNull(next(problem))
@@ -33,13 +34,14 @@ class RecoveryTest {
     /** Only 64-bit programs have a second translator, and only after the careful way did not help or was not possible. */
     @Test
     fun changesTheTranslatorLast() {
+        val again = again.copy(auto = setOf(AutoSetting.OTHER_DRIVER))
         val careful = next(Problem.Crash("a.exe"), again, is64Bit = true)!!
-        assertEquals(setOf(AutoSetting.CAREFUL), careful.auto)
+        assertEquals(setOf(AutoSetting.OTHER_DRIVER, AutoSetting.CAREFUL), careful.auto)
         val other = next(Problem.Crash("a.exe"), careful, is64Bit = true)!!
-        assertEquals(setOf(AutoSetting.CAREFUL, AutoSetting.OTHER_TRANSLATOR), other.auto)
+        assertEquals(careful.auto + AutoSetting.OTHER_TRANSLATOR, other.auto)
         assertNull(next(Problem.Crash("a.exe"), other, is64Bit = true))
         assertNull(next(Problem.Crash("a.exe"), careful))
-        assertEquals(setOf(AutoSetting.OTHER_TRANSLATOR), next(Problem.Crash("a.exe"), again, PlayOptions(translation = Translation.FAST), is64Bit = true)!!.auto)
+        assertEquals(again.auto + AutoSetting.OTHER_TRANSLATOR, next(Problem.Crash("a.exe"), again, PlayOptions(translation = Translation.FAST), is64Bit = true)!!.auto)
     }
 
     /** Whatever goes wrong, a game does not start again and again. */
@@ -53,9 +55,9 @@ class RecoveryTest {
                 attempt = next(listOf(first, second, third)[i % 3], attempt!!) ?: break
                 assertTrue(seen.add(attempt))
             }
-            assertTrue(seen.size <= 4)
+            assertTrue(seen.size <= 5)
         }
-        assertNull(next(Problem.Crash(null), again.copy(auto = setOf(AutoSetting.CAREFUL))))
+        assertNull(next(Problem.Crash(null), again.copy(auto = setOf(AutoSetting.OTHER_DRIVER, AutoSetting.CAREFUL))))
     }
 
     private fun after(
@@ -106,7 +108,9 @@ class RecoveryTest {
 
     @Test
     fun leavesThePlayersTranslationAlone() {
-        for (translation in Translation.entries.filter { it != Translation.BALANCED }) assertNull(next(Problem.Crash(null), again, PlayOptions(translation = translation)))
+        for (translation in Translation.entries.filter { it != Translation.BALANCED }) {
+            assertNull(next(Problem.Crash(null), again, PlayOptions(translation = translation, olderDriver = true)))
+        }
         val careful = PlayOptions().environment(setOf(AutoSetting.CAREFUL, AutoSetting.MADE_CODE))
         assertEquals(PlayOptions(translation = Translation.SAFE).environment(), careful)
     }

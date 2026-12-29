@@ -155,6 +155,7 @@
     <string name="textures_whole">Whole</string>
     <string name="textures_up_to">Up to %1$d pixels</string>
     <string name="auto_layer">Another DirectX layer, because the usual one could not draw.</string>
+    <string name="auto_driver">The older graphics driver, because the game crashed with the newer one.</string>
     <string name="auto_translator">The older translator for 64-bit programs, because the game crashed with the newer one.</string>
     <string name="auto_pixels">Fewer pixels, drawn larger with clear edges, because the graphics chip could not keep up. Choose a resolution to change this.</string>
     <string name="auto_heavy">A smaller picture, drawn larger with clear edges, because this is a heavy game.</string>
@@ -215,6 +216,8 @@
     <string name="bias_soft">Soft</string>
     <string name="bias_normal">Normal</string>
     <string name="bias_sharp">Sharp</string>
+    <string name="driver">Older graphics driver</string>
+    <string name="driver_about">Playcrest has its own one, which needs less memory. Turn this on if a game shows wrong textures.</string>
     <string name="half">Half-precision effects</string>
     <string name="half_about">Less work for the graphics chip. Some games may show wrong colors.</string>
     <string name="shading">Shading of solid things</string>

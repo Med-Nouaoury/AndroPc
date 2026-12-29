@@ -195,7 +195,13 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         windows = Windows(getApplication(), mutableOptions.value, auto)
         if (game != null) viewModelScope.launch(Dispatchers.IO) { mutableCover.value = Covers(getApplication()).load(game) }
         viewModelScope.launch(Dispatchers.IO) {
-            val show = { state: PlayState -> mutableState.update { if (it is PlayState.Stopping) it else state } }
+            val show = { state: PlayState ->
+                if (state is PlayState.Starting) {
+                    mutableBefore.value = Screen.frames()
+                    recorder.driver = windows.driverName
+                }
+                mutableState.update { if (it is PlayState.Stopping) it else state }
+            }
             val end = runInterruptible {
                 when {
                     setup -> windows.install(File(folder!!), program!!, show).also { installedStore(getApplication()).add(it.installed.orEmpty()) }

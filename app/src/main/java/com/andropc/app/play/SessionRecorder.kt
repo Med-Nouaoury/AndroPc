@@ -58,6 +58,9 @@ class SessionRecorder(private val context: Context) {
     /** What this session was played with, for the first line of its file. */
     var about = ""
 
+    /** Which graphics driver it was, known only after the driver's test. */
+    @Volatile var driver = ""
+
     @Synchronized
     fun add(numbers: Numbers, orders: Orders) {
         if (numbers.pictures <= 0) return
@@ -95,7 +98,7 @@ class SessionRecorder(private val context: Context) {
             folder.mkdirs()
             val file = File(folder, "$start-$gameId.csv")
             if (!file.exists()) {
-                file.writeText("# ${about.replace('\n', ' ')}\n$COLUMNS\n")
+                file.writeText("# ${about.replace('\n', ' ')}, driver: $driver\n$COLUMNS\n")
                 folder.listFiles().orEmpty().sortedByDescending { it.name }.drop(KEPT).forEach { it.delete() }
             }
             file.appendText(lines.toString())

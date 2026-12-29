@@ -57,7 +57,10 @@ enum class AutoSetting(val steps: Int = 0) {
     SMALLER_TEXTURES,
     SMALLEST_TEXTURES,
 
-    /** Only after a crash: like [Translation.SAFE]. See [Recovery]. */
+    /** Only after a crash: the ready-made graphics driver, see [PlayOptions.olderDriver]. It costs memory, but no speed. See [Recovery]. */
+    OTHER_DRIVER,
+
+    /** Only after a crash that [OTHER_DRIVER] did not end: like [Translation.SAFE]. See [Recovery]. */
     CAREFUL,
 
     /** Only after a crash that [CAREFUL] did not end: the older version of FEX, for 64-bit games. See [Recovery]. */
@@ -76,6 +79,7 @@ enum class AutoSetting(val steps: Int = 0) {
         HEAVY_GAME, SMALL_CHIP, FEWER_PIXELS, FEWEST_PIXELS, MORE_PIXELS, MOST_PIXELS -> options.rows == 0
         STEADY, LIGHTER, LIGHTEST, FULL_SHADING -> options.steady
         SMALLER_TEXTURES, SMALLEST_TEXTURES -> options.largestTexture == 0
+        OTHER_DRIVER -> !options.olderDriver
         FEW_SIZES, OTHER_TRANSLATOR, OTHER_LAYER -> true
     }
 

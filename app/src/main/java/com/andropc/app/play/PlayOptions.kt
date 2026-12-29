@@ -88,6 +88,9 @@ data class PlayOptions(
     /** The longest side that textures may have, in pixels. 0 leaves it to the app, and [WHOLE_TEXTURES] is no limit. */
     val largestTexture: Int = 0,
 
+    /** The ready-made graphics driver in place of the app's own one, which needs less memory for small textures. */
+    val olderDriver: Boolean = false,
+
     val translation: Translation = Translation.BALANCED,
     val details: TranslationDetails = TranslationDetails(),
 
@@ -225,7 +228,7 @@ data class PlayOptions(
         .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit).put("smooth", smooth).put("steady", steady)
         .put("filter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
         .put("tiles", tiles.name).put("shading", shading.name).put("quickReaction", quickReaction).put("card", card.name).put("toldMemory", videoMemory)
-        .put("largestTexture", largestTexture)
+        .put("largestTexture", largestTexture).put("olderDriver", olderDriver)
         .put("translation", translation.name)
         .put("memoryOrder", details.memoryOrder).put("flags", details.flags).put("blocks", details.blocks)
         .put("quickReturns", details.quickReturns).put("exactRounding", details.exactRounding)
@@ -306,6 +309,7 @@ data class PlayOptions(
                     it in VIDEO_MEMORY || it == 0
                 },
                 largestTexture = number("largestTexture", usual.largestTexture) { it in LARGEST_TEXTURES },
+                olderDriver = o.optBoolean("olderDriver", usual.olderDriver),
                 translation = o.choice("translation", usual.translation),
                 details = TranslationDetails(
                     memoryOrder = number("memoryOrder", usual.details.memoryOrder) { it in 0..3 },

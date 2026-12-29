@@ -1,6 +1,7 @@
 // A 64-bit Windows program that draws with DirectX 11 or DirectX 12 the way newer games do: shaders, a
 // compressed texture, a depth buffer and a calculation on the graphics chip. It reads its picture back to check it.
-// Run: gfxtest64.exe 11    or    gfxtest64.exe 12
+// Run: gfxtest64.exe 11    or    gfxtest64.exe 12    or    gfxtest64.exe textures (see textures.cpp)
+// A number after 11 or 12: for how many seconds.
 // Prints key=value lines; the last one is result=ok or result=failed.
 #define NOMINMAX
 #include <windows.h>
@@ -26,13 +27,16 @@ namespace dxc {
 
 using Microsoft::WRL::ComPtr;
 
+int testTextures(IDXGIAdapter1* adapter);
+
 namespace {
 
-constexpr UINT WIDTH = 800, HEIGHT = 600, SECONDS = 6, NUMBERS = 1024, BUFFERS = 3;
+constexpr UINT WIDTH = 800, HEIGHT = 600, NUMBERS = 1024, BUFFERS = 3;
 constexpr DXGI_FORMAT PIXELS = DXGI_FORMAT_R8G8B8A8_UNORM, DEPTH = DXGI_FORMAT_D32_FLOAT;
 constexpr float BLUE[] = {16 / 255.f, 32 / 255.f, 64 / 255.f, 1};
 
 int failures;
+double duration = 6;
 
 bool check(const char* name, HRESULT result) {
     if (SUCCEEDED(result)) printf("%s=ok\n", name);
@@ -94,7 +98,7 @@ void run(Draw draw) {
     double start = now(), seconds = 0;
     int frames = 0;
     HRESULT result = S_OK;
-    while (seconds < SECONDS && SUCCEEDED(result)) {
+    while (seconds < duration && SUCCEEDED(result)) {
         MSG message;
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
         result = draw(seconds, ++frames);
@@ -494,7 +498,8 @@ private:
 }  // namespace
 
 int main(int count, char** words) {
-    bool twelve = count > 1 && !strcmp(words[1], "12");
+    bool twelve = count > 1 && !strcmp(words[1], "12"), textures = count > 1 && !strcmp(words[1], "textures");
+    if (count > 2) duration = atof(words[2]);
     printf("screen=%dx%d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     WNDCLASSW about{};
     about.lpfnWndProc = DefWindowProcW;
@@ -512,7 +517,8 @@ int main(int count, char** words) {
         adapter->GetDesc1(&card);
         printf("adapter name: %ls, video memory: %llu MB\n", card.Description, static_cast<unsigned long long>(card.DedicatedVideoMemory >> 20));
         fflush(stdout);
-        if (twelve) Test12().go(window, factory.Get(), adapter.Get());
+        if (textures) failures += testTextures(adapter.Get());
+        else if (twelve) Test12().go(window, factory.Get(), adapter.Get());
         else test11(window, factory.Get(), adapter.Get());
     }
     printf("result=%s\n", failures ? "failed" : "ok");
