@@ -99,6 +99,9 @@ FACTS = {
     "crashes.txt": f"logcat -d -b crash -v time --uid=$(pm list packages -U {APP} | sed -n 's/.*uid://p' | head -1) | tail -n 700",
     "phone.txt": "getprop ro.build.version.release; cat /proc/meminfo; df /data; dumpsys battery; dumpsys thermalservice;"
                  " for f in gpu_available_frequencies thermal_pwrlevel num_pwrlevels gpuclk; do echo $f; cat /sys/class/kgsl/kgsl-3d0/$f; done",
+    # How full the graphics driver's own store of prepared shaders is (it forgets some when it is full), and for which games.
+    "shaders.txt": f"run-as {APP} sh -c 'cd no_backup/shaders && du -sk . && find . -type f | wc -l && ls -la . *' | head -n 60;"
+                   f" run-as {APP} ls -la files/windows/drive_c/users/player/AppData/Local/dxvk; grep ' /data ' /proc/mounts",
     # Which programs Android closed to get memory, in what order and why. A game is the last of them.
     "closed.txt": "logcat -d -b main,system,events -v time -t \"$(date -d @$(($(date +%s) - 1800)) '+%m-%d %H:%M:%S.000')\""
                   " lmkd:I killinfo:I lowmemorykiller:I am_kill:I am_proc_died:I am_low_memory:I '*:S' | grep -v 'cached 0' | tail -n 900",

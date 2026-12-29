@@ -13,6 +13,7 @@ if os.environ.get("BREAK", "?") in line: sys.exit(1)
 if line == "devices": print("List of devices attached" + os.environ.get("PHONES", "\\nA1\\tdevice"))
 elif "ps -A" in line: print("ARGS\\nC:\\\\windows\\\\system32\\\\services.exe\\n" + os.environ.get("GAME", ""))
 elif "ls files/sessions" in line: print("one.csv\\ntwo.csv")
+elif " du " in line: print("4 .")
 elif " cat " in line: print("time,pictures")
 elif " tar " in line: print("x" * 5000)
 elif "logcat" in line: print("Numbers")
@@ -43,7 +44,7 @@ assert "2 new" in out and "MB copied" in out and "install -r" in calls and "noti
 assert calls.index(" tar ") < calls.index("rm -f") < calls.index("install -r"), calls
 starts = [x for x in calls.splitlines() if "am start" in x]
 assert len(starts) == 1 and "/.MainActivity" in starts[0], calls
-assert "facts: 7 of 7" in out and "is open" in out, out
+assert "facts: 8 of 8" in out and "is open" in out, out
 out, calls, took, code = visit(f)
 assert "less than half a day ago" in out and not calls and code, out + calls
 out, calls, took, code = visit(f, "--again", "--look")

@@ -587,6 +587,10 @@ class Windows(
         "PLAYCREST_SMALL" to smallTextures().orEmpty(),
         EARLY to "1",
         "MESA_SHADER_CACHE_DIR" to preparedShaders(context).path,
+        // Mesa keeps nothing on Android unless it is told to. Up to 0.8.8 our own driver forgot all shaders when a game ended.
+        // A shader takes about 9 KB, and a large game has 25,000 of them for each of the two drivers.
+        "MESA_SHADER_CACHE_DISABLE" to "false",
+        "MESA_SHADER_CACHE_MAX_SIZE" to "2G",
         // Games write vertices and values straight into the graphics chip's memory. Without this it is memory that the
         // processor does not cache. Translated programs keep every write in order, and there each one would have to arrive
         // before the next. DXVK avoids that memory by itself only when it draws in tiles, VKD3D-Proton never.
