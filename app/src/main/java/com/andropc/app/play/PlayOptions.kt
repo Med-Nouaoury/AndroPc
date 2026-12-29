@@ -85,6 +85,9 @@ data class PlayOptions(
     /** What games are told, in megabytes. 0 leaves it to the app: see [videoMemoryOn]. */
     val videoMemory: Int = 0,
 
+    /** The longest side that textures may have, in pixels. 0 leaves it to the app, and [WHOLE_TEXTURES] is no limit. */
+    val largestTexture: Int = 0,
+
     val translation: Translation = Translation.BALANCED,
     val details: TranslationDetails = TranslationDetails(),
 
@@ -163,7 +166,7 @@ data class PlayOptions(
      * everything from 10 on. This has to be a file: DXVK ignores a DXVK_CONFIG of 260 characters or more, without a word.
      * [phoneMemory] is in bytes, [cores] are those of the phone's processor.
      */
-    fun graphicsConfig(phoneMemory: Long = Long.MAX_VALUE, cores: Int = 8): List<String> = buildList {
+    fun graphicsConfig(phoneMemory: Long = Long.MAX_VALUE, cores: Int = 8, auto: Set<AutoSetting> = emptySet()): List<String> = buildList {
         fun both(name: String, value: Any, newer: String = "dxgi", newerName: String = name) {
             add("d3d9.$name = $value")
             add("$newer.$newerName = $value")
@@ -190,6 +193,8 @@ data class PlayOptions(
         // Older games cannot reach more than 4 GB in all, so they keep what they were measured with.
         add("d3d9.maxAvailableMemory = ${if (videoMemory > 0) videoMemory else MOST_VIDEO_MEMORY}")
         add("dxgi.maxDeviceMemory = ${if (videoMemory > 0) videoMemory else videoMemoryOn(phoneMemory)}")
+        // Our own, see engine/native/dxvk.patch.
+        textureLimit(auto)?.let { add("d3d11.maxTextureSize = $it") }
         if (card != GraphicsCard.AUTOMATIC) {
             both("customVendorId", card.vendor)
             both("customDeviceId", card.device)
@@ -197,10 +202,27 @@ data class PlayOptions(
         }
     }
 
+    /**
+     * Textures have their picture in many sizes, each with a quarter of the pixels of the one before, and a game draws with
+     * the one that suits the distance. On a small picture that is rarely the largest, but it takes three quarters of the
+     * memory. So the first limit is about the size of the picture, where only what is very near loses something.
+     */
+    private fun textureLimit(auto: Set<AutoSetting>): Int? {
+        val suited = if (rowsWith(auto) <= 800) 1024 else 2048
+        return when {
+            largestTexture == WHOLE_TEXTURES -> null
+            largestTexture > 0 -> largestTexture
+            AutoSetting.SMALLEST_TEXTURES in auto -> suited / 2
+            AutoSetting.SMALLER_TEXTURES in auto -> suited
+            else -> null
+        }
+    }
+
     fun toJson(): String = JSONObject()
         .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit).put("smooth", smooth).put("steady", steady)
         .put("filter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
         .put("tiles", tiles.name).put("shading", shading.name).put("quickReaction", quickReaction).put("card", card.name).put("toldMemory", videoMemory)
+        .put("largestTexture", largestTexture)
         .put("translation", translation.name)
         .put("memoryOrder", details.memoryOrder).put("flags", details.flags).put("blocks", details.blocks)
         .put("quickReturns", details.quickReturns).put("exactRounding", details.exactRounding)
@@ -218,6 +240,8 @@ data class PlayOptions(
         private const val OLD_GAMES_FILTER = 16
         val TEXTURE_FILTERS = listOf(AUTOMATIC_FILTER, 0, 2, 4, 8, 16)
         val VIDEO_MEMORY = listOf(1024, 2048, 3072, 4096)
+        const val WHOLE_TEXTURES = 16384
+        val LARGEST_TEXTURES = listOf(WHOLE_TEXTURES, 2048, 1024, 512)
         /** About 1.5 times as large as usual on a phone. The usual wizard has 360 rows, the largest ones about 500. */
         private const val SETUP_ROWS = 540
 
@@ -278,6 +302,7 @@ data class PlayOptions(
                 videoMemory = number("toldMemory", o.optInt("videoMemory").takeIf { it in VIDEO_MEMORY && it != MOST_VIDEO_MEMORY } ?: usual.videoMemory) {
                     it in VIDEO_MEMORY || it == 0
                 },
+                largestTexture = number("largestTexture", usual.largestTexture) { it in LARGEST_TEXTURES },
                 translation = o.choice("translation", usual.translation),
                 details = TranslationDetails(
                     memoryOrder = number("memoryOrder", usual.details.memoryOrder) { it in 0..3 },

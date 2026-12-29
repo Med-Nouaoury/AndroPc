@@ -9,6 +9,24 @@ import android.util.Log
 import java.io.File
 import java.io.IOException
 
+/** What our DirectX layer last said about the graphics memory of the running game: what it is taken for, in MB. */
+object GraphicsMemory {
+    @Volatile
+    var said: String? = null
+        private set
+
+    /** Looks at a [line] of the game's log. */
+    fun read(line: String) {
+        if (line.contains(MARK)) said = line.substringAfter(MARK)
+    }
+
+    fun forget() {
+        said = null
+    }
+
+    private const val MARK = "Playcrest memory:"
+}
+
 /**
  * Writes down what the phone did in every second of play, in files that stay on the phone. So speed, heat and power can be
  * judged from real sessions, without a cable, which would charge the phone and warm it.
@@ -22,6 +40,7 @@ class SessionRecorder(private val context: Context) {
     private var unpluggedPictures = 0L
     private var energy = 0.0
     private var headroom = Float.NaN
+    private var said: String? = null
 
     /** What this session was played with, for the first line of its file. */
     var about = ""
@@ -47,19 +66,25 @@ class SessionRecorder(private val context: Context) {
                 watts?.let { "%.2f".format(java.util.Locale.ROOT, it) }, orders.limit, orders.shading.ordinal,
             ).plus(memory()).plus(numbers.fetched).joinToString(",") { it?.toString() ?: "" },
         ).append('\n')
+        GraphicsMemory.said?.takeIf { it != said }?.let {
+            said = it
+            lines.append("# graphics memory after ${(System.currentTimeMillis() - start) / 1000} s:$it\n")
+        }
     }
 
-    /** Adds what is new to the file of this session, and removes the oldest files. */
+    /** Adds what is new to the file of this session. With a new file, removes the oldest ones. */
     @Synchronized
     fun save(gameId: String) {
         if (lines.isEmpty()) return
         try {
             folder.mkdirs()
             val file = File(folder, "$start-$gameId.csv")
-            if (!file.exists()) file.writeText("# ${about.replace('\n', ' ')}\n$COLUMNS\n")
+            if (!file.exists()) {
+                file.writeText("# ${about.replace('\n', ' ')}\n$COLUMNS\n")
+                folder.listFiles().orEmpty().sortedByDescending { it.name }.drop(KEPT).forEach { it.delete() }
+            }
             file.appendText(lines.toString())
             lines.clear()
-            folder.listFiles().orEmpty().sortedByDescending { it.name }.drop(KEPT).forEach { it.delete() }
         } catch (e: IOException) {
             Log.w("AndroPC", "the session was not written down", e)
         }

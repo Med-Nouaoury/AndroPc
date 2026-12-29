@@ -40,10 +40,21 @@ object SessionReport {
     private fun last(context: Context, gameId: String): File? =
         File(context.filesDir, SessionRecorder.FOLDER).listFiles { file -> file.name.endsWith("-$gameId.csv") }?.maxByOrNull { it.name }
 
-    /** Why Android ended the app shortly after the last line of a session was written, or null when it did not. */
+    /** When Android closed the game during its last session because memory ran out, or null when it did not. */
+    fun closedForMemory(context: Context, gameId: String): Long? {
+        val exit = last(context, gameId)?.let { endOf(context, it.lastModified()) } ?: return null
+        // An app behind others is closed all the time, which says nothing about the game.
+        val played = exit.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+        return exit.timestamp.takeIf { played && exit.reason == ApplicationExitInfo.REASON_LOW_MEMORY }
+    }
+
+    /** How the app ended shortly after the last line of a session was written at this [time]. Null while it still runs. */
+    private fun endOf(context: Context, time: Long): ApplicationExitInfo? =
+        context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 0).lastOrNull { it.timestamp in time - 5_000..time + 60_000 }
+
+    /** Why Android ended the app, or null when it did not. */
     private fun howItEnded(context: Context, time: Long): String? {
-        val exits = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 10)
-        val exit = exits.lastOrNull { it.timestamp in time - 5_000..time + 60_000 } ?: return null
+        val exit = endOf(context, time) ?: return null
         val reason = when (exit.reason) {
             ApplicationExitInfo.REASON_LOW_MEMORY -> "low memory"
             ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE -> "crash"

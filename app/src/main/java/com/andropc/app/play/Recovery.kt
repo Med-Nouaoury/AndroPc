@@ -60,6 +60,17 @@ object Recovery {
         return if (next == now) learned else AutoSetting.learnedPictures.find { it.steps == next - before }
     }
 
+    /**
+     * What a game needs from now on, after Android closed it during play because memory ran out. Android can move most of a
+     * game out of memory for a while, but nothing that the graphics chip uses, and textures are the largest part of that.
+     */
+    fun afterClosing(learned: Set<AutoSetting>): Set<AutoSetting> =
+        if (AutoSetting.SMALLER_TEXTURES in learned || AutoSetting.SMALLEST_TEXTURES in learned) {
+            learned - AutoSetting.SMALLER_TEXTURES + AutoSetting.SMALLEST_TEXTURES
+        } else {
+            learned + AutoSetting.SMALLER_TEXTURES
+        }
+
     private const val MEASURED_SECONDS = 90
 
     /** Not all of the time, because a game loads in between. */
@@ -83,15 +94,23 @@ class LearnedStore(context: Context) {
 
     fun forget(gameId: String) = store.edit().remove(gameId).apply()
 
+    /** Android closed the game at this [time] because memory ran out. Each time counts once, however often the app asks. */
+    fun closed(gameId: String, time: Long) {
+        val key = "$gameId closed"
+        if (time <= store.getLong(key, 0)) return
+        store.edit().putLong(key, time).apply()
+        save(gameId, Recovery.afterClosing(of(gameId)))
+    }
+
     companion object {
         /**
-         * What [text] says for this [version] of the app. An update may have removed the reason for the rest, so only what the
-         * app takes back by itself outlives one. Without it, every heavy game would first heat the phone up again.
+         * What [text] says for this [version] of the app. An update may have removed the reason for the rest, so only
+         * [AutoSetting.lasting] outlives one. Without it, every heavy game would first heat the phone up again.
          */
         fun read(text: String, version: String): Set<AutoSetting> {
             val words = text.split(' ')
             val learned = words.drop(1).mapNotNull { word -> AutoSetting.entries.find { it.name == word } }.toSet()
-            return if (words.first() == version) learned else learned intersect AutoSetting.corrected
+            return if (words.first() == version) learned else learned intersect AutoSetting.lasting
         }
     }
 }

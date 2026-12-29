@@ -146,6 +146,13 @@
     <string name="auto_title_unknown">ضبطها Playcrest</string>
     <string name="auto_sizes">قائمة قصيرة لمقاسات الصورة داخل إعدادات اللعبة، لتجد المقاس الصحيح في كل مرة.</string>
     <string name="auto_careful">الترجمة الآمنة الأبطأ، لأن اللعبة انهارت بدونها.</string>
+    <string name="auto_textures">الخامات الكبيرة دون أدقّ مقاس لها، لأن أندرويد أغلق اللعبة عندما امتلأت الذاكرة. الأشياء القريبة جداً منك فقط تصير أقل حدّة قليلاً.</string>
+    <string name="graphics_memory">الذاكرة</string>
+    <string name="textures">حجم الخامات</string>
+    <string name="textures_about">الأصغر يترك ذاكرة أكثر للعبة، فلا يغلقها أندرويد. لألعاب 64 بت حتى DirectX 11.</string>
+    <string name="textures_auto">كاملة، ثم أصغر بعد أن يغلق أندرويد اللعبة</string>
+    <string name="textures_whole">كاملة</string>
+    <string name="textures_up_to">حتى %1$d بكسل</string>
     <string name="auto_layer">طبقة DirectX أخرى، لأن المعتادة لم تستطع الرسم.</string>
     <string name="auto_translator">مترجم 64 بت الأقدم، لأن اللعبة انهارت مع الأحدث.</string>
     <string name="auto_pixels">صورة أصغر تُكبَّر بحواف واضحة، لأن معالج الرسوميات لم يلحق باللعبة. اختر دقة أخرى إذا أردت تغيير ذلك.</string>

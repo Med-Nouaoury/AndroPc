@@ -227,6 +227,13 @@ private fun memoryName(megabytes: Int) =
     if (megabytes == 0) stringResource(R.string.automatic) else stringResource(R.string.gigabytes, megabytes / 1024)
 
 @Composable
+private fun textureName(side: Int) = when (side) {
+    0 -> stringResource(R.string.automatic)
+    PlayOptions.WHOLE_TEXTURES -> stringResource(R.string.textures_whole)
+    else -> stringResource(R.string.textures_up_to, side)
+}
+
+@Composable
 private fun filterName(value: Int) = when (value) {
     PlayOptions.AUTOMATIC_FILTER -> stringResource(R.string.automatic)
     0 -> stringResource(R.string.filter_game)
@@ -355,6 +362,13 @@ private fun GraphicsPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) 
             (listOf(0) + PlayOptions.VIDEO_MEMORY).map { Option(it, memoryName(it), if (it == 0) stringResource(R.string.video_memory_auto) else null) },
             options.videoMemory,
         ) { onChange(options.copy(videoMemory = it)) }
+    }
+    Panel(title = stringResource(R.string.graphics_memory)) {
+        ChoiceRow(
+            stringResource(R.string.textures), stringResource(R.string.textures_about),
+            (listOf(0) + PlayOptions.LARGEST_TEXTURES).map { Option(it, textureName(it), if (it == 0) stringResource(R.string.textures_auto) else null) },
+            options.largestTexture,
+        ) { onChange(options.copy(largestTexture = it)) }
     }
 }
 

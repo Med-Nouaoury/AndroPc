@@ -21,7 +21,7 @@ import org.junit.Test
 class PlayOptionsTest {
     private val changed = PlayOptions(
         rows = 720, sharp = true, steady = false, smooth = false, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
-        tiles = Tiles.NEVER, shading = Shading.QUARTER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, translation = Translation.OWN,
+        tiles = Tiles.NEVER, shading = Shading.QUARTER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, largestTexture = 512, translation = Translation.OWN,
         details = TranslationDetails(3, 0, 1, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true),
         volume = 35, soundDelay = SoundDelay.LONG, controls = Controls.KEYBOARD, buttonSize = 85, buttonOpacity = 50, mouseSpeed = 150,
         vibration = false, bar = Bar.NONE, extra = "BOX64_LOG=1\nA=b = c",
@@ -95,7 +95,7 @@ class PlayOptionsTest {
         assertEquals(
             "d3d9.maxFrameRate = 40; dxgi.maxFrameRate = 40; d3d9.samplerLodBias = -0.5; d3d11.samplerLodBias = -0.5; " +
                 "d3d9.useFP16 = True; dxvk.tilerMode = False; d3d9.maxFrameLatency = 1; dxgi.maxFrameLatency = 1; " +
-                "dxvk.numCompilerThreads = 5; d3d9.maxAvailableMemory = 1024; dxgi.maxDeviceMemory = 1024; d3d9.customVendorId = 10de; dxgi.customVendorId = 10de; " +
+                "dxvk.numCompilerThreads = 5; d3d9.maxAvailableMemory = 1024; dxgi.maxDeviceMemory = 1024; d3d11.maxTextureSize = 512; d3d9.customVendorId = 10de; dxgi.customVendorId = 10de; " +
                 "d3d9.customDeviceId = 1c03; dxgi.customDeviceId = 1c03; " +
                 "d3d9.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"; dxgi.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"",
             changed.graphicsConfig().joinToString("; "),
@@ -180,5 +180,19 @@ class PlayOptionsTest {
         assertEquals(50, speed.steady)
         speed.add(12)
         assertEquals(41, speed.steady)
+    }
+
+    /** Only after Android closed the game, and in steps that follow the size of the picture. The player's choice comes first. */
+    @Test
+    fun leavesOutLargeTexturesWhenMemoryRanOut() {
+        fun limit(auto: Set<AutoSetting>, options: PlayOptions = PlayOptions()) =
+            options.graphicsConfig(auto = auto).find { it.startsWith("d3d11.maxTextureSize = ") }?.substringAfter("= ")?.toInt()
+        assertEquals(null, limit(emptySet()))
+        assertEquals(2048, limit(setOf(AutoSetting.SMALLER_TEXTURES)))
+        assertEquals(1024, limit(setOf(AutoSetting.SMALLER_TEXTURES, AutoSetting.HEAVY_GAME)))
+        assertEquals(1024, limit(setOf(AutoSetting.SMALLER_TEXTURES), PlayOptions(rows = 600)))
+        assertEquals(512, limit(setOf(AutoSetting.SMALLEST_TEXTURES), PlayOptions(rows = 600)))
+        assertEquals(null, limit(setOf(AutoSetting.SMALLEST_TEXTURES), PlayOptions(largestTexture = PlayOptions.WHOLE_TEXTURES)))
+        assertEquals(2048, limit(setOf(AutoSetting.SMALLEST_TEXTURES), PlayOptions(largestTexture = 2048)))
     }
 }

@@ -121,4 +121,15 @@ class RecoveryTest {
         assertEquals(setOf(AutoSetting.STEADY, AutoSetting.LIGHTER, AutoSetting.FEWER_PIXELS), LearnedStore.read(text, "22"))
         assertEquals(emptySet<AutoSetting>(), LearnedStore.read("21", "22"))
     }
+
+    /** An update of the app does not make the game run out of memory again to learn it. */
+    @Test
+    fun takesLessMemoryEachTimeAndroidClosesTheGame() {
+        val once = Recovery.afterClosing(setOf(AutoSetting.STEADY))
+        assertEquals(setOf(AutoSetting.STEADY, AutoSetting.SMALLER_TEXTURES), once)
+        val twice = Recovery.afterClosing(once)
+        assertEquals(setOf(AutoSetting.STEADY, AutoSetting.SMALLEST_TEXTURES), twice)
+        assertEquals(twice, Recovery.afterClosing(twice))
+        assertEquals(setOf(AutoSetting.SMALLER_TEXTURES), LearnedStore.read("23 CAREFUL SMALLER_TEXTURES", "24"))
+    }
 }

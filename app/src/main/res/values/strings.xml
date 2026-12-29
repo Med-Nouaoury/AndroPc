@@ -147,6 +147,13 @@
     <string name="auto_title_unknown">Set by Playcrest</string>
     <string name="auto_sizes">A short list of picture sizes in the game\'s own settings, so that it finds the right one again.</string>
     <string name="auto_careful">The slower, safer translation, because the game crashed without it.</string>
+    <string name="auto_textures">Large textures without their finest size, because Android closed the game when memory ran out. Only things very close to you look a little softer.</string>
+    <string name="graphics_memory">Memory</string>
+    <string name="textures">Size of textures</string>
+    <string name="textures_about">Smaller ones leave more memory for the game, so that Android does not close it. For 64-bit games up to DirectX 11.</string>
+    <string name="textures_auto">Whole, and smaller after Android has closed the game</string>
+    <string name="textures_whole">Whole</string>
+    <string name="textures_up_to">Up to %1$d pixels</string>
     <string name="auto_layer">Another DirectX layer, because the usual one could not draw.</string>
     <string name="auto_translator">The older translator for 64-bit programs, because the game crashed with the newer one.</string>
     <string name="auto_pixels">Fewer pixels, drawn larger with clear edges, because the graphics chip could not keep up. Choose a resolution to change this.</string>

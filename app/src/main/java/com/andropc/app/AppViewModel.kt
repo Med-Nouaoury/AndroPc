@@ -27,6 +27,7 @@ import com.andropc.app.library.pathOf
 import com.andropc.app.plan.NeedsReport
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.LearnedStore
+import com.andropc.app.play.SessionReport
 import com.andropc.app.play.NeedsStore
 import com.andropc.app.play.OptionStore
 import com.andropc.app.play.PlayHistory
@@ -92,6 +93,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         work {
             try {
                 val games = library.load()
+                learnFromClosing(games)
                 mutableState.update { it.copy(games = games) }
                 refreshPlayed()
                 games.forEach(::loadCover)
@@ -100,6 +102,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 say(R.string.error_load)
             }
         }
+    }
+
+    /** When Android closes a game, it closes the app with it. So the app finds out at its next start. */
+    private fun learnFromClosing(games: List<Game>) = games.filter { AutoSetting.canShrinkTextures(it.scan) }.forEach { game ->
+        SessionReport.closedForMemory(getApplication(), game.id)?.let { learnedStore.closed(game.id, it) }
     }
 
     /** For games from before 0.8.0, which did not count them. */

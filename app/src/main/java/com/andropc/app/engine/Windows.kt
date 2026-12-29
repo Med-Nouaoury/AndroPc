@@ -548,7 +548,7 @@ class Windows(
 
     /** Writes the options of the DirectX layers down, and returns where programs find them. */
     private fun graphicsConfig(): String {
-        val lines = options.graphicsConfig(phoneMemory, Runtime.getRuntime().availableProcessors())
+        val lines = options.graphicsConfig(phoneMemory, Runtime.getRuntime().availableProcessors(), auto)
         File(drive, "drive_c/$GRAPHICS_CONFIG").writeText(lines.joinToString("\n", postfix = "\n"))
         return windowsPath(GRAPHICS_CONFIG)
     }

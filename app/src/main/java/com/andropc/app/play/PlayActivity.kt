@@ -184,6 +184,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         if (started) return
         started = true
         gameId = game
+        GraphicsMemory.forget()
         this.auto = auto
         val options = store.forGame(game, auto)
         mutableOptions.value = if (setup) options.forSetup() else options
@@ -307,8 +308,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     fun count(numbers: Numbers) {
         speed.add(numbers.pictures, numbers.gpu)
         recorder.add(numbers, Live.orders)
-        // Often, because Android may end the app without asking, and the last seconds then tell why.
-        if (speed.seconds % 10 == 0) gameId?.let(recorder::save)
+        // Every second, because Android may end the app without asking, and the last ones then tell why.
+        gameId?.let { viewModelScope.launch(Dispatchers.IO) { recorder.save(it) } }
         if (speed.seconds - savedSeconds >= 60) {
             saveTime()
             learn()

@@ -43,11 +43,11 @@ assert "2 new" in out and "MB copied" in out and "install -r" in calls and "noti
 assert calls.index(" tar ") < calls.index("rm -f") < calls.index("install -r"), calls
 starts = [x for x in calls.splitlines() if "am start" in x]
 assert len(starts) == 1 and "/.MainActivity" in starts[0], calls
-assert "facts: 4 of 4" in out and "is open" in out, out
+assert "facts: 5 of 5" in out and "is open" in out, out
 out, calls, took, code = visit(f)
 assert "less than half a day ago" in out and not calls and code, out + calls
 out, calls, took, code = visit(f, "--again", "--look")
-assert "0 new" in out and "install" not in calls and " tar " not in calls, out + calls
+assert "0 new" in out and " tar " in calls and not any(x in calls for x in ("install", "rm -f", "am start")), out + calls
 
 out, calls, took, code = visit(fresh(), GAME="G:\\Game\\Game.exe")
 assert "a game is running" in out and "install" not in calls and code, out + calls

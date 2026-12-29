@@ -1,3 +1,87 @@
+diff --git a/src/d3d11/d3d11_context.cpp b/src/d3d11/d3d11_context.cpp
+index 6fd48cc..c708b87 100644
+--- a/src/d3d11/d3d11_context.cpp
++++ b/src/d3d11/d3d11_context.cpp
+@@ -4275,6 +4275,25 @@ namespace dxvk {
+     if (pDstTexture->Desc()->SampleDesc.Count != pSrcTexture->Desc()->SampleDesc.Count)
+       return;
+ 
++    // Nothing to do for levels that the images do not have
++    if (pDstLayers->mipLevel < pDstTexture->SkippedLevels())
++      return;
++
++    if (pSrcLayers->mipLevel < pSrcTexture->SkippedLevels()) {
++      static std::atomic<bool> s_errorShown = { false };
++
++      if (!s_errorShown.exchange(true))
++        Logger::warn("Playcrest: The game reads a mip level that was left out");
++
++      return;
++    }
++
++    VkImageSubresourceLayers dstImageLayers = *pDstLayers;
++    dstImageLayers.mipLevel -= pDstTexture->SkippedLevels();
++
++    VkImageSubresourceLayers srcImageLayers = *pSrcLayers;
++    srcImageLayers.mipLevel -= pSrcTexture->SkippedLevels();
++
+     // Obviously, the copy region must not be empty
+     VkExtent3D dstMipExtent = pDstTexture->MipLevelExtent(pDstLayers->mipLevel);
+     VkExtent3D srcMipExtent = pSrcTexture->MipLevelExtent(pSrcLayers->mipLevel);
+@@ -4331,8 +4350,8 @@ namespace dxvk {
+       EmitCs([
+         cDstImage  = pDstTexture->GetImage(),
+         cSrcImage  = pSrcTexture->GetImage(),
+-        cDstLayers = *pDstLayers,
+-        cSrcLayers = *pSrcLayers,
++        cDstLayers = dstImageLayers,
++        cSrcLayers = srcImageLayers,
+         cDstOffset = DstOffset,
+         cSrcOffset = SrcOffset,
+         cExtent    = SrcExtent
+@@ -4386,7 +4405,7 @@ namespace dxvk {
+ 
+           if (dstIsImage) {
+             VkImageSubresourceLayers dstLayer = { dstAspectMask,
+-              pDstLayers->mipLevel, pDstLayers->baseArrayLayer + i, 1 };
++              dstImageLayers.mipLevel, pDstLayers->baseArrayLayer + i, 1 };
+ 
+             EmitCs([
+               cDstImage   = pDstTexture->GetImage(),
+@@ -4406,7 +4425,7 @@ namespace dxvk {
+             });
+           } else if (srcIsImage) {
+             VkImageSubresourceLayers srcLayer = { srcAspectMask,
+-              pSrcLayers->mipLevel, pSrcLayers->baseArrayLayer + i, 1 };
++              srcImageLayers.mipLevel, pSrcLayers->baseArrayLayer + i, 1 };
+ 
+             EmitCs([
+               cSrcImage   = pSrcTexture->GetImage(),
+@@ -5665,6 +5684,10 @@ namespace dxvk {
+     auto subresource = pDstTexture->GetSubresourceFromIndex(
+         formatInfo->aspectMask, DstSubresource);
+ 
++    // The image does not have this level
++    if (subresource.mipLevel < pDstTexture->SkippedLevels())
++      return;
++
+     VkExtent3D mipExtent = pDstTexture->MipLevelExtent(subresource.mipLevel);
+ 
+     VkOffset3D offset = { 0, 0, 0 };
+@@ -5716,9 +5739,12 @@ namespace dxvk {
+       pDstSubresource->arrayLayer, pDstTexture->Desc()->MipLevels);
+ 
+     if (dstIsImage) {
++      VkImageSubresource imageSubresource = *pDstSubresource;
++      imageSubresource.mipLevel -= pDstTexture->SkippedLevels();
++
+       EmitCs([
+         cDstImage         = pDstTexture->GetImage(),
+-        cDstLayers        = vk::makeSubresourceLayers(*pDstSubresource),
++        cDstLayers        = vk::makeSubresourceLayers(imageSubresource),
+         cDstOffset        = DstOffset,
+         cDstExtent        = DstExtent,
+         cStagingSlice     = std::move(StagingBuffer),
 diff --git a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
 index 303eacd..e623280 100644
 --- a/src/d3d11/d3d11_context_imm.cpp
@@ -11,6 +95,239 @@ index 303eacd..e623280 100644
          ThrottleDiscard(bufferSize);
  
        return S_OK;
+diff --git a/src/d3d11/d3d11_initializer.cpp b/src/d3d11/d3d11_initializer.cpp
+index 5718939..b2b841f 100644
+--- a/src/d3d11/d3d11_initializer.cpp
++++ b/src/d3d11/d3d11_initializer.cpp
+@@ -190,9 +190,9 @@ namespace dxvk {
+           uint32_t index = D3D11CalcSubresource(mip, layer, desc->MipLevels);
+           VkExtent3D mipLevelExtent = pTexture->MipLevelExtent(mip);
+ 
+-          if (pTexture->HasImage()) {
++          if (pTexture->HasImage() && mip >= pTexture->SkippedLevels()) {
+             VkDeviceSize mipSizePerLayer = util::computeImageDataSize(
+-              packedFormat, image->mipLevelExtent(mip), formatInfo->aspectMask);
++              packedFormat, mipLevelExtent, formatInfo->aspectMask);
+ 
+             util::packImageData(stagingSlice.mapPtr(dataOffset),
+               pInitialData[index].pSysMem, pInitialData[index].SysMemPitch, pInitialData[index].SysMemSlicePitch,
+diff --git a/src/d3d11/d3d11_options.cpp b/src/d3d11/d3d11_options.cpp
+index 84cfbf5..4c11eed 100644
+--- a/src/d3d11/d3d11_options.cpp
++++ b/src/d3d11/d3d11_options.cpp
+@@ -23,6 +23,7 @@ namespace dxvk {
+     this->clampNegativeLodBias  = config.getOption<bool>("d3d11.clampNegativeLodBias", false);
+     this->forceSampleRateShading = config.getOption<bool>("d3d11.forceSampleRateShading", false);
+     this->disableMsaa           = config.getOption<bool>("d3d11.disableMsaa", false);
++    this->maxTextureSize        = uint32_t(std::max(config.getOption<int32_t>("d3d11.maxTextureSize", 0), 0));
+     this->enableContextLock     = config.getOption<bool>("d3d11.enableContextLock", false);
+     this->deferSurfaceCreation  = config.getOption<bool>("dxgi.deferSurfaceCreation", false);
+     this->maxFrameLatency       = config.getOption<int32_t>("dxgi.maxFrameLatency", 0);
+diff --git a/src/d3d11/d3d11_options.h b/src/d3d11/d3d11_options.h
+index 0cd87db..ae49e70 100644
+--- a/src/d3d11/d3d11_options.h
++++ b/src/d3d11/d3d11_options.h
+@@ -78,6 +78,11 @@ namespace dxvk {
+     /// performs the required shader and resolve fixups.
+     bool disableMsaa = false;
+ 
++    /// Playcrest: Compressed textures that are only read by shaders get
++    /// no mip levels larger than this. The game does not learn of it.
++    /// 0 keeps everything.
++    uint32_t maxTextureSize = 0;
++
+     /// Dynamic resources with the given bind flags will be allocated
+     /// in cached system memory. Enabled automatically when recording
+     /// an api trace.
+diff --git a/src/d3d11/d3d11_texture.cpp b/src/d3d11/d3d11_texture.cpp
+index 2da6f5c..d80f05a 100644
+--- a/src/d3d11/d3d11_texture.cpp
++++ b/src/d3d11/d3d11_texture.cpp
+@@ -3,6 +3,8 @@
+ #include "d3d11_gdi.h"
+ #include "d3d11_texture.h"
+ 
++#include <atomic>
++
+ #include "../util/util_shared_res.h"
+ #include "../util/util_win32_compat.h"
+ 
+@@ -49,6 +51,13 @@ namespace dxvk {
+     if (hSharedHandle == nullptr)
+       hSharedHandle = INVALID_HANDLE_VALUE;
+ 
++    if (!vkImage && !p11on12Info && !DxgiUsage && hSharedHandle == INVALID_HANDLE_VALUE) {
++      m_skippedLevels = DetermineSkippedLevels();
++
++      imageInfo.extent = MipLevelExtent(m_skippedLevels);
++      imageInfo.mipLevels -= m_skippedLevels;
++    }
++
+     const auto sharingFlags = D3D11_RESOURCE_MISC_SHARED|D3D11_RESOURCE_MISC_SHARED_NTHANDLE|D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+ 
+     if (m_desc.MiscFlags & sharingFlags) {
+@@ -244,6 +253,8 @@ namespace dxvk {
+     else
+       m_image = m_device->GetDXVKDevice()->importImage(imageInfo, vkImage, memoryProperties);
+ 
++    CountMemory(true);
++
+     if (m_mapMode == D3D11_COMMON_TEXTURE_MAP_MODE_DIRECT)
+       m_mapPtr = m_image->mapPtr(0);
+ 
+@@ -263,7 +274,88 @@ namespace dxvk {
+   
+   
+   D3D11CommonTexture::~D3D11CommonTexture() {
+-    
++    if (m_image)
++      CountMemory(false);
++  }
++
++
++  uint32_t D3D11CommonTexture::DetermineSkippedLevels() const {
++    uint32_t limit = m_device->GetOptions()->maxTextureSize;
++
++    if (!limit || m_dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D)
++      return 0u;
++
++    // Only textures that nothing but a copy can write to, and that
++    // the game cannot map. The others are what the game draws.
++    if (m_desc.BindFlags != D3D11_BIND_SHADER_RESOURCE || m_desc.CPUAccessFlags
++     || (m_desc.Usage != D3D11_USAGE_DEFAULT && m_desc.Usage != D3D11_USAGE_IMMUTABLE)
++     || (m_desc.MiscFlags & ~(D3D11_RESOURCE_MISC_TEXTURECUBE | D3D11_RESOURCE_MISC_RESOURCE_CLAMP)))
++      return 0u;
++
++    // Others may be tables, whose entries shaders read by their place
++    if (!lookupFormatInfo(m_packedFormat)->flags.test(DxvkFormatFlag::BlockCompressed))
++      return 0u;
++
++    // The limit is one size for all, not a number of levels. So whatever
++    // a game copies from one texture into another is either in both, or
++    // too large for both.
++    uint32_t skipped = 0u;
++
++    while (skipped + 1u < m_desc.MipLevels
++        && std::max(m_desc.Width, m_desc.Height) >> skipped > limit)
++      skipped++;
++
++    return skipped;
++  }
++
++
++  void D3D11CommonTexture::CountMemory(
++          bool                  Created) const {
++    // What the graphics memory of a game consists of, for its log. On a
++    // phone this decides whether Android lets the game run.
++    static std::atomic<int64_t> s_textures = { 0 };
++    static std::atomic<int64_t> s_targets = { 0 };
++    static std::atomic<int64_t> s_large = { 0 };
++    static std::atomic<int64_t> s_skipped = { 0 };
++    static std::atomic<uint64_t> s_reported = { 0u };
++
++    constexpr uint64_t Step = 256ull << 20;
++    constexpr uint32_t Large = 1024u;
++
++    bool isTarget = m_desc.BindFlags & (D3D11_BIND_RENDER_TARGET
++      | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS);
++
++    int64_t sign = Created ? 1 : -1;
++    (isTarget ? s_targets : s_textures) += sign * int64_t(m_image->getMemoryInfo().size);
++
++    if (!isTarget) {
++      for (uint32_t i = 0; i < m_desc.MipLevels; i++) {
++        VkExtent3D extent = MipLevelExtent(i);
++
++        if (std::max(extent.width, extent.height) <= Large && i >= m_skippedLevels)
++          break;
++
++        int64_t size = m_desc.ArraySize * util::computeImageDataSize(m_packedFormat, extent);
++        (i < m_skippedLevels ? s_skipped : s_large) += sign * size;
++      }
++    }
++
++    if (!Created)
++      return;
++
++    DxvkMemoryStats stats = m_device->GetDXVKDevice()->getMemoryStats(0u);
++    uint64_t reported = s_reported.load();
++    uint64_t now = stats.memoryAllocated / Step;
++
++    if (now > reported && s_reported.compare_exchange_strong(reported, now)) {
++      Logger::info(str::format("Playcrest memory:",
++        " taken ", stats.memoryAllocated >> 20,
++        " used ", stats.memoryUsed >> 20,
++        " textures ", s_textures.load() >> 20,
++        " above1024 ", s_large.load() >> 20,
++        " leftout ", s_skipped.load() >> 20,
++        " drawn ", s_targets.load() >> 20));
++    }
+   }
+   
+   
+diff --git a/src/d3d11/d3d11_texture.h b/src/d3d11/d3d11_texture.h
+index 589603c..cc62827 100644
+--- a/src/d3d11/d3d11_texture.h
++++ b/src/d3d11/d3d11_texture.h
+@@ -148,6 +148,19 @@ namespace dxvk {
+         VkExtent3D { m_desc.Width, m_desc.Height, m_desc.Depth }, Level);
+     }
+ 
++    /**
++     * \brief Playcrest: Number of mip levels that the image lacks
++     *
++     * The image of a large texture may begin with a smaller mip level than
++     * the description says, see \c D3D11Options::maxTextureSize. Mip levels
++     * and subresources in this class are those that the game knows, so this
++     * has to be subtracted from a mip level wherever the image is used.
++     * \returns Number of missing mip levels, the largest ones
++     */
++    uint32_t SkippedLevels() const {
++      return m_skippedLevels;
++    }
++
+     /**
+      * \brief Special DXGI usage flags
+      *
+@@ -581,6 +594,7 @@ namespace dxvk {
+     D3D11_COMMON_TEXTURE_MAP_MODE m_mapMode;
+     DXGI_USAGE                    m_dxgiUsage;
+     VkFormat                      m_packedFormat;
++    uint32_t                      m_skippedLevels = 0u;
+     
+     Rc<DxvkImage>                 m_image;
+     small_vector<MappedBuffer, 6> m_buffers;
+@@ -612,6 +626,11 @@ namespace dxvk {
+ 
+     void ExportImageInfo();
+ 
++    uint32_t DetermineSkippedLevels() const;
++
++    void CountMemory(
++            bool                  Created) const;
++
+     static BOOL IsR32UavCompatibleFormat(
+             DXGI_FORMAT           Format);
+ 
+diff --git a/src/d3d11/d3d11_view_srv.cpp b/src/d3d11/d3d11_view_srv.cpp
+index 78f4830..53491a8 100644
+--- a/src/d3d11/d3d11_view_srv.cpp
++++ b/src/d3d11/d3d11_view_srv.cpp
+@@ -176,6 +176,14 @@ namespace dxvk {
+       m_info.Image.NumLevels = viewInfo.mipCount;
+       m_info.Image.NumLayers = viewInfo.layerCount;
+ 
++      // The image may lack the largest levels. A view of
++      // only those shows the largest one that there is.
++      if (uint32_t skipped = texture->SkippedLevels()) {
++        uint32_t end = std::max<uint32_t>(viewInfo.mipIndex + viewInfo.mipCount, skipped + 1u);
++        viewInfo.mipIndex = std::max<uint32_t>(viewInfo.mipIndex, skipped) - skipped;
++        viewInfo.mipCount = end - skipped - viewInfo.mipIndex;
++      }
++
+       // Create the underlying image view object
+       m_imageView = texture->GetImage()->createView(viewInfo);
+     }
 diff --git a/src/dxgi/dxgi_adapter.cpp b/src/dxgi/dxgi_adapter.cpp
 index b10026e..ef5c2eb 100644
 --- a/src/dxgi/dxgi_adapter.cpp

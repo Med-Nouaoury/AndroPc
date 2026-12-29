@@ -8,6 +8,7 @@ program calls them as if they were made for a PC, but they run directly on the p
 The 32-bit files stay as released, because Windows has no such mix for 32-bit programs.
 
 python -I engine/native.py [dxvk] [vkd3d]     (after wine.py, which unpacks the released files)
+python -I engine/native.py test               (tests our own changes to DXVK on this PC's graphics card)
 Needs git, the Android NDK and its CMake package for ninja.
 """
 import hashlib, os, pathlib, re, shutil, subprocess, sys, urllib.request, zipfile
@@ -117,12 +118,14 @@ def save(name):
     print(f"{name}.patch: {len(found)} bytes")
 
 
-def cross_file():
-    """The projects' own build-arm64x.txt, with full paths."""
+def cross_file(pc=False):
+    """The projects' own build-arm64x.txt, with full paths. With [pc] for an ordinary PC."""
     bin_folder = (BUILD / COMPILER / "bin").as_posix()
-    program = lambda name: f"'{bin_folder}/arm64ec-w64-mingw32-{name}{'.exe' if os.name == 'nt' else ''}'"
-    flags = "['-march=armv8.2-a', '-mtune=cortex-x3', '-marm64x']"
-    path = BUILD / "arm64x.txt"
+    prefix, cpu = ("x86_64", "x86_64") if pc else ("arm64ec", "aarch64")
+    program = lambda name: f"'{bin_folder}/{prefix}-w64-mingw32-{name}{'.exe' if os.name == 'nt' else ''}'"
+    flags = "['-msse3']" if pc else "['-march=armv8.2-a', '-mtune=cortex-x3', '-marm64x']"
+    link = "[]" if pc else "['-marm64x']"
+    path = BUILD / ("pc.txt" if pc else "arm64x.txt")
     path.write_text(f"""[binaries]
 c = {program('gcc')}
 cpp = {program('g++')}
@@ -139,36 +142,61 @@ needs_exe_wrapper = true
 [built-in options]
 c_args = {flags}
 cpp_args = {flags}
-c_link_args = ['-marm64x']
-cpp_link_args = ['-marm64x']
+c_link_args = {link}
+cpp_link_args = {link}
 
 [host_machine]
 system = 'windows'
-cpu_family = 'aarch64'
-cpu = 'aarch64'
+cpu_family = '{cpu}'
+cpu = '{cpu}'
 endian = 'little'
 """)
     return path
 
 
-def build(name):
-    folder, objects = source(name), BUILD / f"{name}-objects"
+def build(name, pc=False):
+    folder, objects = source(name), BUILD / f"{name}-{'pc' if pc else 'objects'}"
     ninja = next((SDK / "cmake").glob("*/bin/ninja*"))
     environment = {**os.environ, "NINJA": str(ninja), "PATH": f"{BUILD / COMPILER / 'bin'}{os.pathsep}{os.environ['PATH']}"}
-    with open(BUILD / f"{name}.log", "w") as log:
+    with open(BUILD / f"{objects.name}.log", "w") as log:
         if not (objects / "build.ninja").exists():
             shutil.rmtree(objects, ignore_errors=True)
             extra = ["-Denable_tests=false", "-Denable_extras=false"] if name == "vkd3d" else []
-            run(sys.executable, "-I", BUILD / "meson/meson.py", "setup", "--cross-file", cross_file(), "--buildtype", "release",
+            run(sys.executable, "-I", BUILD / "meson/meson.py", "setup", "--cross-file", cross_file(pc), "--buildtype", "release",
                 "-Db_ndebug=if-release", "--wrap-mode", "nodownload", *extra, objects, folder, env=environment, stdout=log, stderr=log)
         run(ninja, "-C", objects, "-j", max(2, (os.cpu_count() or 4) - 2), env=environment, stdout=log, stderr=log)
+    if pc:
+        return objects
     for file in SOURCES[name][4]:
         target = LAYER / pathlib.Path(file).name
         run(BUILD / COMPILER / "bin/llvm-strip", objects / file, "-o", target)
         print(f"{target.name}: {target.stat().st_size / 2**20:.1f} MB")
 
 
+def test():
+    """Draws the same with and without our options, and with the DirectX of this PC."""
+    objects, folder = build("dxvk", pc=True), BUILD / "test"
+    folder.mkdir(exist_ok=True)
+    run(BUILD / COMPILER / "bin/x86_64-w64-mingw32-g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-static", "-municode",
+        HERE / "native/textures_test.cpp", "-o", folder / "textures_test.exe", "-ld3d11", "-ldxgi", "-ld3dcompiler", "-luuid")
+    for dll in ("src/d3d11/d3d11.dll", "src/dxgi/dxgi.dll"):
+        (folder / "layer").mkdir(exist_ok=True)
+        shutil.copy(objects / dll, folder / "layer")
+        shutil.copy(folder / "textures_test.exe", folder / "layer")
+    failed = False
+    for where, limit in ((folder, 0), (folder / "layer", 0), (folder / "layer", 1024), (folder / "layer", 512)):
+        environment = {**os.environ, "DXVK_CONFIG": f"d3d11.maxTextureSize = {limit}", "DXVK_LOG_PATH": str(where), "DXVK_LOG_LEVEL": "info"}
+        print(f"== {'DXVK' if where != folder else 'the DirectX of this PC'}, limit {limit}", flush=True)
+        failed |= subprocess.run([str(where / "textures_test.exe"), str(limit)], cwd=where, env=environment).returncode != 0
+        for log in where.glob("*_d3d11.log"):
+            print("".join(line for line in open(log, errors="replace") if "Playcrest" in line), end="", flush=True)
+            log.unlink()
+    sys.exit(1 if failed else 0)
+
+
 def main():
+    if sys.argv[1:2] == ["test"]:
+        return test()
     if sys.argv[1:2] == ["save"]:
         for name in sys.argv[2:]:
             save(name)

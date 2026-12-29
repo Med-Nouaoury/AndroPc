@@ -53,6 +53,10 @@ enum class AutoSetting(val steps: Int = 0) {
     /** Lighter shading than now did not, so it is not tried again. */
     FULL_SHADING,
 
+    /** Only after Android closed the game because memory ran out, once or again. See [PlayOptions.textureLimit]. */
+    SMALLER_TEXTURES,
+    SMALLEST_TEXTURES,
+
     /** Only after a crash: like [Translation.SAFE]. See [Recovery]. */
     CAREFUL,
 
@@ -71,6 +75,7 @@ enum class AutoSetting(val steps: Int = 0) {
         DIRECTX -> options.environment(setOf(this)).let { it == options.environment() + ("RENPY_RENDERER" to "angle2") }
         HEAVY_GAME, SMALL_CHIP, FEWER_PIXELS, FEWEST_PIXELS, MORE_PIXELS, MOST_PIXELS -> options.rows == 0
         STEADY, LIGHTER, LIGHTEST, FULL_SHADING -> options.steady
+        SMALLER_TEXTURES, SMALLEST_TEXTURES -> options.largestTexture == 0
         FEW_SIZES, OTHER_TRANSLATOR, OTHER_LAYER -> true
     }
 
@@ -84,7 +89,14 @@ enum class AutoSetting(val steps: Int = 0) {
         val conducted = setOf(STEADY, LIGHTER, LIGHTEST, FULL_SHADING)
 
         /** Those that go again by themselves when the graphics chip has time left. */
-        val corrected = learnedPictures + setOf(STEADY, LIGHTER, LIGHTEST)
+        private val corrected = learnedPictures + setOf(STEADY, LIGHTER, LIGHTEST)
+
+        /** Those that outlive an update of the app. Nobody should lose a fight again to find out about the phone's memory. */
+        val lasting = corrected + setOf(SMALLER_TEXTURES, SMALLEST_TEXTURES)
+
+        /** Whether our DirectX layer can leave out parts of this game's textures. It is the one for 64-bit games up to DirectX 11. */
+        fun canShrinkTextures(scan: GameScan) =
+            scan.arch == CpuArch.X86_64 && (scan.apis.isEmpty() || GraphicsApi.D3D11 in scan.apis || GraphicsApi.D3D10 in scan.apis)
 
         /** Files of this size, in bytes, are mostly pictures and models in a detail that costs the graphics chip time. */
         private const val HEAVY_BYTES = 20_000_000_000

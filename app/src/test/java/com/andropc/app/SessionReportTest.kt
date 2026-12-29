@@ -1,5 +1,6 @@
 package com.andropc.app
 
+import com.andropc.app.play.GraphicsMemory
 import com.andropc.app.play.sessionTable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,5 +35,15 @@ class SessionReportTest {
         assertTrue(report[2], report[2].endsWith(" - - - -"))
         assertEquals("nothing recorded", sessionTable(emptyList()))
         assertEquals("a\nnothing recorded", sessionTable(listOf("# a", names)))
+    }
+
+    /** What DXVK says is written between the seconds, and shown above the table. */
+    @Test
+    fun tellsWhatTheGraphicsMemoryIsFor() {
+        val lines = listOf("# a", names, "0,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10", "# graphics memory after 1 s: taken 2560", "1,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10")
+        val report = sessionTable(lines).lines()
+        assertEquals(listOf("a", "graphics memory after 1 s: taken 2560", "2 s of play, 30 pictures, 0% of it below 28"), report.take(3))
+        GraphicsMemory.read("info:  Playcrest memory: taken 512 used 400")
+        assertEquals(" taken 512 used 400", GraphicsMemory.said)
     }
 }

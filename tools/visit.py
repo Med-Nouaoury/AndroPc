@@ -96,6 +96,8 @@ FACTS = {
     "learned.xml": f"run-as {APP} cat shared_prefs/learned.xml",
     "phone.txt": "getprop ro.build.version.release; cat /proc/meminfo; df /data; dumpsys battery; dumpsys thermalservice;"
                  " for f in gpu_available_frequencies thermal_pwrlevel num_pwrlevels gpuclk; do echo $f; cat /sys/class/kgsl/kgsl-3d0/$f; done",
+    # Which programs Android closed to get memory, in what order and why. A game is the last of them.
+    "closed.txt": "logcat -d -b system,events -v time | grep -iE 'lmkd|am_kill|am_proc_died' | tail -n 400",
 }
 
 
@@ -171,7 +173,7 @@ def main():
         folder = a.keep / datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
         folder.mkdir(parents=True)
         stamp.touch()
-        for step in [recordings] if a.look else [recordings, facts, saves, clean, install, opens]:
+        for step in [recordings, facts, saves] if a.look else [recordings, facts, saves, clean, install, opens]:
             result = step(phone, folder)
             bad += "failed" in result
             print(f"{time.monotonic() - start:5.0f} s  {step.__name__}: {result}", flush=True)

@@ -1,5 +1,6 @@
 package com.andropc.app.engine
 
+import com.andropc.app.play.GraphicsMemory
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -138,6 +139,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
                 try {
                     printed.bufferedReader().forEachLine {
                         output.add(it)
+                        GraphicsMemory.read(it)
                         whole?.appendLine(it)
                     }
                 } catch (_: IOException) {
