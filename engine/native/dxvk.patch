@@ -1111,7 +1111,7 @@ index c3628ba..be9fb3a 100644
      std::optional<DxvkShaderPipelineLibraryHandle> m_pipeline;
  
 diff --git a/src/dxvk/dxvk_shader_cache.cpp b/src/dxvk/dxvk_shader_cache.cpp
-index 7d5ff3c..2bc1683 100644
+index 7d5ff3c..56d90a6 100644
 --- a/src/dxvk/dxvk_shader_cache.cpp
 +++ b/src/dxvk/dxvk_shader_cache.cpp
 @@ -57,16 +57,215 @@ namespace dxvk {
@@ -1491,7 +1491,7 @@ index 7d5ff3c..2bc1683 100644
        lock.unlock();
  
        stop = !entry;
-@@ -496,7 +741,8 @@ namespace dxvk {
+@@ -496,13 +741,19 @@ namespace dxvk {
  
        if (entry) {
          localQueue.push_back(std::move(entry));
@@ -1501,7 +1501,20 @@ index 7d5ff3c..2bc1683 100644
        }
  
        if (drain) {
-@@ -510,10 +756,9 @@ namespace dxvk {
+-        std::unique_lock fileLock(m_fileMutex);
+-
+         for (const auto& shader : localQueue) {
++          // Playcrest: converting takes much longer than writing. Meanwhile others
++          // must be able to read, or nothing new is prepared or drawn until all
++          // shaders of a new place in the game have gone through here.
++          shader->getSerializedIr();
++
++          std::unique_lock fileLock(m_fileMutex);
++
+           if (!writeShaderToCache(*shader)) {
+             Logger::err("Failed to write cache file.");
+             m_status = Status::CacheDisabled;
+@@ -510,10 +761,9 @@ namespace dxvk {
            }
          }
  
@@ -1514,7 +1527,7 @@ index 7d5ff3c..2bc1683 100644
        }
      }
    }
-@@ -585,7 +830,9 @@ namespace dxvk {
+@@ -585,7 +835,9 @@ namespace dxvk {
  
  
    std::optional<DxvkShaderCache::LutEntry> DxvkShaderCache::writeShaderBinary(util::File& stream, DxvkIrShader& shader) {

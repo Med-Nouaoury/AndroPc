@@ -188,18 +188,22 @@ def shaders(folder):
         print(f"== order of shaders, {what}: {done.stdout.strip()}", flush=True)
         return [float(x) for x in re.findall(r"[0-9.]+", done.stdout)]
 
-    playing, loading, *_ = go("play")
+    # Shaders that the layer sees for the first time are also converted and written to a file, and that must not hold others up.
+    new, *_ = go("play")
+    # With the file, what counts is how much the layer holds back while somebody plays.
+    next(where.glob("*.ready")).unlink()
+    playing, *_ = go("play")
     used = {entry[0] for entry in struct.iter_unpack("<QQ", next(where.glob("*.used")).read_bytes())}
     # The driver has changed. Once the layer knows what was used, and once it does not.
-    late = []
+    late, loading = [], []
     for known in True, False:
         for file in [*where.glob("*.ready"), *([] if known else where.glob("*.used"))]:
             file.unlink()
-        go("again")
+        loading.append(go("again")[0])
         first = {entry[0] for entry in struct.iter_unpack("<QQ40x", next(where.glob("*.ready")).read_bytes()[36:])}
         late.append(len(used - first))
     print(f"of {len(used)} used shaders, {late[0]} were not among the first third, and {late[1]} without the list")
-    good = playing < loading / 2 and len(used) > 100 and late[0] == 0 and late[1] > len(used) / 3
+    good = new > 20 and 20 < playing < min(loading) / 2 and len(used) > 100 and late[0] == 0 and late[1] > len(used) / 3
     print("PASSED" if good else "FAILED", flush=True)
     return good
 

@@ -1,11 +1,12 @@
 /* Tests in which order DXVK prepares a game's shaders, see DxvkPipelineWorkers::rest.
  *
- * Makes many shaders, as a large game does while it loads, and draws with every tenth. "play" first shows pictures with much
- * in them and then a loading screen, and prints how many shaders were prepared in a second of each. "again" is the
- * start after the graphics driver has changed: only a loading screen, until some are ready. Run by "python -I engine/native.py test". */
+ * Makes many shaders, as a large game does while it loads, and draws with every tenth. "play" shows pictures
+ * with much in them, brings most shaders only then, and prints how many were prepared in a second. "again" is the start
+ * after the graphics driver has changed: only a loading screen, until a third is ready. Run by "python -I engine/native.py test". */
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -61,9 +62,28 @@ int wmain(int count, wchar_t** words) {
     if (count < 2) return 2;
     const bool again = !wcscmp(words[1], L"again");
     std::vector<ID3DBlob*> codes(SHADERS);
-    std::vector<std::thread> threads;
-    for (int t = 0; t < 8; t++) threads.emplace_back([&, t] { for (int i = t; i < SHADERS; i += 8) codes[i] = compile("pixel", "ps_5_0", i + 1); });
-    for (auto& thread : threads) thread.join();
+    // Microsoft's compiler takes most of the time, and every start needs the same.
+    static constexpr char KEPT[] = "shaders.bin";
+    if (FILE* kept = fopen(KEPT, "rb")) {
+        for (ID3DBlob*& code : codes) {
+            uint32_t size = 0;
+            if (fread(&size, sizeof(size), 1, kept) != 1) return 2;
+            check(D3DCreateBlob(size, &code), "memory");
+            if (fread(code->GetBufferPointer(), size, 1, kept) != 1) return 2;
+        }
+        fclose(kept);
+    } else {
+        std::vector<std::thread> threads;
+        const int many = std::max(4u, std::thread::hardware_concurrency()) - 2;
+        for (int t = 0; t < many; t++) threads.emplace_back([&, t] { for (int i = t; i < SHADERS; i += many) codes[i] = compile("pixel", "ps_5_0", i + 1); });
+        for (auto& thread : threads) thread.join();
+        kept = fopen(KEPT, "wb");
+        for (ID3DBlob* code : codes) {
+            const uint32_t size = static_cast<uint32_t>(code->GetBufferSize());
+            if (!kept || fwrite(&size, sizeof(size), 1, kept) != 1 || fwrite(code->GetBufferPointer(), size, 1, kept) != 1) return 2;
+        }
+        fclose(kept);
+    }
 
     HWND window = CreateWindowExW(0, L"STATIC", L"shaders", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr, nullptr, nullptr);
     DXGI_SWAP_CHAIN_DESC about{};
@@ -86,7 +106,12 @@ int wmain(int count, wchar_t** words) {
     ID3D11VertexShader* corners;
     check(device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &corners), "vertex shader");
     std::vector<ID3D11PixelShader*> shaders(SHADERS);
-    for (int i = 0; i < SHADERS; i++) check(device->CreatePixelShader(codes[i]->GetBufferPointer(), codes[i]->GetBufferSize(), nullptr, &shaders[i]), "pixel shader");
+    // The ones that are drawn with, the others, or all of them in their order.
+    const auto make = [&](bool drawn, bool others) {
+        for (int i = 0; i < SHADERS; i++) {
+            if (i % USED_EVERY ? others : drawn) check(device->CreatePixelShader(codes[i]->GetBufferPointer(), codes[i]->GetBufferSize(), nullptr, &shaders[i]), "pixel shader");
+        }
+    };
 
     const D3D11_VIEWPORT all{0, 0, 64, 64, 0, 1};
     const auto show = [&](int draws) {
@@ -102,23 +127,24 @@ int wmain(int count, wchar_t** words) {
         check(chain->Present(0, 0), "show");
         Sleep(15);
     };
-    // Shaders prepared in a second, after the first second, in which the layer finds out what goes on.
-    const auto speed = [&](int draws, DWORD milliseconds) {
-        for (DWORD start = GetTickCount(); GetTickCount() - start < 2200;) show(draws);
-        const int before = prepared();
-        const DWORD start = GetTickCount();
-        while (GetTickCount() - start < milliseconds) show(draws);
-        return (prepared() - before) * 1000.0 / (GetTickCount() - start);
-    };
     if (again) {
         const DWORD start = GetTickCount();
+        make(true, true);
         while (prepared() < SHADERS / 3 && GetTickCount() - start < 20000) show(1);
-        printf("prepared %d\n", prepared());
+        printf("%.1f a second on a loading screen, then stopped at %d\n", prepared() * 1000.0 / (GetTickCount() - start + 1), prepared());
     } else {
         // At first the pictures wait for the shaders that they are drawn with. The layer holds no more than a few pictures back.
+        // The others come once the layer knows that somebody plays, as when a game goes on to the next place. A fast PC has
+        // all of them ready before that otherwise.
+        make(true, false);
         for (int i = 0; i < 12; i++) show(500);
-        const double playing = speed(500, 4000), loading = speed(1, 2500);
-        printf("prepared in a second: %.1f while playing, %.1f while loading, %d of %d so far\n", playing, loading, prepared(), SHADERS);
+        // First the layer also makes faster versions of those that are drawn with.
+        for (DWORD start = GetTickCount(); GetTickCount() - start < 5000;) show(500);
+        make(false, true);
+        const int before = prepared();
+        const DWORD start = GetTickCount();
+        while (GetTickCount() - start < 2000 && prepared() < SHADERS) show(500);
+        printf("%.1f a second while playing\n", (prepared() - before) * 1000.0 / (GetTickCount() - start + 1));
     }
     fflush(stdout);
     // As Android does it
