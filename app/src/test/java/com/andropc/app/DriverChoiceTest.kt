@@ -6,7 +6,7 @@ import org.junit.Test
 
 class DriverChoiceTest {
     private fun output(ratios: String, wrong: String = "") = """
-        Playcrest: device 1 old memory 0 pages 0 wide 0
+        Playcrest: device 1 old pages 0 wide 0
         pace, millionths of a second: pictures 900.00 990.00 steps 14.10 15.40 near 1.60 1.70
         pace, processor: pictures 1.97 0.78 steps 0.25 0.24 near 0.31 0.31
         pace, new to old: $ratios
@@ -21,17 +21,19 @@ class DriverChoiceTest {
         // As fast as before is no reason to do something in another way, and one of a few percent is only luck.
         assertEquals("p", DriverChoice.compare(output("atlas 0.995 0.990 near 1.000 0.992 scattered 0.995 0.999"), "p"))
         // The second time shows that not the way made it fast, but which of the two devices came first.
-        assertEquals("m", DriverChoice.compare(output("pictures 0.900 1.080 steps 0.920 1.050"), "m"))
+        assertEquals("p", DriverChoice.compare(output("pictures 0.900 1.080 near 0.920 1.050"), "p"))
         // Only what a way can change counts for it.
         assertEquals("", DriverChoice.compare(output("steps 0.960 0.960 whole 0.800 0.790 rooms 0.890 0.900 atlas 1.300 1.300"), "w"))
         assertEquals(DriverChoice.WAYS.toSet(), DriverChoice.QUESTIONS.joinToString("").toSet())
     }
 
-    /** What the test of 0.9.0 measured on a Galaxy S24 Ultra, as if it had been the same both times. */
+    /** What 0.9.1 measured on a Galaxy S24 Ultra. The first device was faster at reading 256 MB, whichever way it had. */
     @Test
     fun decidesRightForTheTestPhone() {
-        fun twice(vararg ratios: Pair<String, Double>) = output(ratios.joinToString(" ") { (name, ratio) -> "$name $ratio $ratio" })
-        assertEquals("", DriverChoice.compare(twice("textures" to 1.019, "rooms" to 0.894, "steps" to 0.961, "whole" to 0.799), "w"))
+        val pages = "pictures 1.162 1.161 shadows 1.000 1.000 atlas 1.108 1.086 textures 1.050 1.059 rooms 0.988 0.983 steps 1.006 1.014 whole 1.000 0.999 near 0.773 1.575 scattered 0.850 1.492"
+        assertEquals("p", DriverChoice.compare(output(pages), "p"))
+        val joined = "pictures 0.978 1.012 shadows 1.001 1.000 atlas 1.040 0.994 textures 0.997 0.973 rooms 0.860 0.865 steps 0.960 0.966 whole 0.787 0.788 near 0.802 1.313 scattered 0.636 1.328"
+        assertEquals("", DriverChoice.compare(output(joined), "w"))
     }
 
     @Test
@@ -40,9 +42,9 @@ class DriverChoiceTest {
         assertEquals("w", DriverChoice.compare(output(fast, "rooms: 1 of 8388608 bytes differ, 8000000 filled"), "w"))
         assertEquals("p", DriverChoice.compare(output(fast, "near: 4 of 5242880 bytes differ, 5000000 filled"), "p"))
         // The test did not get to its end, or says only half.
-        assertEquals("m", DriverChoice.compare("screen=1920x1080\ndirectx11=failed 80004005\n", "m"))
-        assertEquals("m", DriverChoice.compare("", "m"))
-        assertEquals("m", DriverChoice.compare(output("steps 0.500 near 0.500"), "m"))
+        assertEquals("p", DriverChoice.compare("screen=1920x1080\ndirectx11=failed 80004005\n", "p"))
+        assertEquals("p", DriverChoice.compare("", "p"))
+        assertEquals("p", DriverChoice.compare(output("steps 0.500 near 0.500"), "p"))
     }
 
     @Test

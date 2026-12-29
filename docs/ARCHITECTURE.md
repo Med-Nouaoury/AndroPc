@@ -274,9 +274,9 @@ So 40 is not yet in sight from what is known. If the session shows that joining 
 | Joining light groups | Rooms 0.89, one large step 0.80, small steps 0.96, small textures 1.02 | Faster, but refused by the app because of a fault in the test, see below |
 | Joining heavy groups, which was meant for the fog | 1.13 | Slower, rightly refused, taken out of use in 0.9.1 |
 | Telling the chip only what changed | Steps 1.00, draws 1.00 | No gain, removed in 0.9.1 |
-| Memory out of the processor's caches | No clear difference | Asked again in 0.9.1 with a sharper test |
+| Memory out of the processor's caches | Pictures 1.08, textures 1.06, rooms 0.96 | Refused by the app. The sharper test of 0.9.1 found a quarter more time, so 0.9.2 took it out |
 
-So in play the driver did what 0.8.9 did, and the first session with a new driver prepares all shaders again (7151 of 25067 were ready at its end, `kept 0` as expected).
+So in play nearly everything was as in 0.8.9 (only the sets of descriptors were announced in the new way), and the first session with a new driver prepares all shaders again (7151 of 25067 were ready at its end, `kept 0` as expected).
 
 The fault: one part of the test wrote 128 results to each place, so the last one won, and that depends on the order. Both ways were right and the app read a difference. The test was also too weak in another way. Two devices that do the same in the same way differed by 4 to 8%, because their memory lies elsewhere. 0.9.1 measures twice, the second time with the other way first, and keeps a new way only if it is faster both times and by 1.5% on average.
 
@@ -288,9 +288,29 @@ Shares of the recorded picture (39.4 ms): calculations 20.7, the main pass 6.7, 
 
 **Pages of 2 MB (0.9.1).** Before the chip reads or writes, it looks up where a page of memory really lies, and it remembers only the last ones. Its tables know pages of 4 KB, 2 MB and 1 GB. The kernel driver that hands out graphics memory takes it in pieces of at most 1 MB (read in the published source for this chip's generation, not Samsung's own), so all of a game's memory ends up in pages of 4 KB: the shadows of God of War alone in 33,000 of them. Android has another store, `/dev/dma_heap/system`, made for cameras and videos, which hands out pieces of 2 MB while there are any. Apps may use it, and the driver already did for memory it shares. Since 0.9.1 memory that only the chip uses, from 2 MB on, comes from there.
 
-Whether that shortens the waiting is **not known**. It is the only cause found so far that would explain a part of this size and concerns every game. In the small ARM machine the driver took the right memory, gave all of it back, and went on in the usual way when the store was empty, the kernel refused, or the address did not fit. There is no chip in it, so no time. `gfxtest64.exe pace` has three new parts for the phone: shadows of 8192x4096, and reading 256 MB in neighbouring and in scattered places, where each answer tells where to look next. If the phone does not find it faster twice, games do not use it.
+It was the only cause found so far that would explain a part of this size and concern every game. In the small ARM machine the driver took the right memory, gave all of it back, and went on in the usual way when the store was empty, the kernel refused, or the address did not fit. There is no chip in it, so no time. `gfxtest64.exe pace` has three new parts for the phone: shadows of 8192x4096, and reading 256 MB in neighbouring and in scattered places, where each answer tells where to look next. If the phone does not find it faster twice, games do not use it.
 
-`tools/visit.py` can now let the app run these tests, about a minute, without a game. So the next step is decided by the phone's numbers, before anybody plays.
+`tools/visit.py` can now let the app run these tests, about two minutes, without a game. So the next step is decided by the phone's numbers, before anybody plays.
+
+**What the phone measured with 0.9.1**, new time over old, first and second time:
+
+| | Pages of 2 MB | Memory out of the processor's caches | Joined light groups |
+|---|---|---|---|
+| Pictures | 1.16, 1.16 | 1.23, 1.26 | 0.98, 1.01 |
+| Large shadows, drawing | 1.11, 1.09 | 1.02, 1.06 | 1.04, 0.99 |
+| Small textures | 1.05, 1.06 | 1.12, 1.22 | 1.00, 0.97 |
+| Rooms | 0.99, 0.98 | 0.98, 1.00 | 0.86, 0.87 |
+| One large step | 1.00, 1.00 | 1.00, 1.00 | 0.79, 0.79 |
+| Small steps | 1.01, 1.01 | 1.02, 0.71 | 0.96, 0.97 |
+| Reading 256 MB, neighbours | 0.77, 1.58 | 0.83, 1.34 | 0.80, 1.31 |
+| Reading 256 MB, scattered | 0.85, 1.49 | 0.83, 1.32 | 0.64, 1.33 |
+
+- **Pages of 2 MB did not help**, and the app does not use them. But the test compared two things at once: that memory also lacked the property of being coherent with the processor's caches, which the second column shows to be worth a quarter in pictures. 0.9.2 gives it that property, and the app asks once more by itself after the next update. From both columns together a few percent could be left in pictures and textures, which would be about 2% of a picture of God of War. If it is not faster then, the idea is dropped. Which pages the store really handed out is not known: the chip was no faster at scattered reading, as it should have been with 2 MB.
+- **Memory out of the processor's caches is slower**, against what this page said about it. It was never used in play, because the app refused it both times. Removed.
+- **Joined light groups are faster every time**, and are used since 0.9.1. Most of the fog's shaders are heavy ones and not among them, so 1 to 2% of a picture is expected, too little to notice.
+- **Where memory lies matters more than any of these.** Whichever way it had, the first of two devices read 256 MB in 1.3 to 1.5 times less time than the second. Not explained yet. A game's textures and shadows may lie well or badly in the same way.
+
+So nothing measured so far brings 40 pictures into reach. The second and third session with 0.9.0 confirmed one thing: `kept 7573 lost 0` and `kept 7624 lost 0`, so prepared shaders now stay.
 
 Ideas are kept only with a result. Each has a test, and a point at which it is dropped:
 

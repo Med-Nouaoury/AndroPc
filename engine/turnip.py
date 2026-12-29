@@ -57,12 +57,11 @@ WAYS = """   /* Playcrest: PLAYCREST_OLD names the ways of the original driver t
    const auto old_way = [&](char letter) {
       return (old_ways && strchr(old_ways, letter)) || (try_ways && (number % 4 == 2 || number % 4 == 3) && strchr(try_ways, letter));
    };
-   device->old_memory = old_way('m');
    device->old_pages = old_way('p');
    device->old_wide = old_way('w');
    device->old_heavy = true; /* 13% slower on an Adreno 750 */
    if (try_ways && *try_ways)
-      fprintf(stderr, "Playcrest: device %u old memory %d pages %d wide %d\\n", number, device->old_memory, device->old_pages, device->old_wide);
+      fprintf(stderr, "Playcrest: device %u old pages %d wide %d\\n", number, device->old_pages, device->old_wide);
 
 """
 
@@ -206,6 +205,8 @@ kgsl_large_pages(struct tu_device *dev, struct vk_object_base *base, struct tu_b
       .fd = static_cast<int>(heap.fd),
       .len = size,
       .memtype = KGSL_USER_MEM_TYPE_DMABUF,
+      /* As the usual way does it for this memory: without, an Adreno 750 took a quarter longer to draw a picture */
+      .flags = dev->physical_device->has_cached_coherent_memory ? KGSL_MEMFLAGS_IOCOHERENT : 0,
    };
    struct kgsl_gpumem_get_info info = {};
    bool good = !safe_ioctl(chip, IOCTL_KGSL_MAP_USER_MEM, &map);
@@ -288,12 +289,11 @@ CHANGES = [
     ("src/freedreno/vulkan/tu_image.cc", "      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);", TIGHT + "      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);"),
     # Which memory is whose. A phone has one memory for everything, and the original driver gives all of it out as memory that
     # the processor can write to as well. Translated programs are slow at that unless the processor caches it, so the app has the
-    # driver make it cached and coherent (tu_override_uncached_as_cache_coherent, see Windows.kt). But then the chip has to ask
-    # the processor's caches at every access, also for what only the chip ever touches: the pictures it draws, shadows,
-    # textures and vertices, which are nearly all of it. Now there is a kind of memory for the chip alone, the first
-    # in the list, as graphics cards have it. DirectX, OpenGL and Vulkan programs all choose it by themselves for such things. Only what
-    # a program may write or read stays coherent. The driver's own lists of commands are as in the original driver: the
-    # processor writes them once and in order, and the chip does not ask for them.
+    # driver make it cached and coherent (tu_override_uncached_as_cache_coherent, see Windows.kt). Now there is also a kind of
+    # memory for the chip alone, the first in the list, as graphics cards have it. DirectX, OpenGL and Vulkan programs all choose
+    # it by themselves for pictures, shadows, textures and vertices. It is the same memory, only that the driver knows that
+    # no program writes to it. It stays coherent: without, an Adreno 750 took a quarter longer for a picture. The driver's own
+    # lists of commands are as in the original driver: the processor writes them once and in order.
     ("src/freedreno/vulkan/tu_device.cc", "   device->memory.type_count = 1;\n   device->memory.types[0] =\n      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |\n      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |",
      "   device->memory.type_count = 2;\n   device->memory.types[0] = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT; /* Playcrest: for the chip alone */\n   device->memory.types[1] =\n"
      "      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |\n      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |"),
@@ -304,7 +304,7 @@ CHANGES = [
      "         mem_property = device->physical_device->memory.types[cached];\n"
      "      result = tu_bo_init_new_explicit_iova(\n         device, &mem->vk.base, &mem->bo, size, align,"),
     ("src/freedreno/vulkan/tu_knl.cc", "   if (dev->physical_device->preferred_uncached_as_cached_index >= 0 &&\n      (mem_property & replace_flags_mask) == replace_flags_match) {",
-     "   if (dev->physical_device->preferred_uncached_as_cached_index >= 0 && dev->old_memory &&\n"
+     "   if (dev->physical_device->preferred_uncached_as_cached_index >= 0 &&\n"
      "       (dev->old_pages || size < (2 << 20) || mem_property != VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&\n"
      "       ((mem_property & replace_flags_mask) == replace_flags_match || mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {"),
     # How large the pages of that memory are. Before every access the chip looks up where a page really lies. It remembers the
@@ -319,6 +319,9 @@ CHANGES = [
      "   if (!dev->old_pages && !align && !client_iova && !lazy_vma && !(flags & ~(TU_BO_ALLOC_ALLOW_DUMP | TU_BO_ALLOC_IMPLICIT_SYNC))) {\n"
      "      if (mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && size >= LARGE_PAGE && kgsl_large_pages(dev, base, out_bo, size, name))\n"
      "         return VK_SUCCESS;\n"
+     "      /* tu_knl.cc leaves this to here, for memory that could have had large pages. */\n"
+     "      if (mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && dev->physical_device->preferred_uncached_as_cached_index >= 0)\n"
+     "         mem_property = dev->physical_device->memory.types[dev->physical_device->preferred_uncached_as_cached_index];\n"
      "      align = size >= (1 << 20) ? 1 << 20 : size >= (1 << 16) ? 1 << 16 : 0;\n   }\n\n"
      "   struct kgsl_gpumem_alloc_id req = {\n      .size = size,\n   };\n\n   if (mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {"),
     # Programs announce what they wrote, also in coherent memory, where there is nothing to do. The driver walked through all of it.
@@ -377,7 +380,7 @@ CHANGES = [
     ("src/freedreno/vulkan/tu_device.cc", "#include \"tu_wsi.h\"\n", "#include \"tu_wsi.h\"\n#include \"playcrest.h\"\n"),
     # Each of these has its own old way, for the test on the phone (engine/gfxtest64/pace.cpp) and for phones where it is faster.
     ("src/freedreno/vulkan/tu_device.h", "struct tu_device\n{\n   struct vk_device vk;\n   struct tu_instance *instance;\n",
-     "struct tu_device\n{\n   struct vk_device vk;\n   struct tu_instance *instance;\n\n   bool old_memory, old_pages, old_wide, old_heavy; /* Playcrest, see tu_device.cc */\n"),
+     "struct tu_device\n{\n   struct vk_device vk;\n   struct tu_instance *instance;\n\n   bool old_pages, old_wide, old_heavy; /* Playcrest, see tu_device.cc */\n"),
     ("src/freedreno/vulkan/tu_device.cc", "   device->vk.command_buffer_ops = &tu_cmd_buffer_ops;\n", WAYS + "   device->vk.command_buffer_ops = &tu_cmd_buffer_ops;\n"),
 ]
 
