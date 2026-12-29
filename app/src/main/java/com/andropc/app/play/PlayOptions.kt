@@ -194,7 +194,7 @@ data class PlayOptions(
         add("d3d9.maxAvailableMemory = ${if (videoMemory > 0) videoMemory else MOST_VIDEO_MEMORY}")
         add("dxgi.maxDeviceMemory = ${if (videoMemory > 0) videoMemory else videoMemoryOn(phoneMemory)}")
         // Our own, see engine/native/dxvk.patch.
-        textureLimit(auto)?.let { add("d3d11.maxTextureSize = $it") }
+        textureLimit(auto, phoneMemory)?.let { add("d3d11.maxTextureSize = $it") }
         if (card != GraphicsCard.AUTOMATIC) {
             both("customVendorId", card.vendor)
             both("customDeviceId", card.device)
@@ -207,13 +207,16 @@ data class PlayOptions(
      * the one that suits the distance. On a small picture that is rarely the largest, but it takes three quarters of the
      * memory. So the first limit is about the size of the picture, where only what is very near loses something.
      */
-    private fun textureLimit(auto: Set<AutoSetting>): Int? {
+    private fun textureLimit(auto: Set<AutoSetting>, phoneMemory: Long): Int? {
         val suited = if (rowsWith(auto) <= 800) 1024 else 2048
         return when {
             largestTexture == WHOLE_TEXTURES -> null
             largestTexture > 0 -> largestTexture
             AutoSetting.SMALLEST_TEXTURES in auto -> suited / 2
             AutoSetting.SMALLER_TEXTURES in auto -> suited
+            // A heavy game has a small picture here, and hardly ever shows the largest ones. In the first session that counted
+            // them, they were 194 MB. Better without them than closed once first.
+            AutoSetting.HEAVY_GAME in auto && phoneMemory < PLENTY -> suited
             else -> null
         }
     }

@@ -82,9 +82,11 @@ internal fun sessionTable(lines: List<String>): String {
 
     val step = (rows.last()["second"]!!.toInt() / 60 / MOST_ROWS + 1) * 60
     val out = StringBuilder()
-    about.forEach { out.append(it).append('\n') }
+    // What the graphics memory is for is written every half minute. Its start and its end tell enough.
+    val memory = about.filter { it.startsWith("graphics memory") }
+    (about.filterNot { it in memory } + memory.take(1) + memory.drop(1).takeLast(3)).forEach { out.append(it).append('\n') }
     out.append("${rows.size} s of play, ${shown(rows.all("pictures").mean())} pictures, ${shown(rows.slow())}% of it below ${SessionSpeed.ALMOST_STEADY}\n")
-    out.append("min pictures lowest slow% cpu chip mhz battery watts limit shading free swap graphics fetched\n")
+    out.append("min pictures lowest slow% cpu chip mhz battery watts limit shading free swap graphics fetched own packed reserved\n")
     rows.groupBy { it["second"]!!.toInt() / step }.forEach { (part, some) ->
         val pictures = some.all("pictures")
         out.append(
@@ -92,13 +94,14 @@ internal fun sessionTable(lines: List<String>): String {
                 shown(part * step / 60.0), shown(pictures.mean()), shown(pictures.min()), shown(some.slow()), shown(some.all("cpu").mean()), shown(some.all("chip").mean()),
                 shown(some.all("clock").mean()), shown(some.all("battery").maxOrNull()), some.all("watts").mean()?.let { "%.1f".format(Locale.ROOT, it) } ?: "-",
                 shown(some.last()["limit"]), shown(some.last()["shading"]), shown(some.all("free").minOrNull()), shown(some.all("swap").minOrNull()),
-                shown(some.all("graphics").maxOrNull()), shown(some.all("fetched").mean()),
+                shown(some.all("graphics").maxOrNull()), shown(some.all("fetched").mean()), shown(some.all("own").maxOrNull()),
+                shown(some.all("packed").maxOrNull()), shown(some.last()["reserved"]),
             ).joinToString(" "),
         ).append('\n')
     }
-    out.append("last seconds: pictures free swap graphics fetched\n")
+    out.append("last seconds: pictures free swap graphics fetched own packed\n")
     rows.takeLast(LAST_SECONDS).forEach { row ->
-        out.append(listOf("pictures", "free", "swap", "graphics", "fetched").joinToString(" ", "${shown(row["second"])}: ") { shown(row[it]) }).append('\n')
+        out.append(listOf("pictures", "free", "swap", "graphics", "fetched", "own", "packed").joinToString(" ", "${shown(row["second"])}: ") { shown(row[it]) }).append('\n')
     }
     return out.toString().trimEnd()
 }

@@ -1,3 +1,32 @@
+diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
+index 1bee53e..ca9048b 100644
+--- a/src/d3d11/d3d11_buffer.cpp
++++ b/src/d3d11/d3d11_buffer.cpp
+@@ -2,6 +2,7 @@
+ #include "d3d11_context.h"
+ #include "d3d11_context_imm.h"
+ #include "d3d11_device.h"
++#include "d3d11_texture.h"
+ 
+ namespace dxvk {
+   
+@@ -121,10 +122,16 @@ namespace dxvk {
+     // For Stream Output buffers we need a counter
+     if (pDesc->BindFlags & D3D11_BIND_STREAM_OUTPUT)
+       m_soCounter = CreateSoCounterBuffer();
++
++    if (m_buffer)
++      D3D11MemoryCensus::Buffer(m_parent->GetDXVKDevice().ptr(), m_desc, true);
+   }
+   
+   
+   D3D11Buffer::~D3D11Buffer() {
++    if (m_buffer)
++      D3D11MemoryCensus::Buffer(m_parent->GetDXVKDevice().ptr(), m_desc, false);
++
+     if (m_desc.CPUAccessFlags && m_11on12.Resource != nullptr)
+       m_11on12.Resource->Unmap(0, nullptr);
+   }
 diff --git a/src/d3d11/d3d11_context.cpp b/src/d3d11/d3d11_context.cpp
 index 6fd48cc..c708b87 100644
 --- a/src/d3d11/d3d11_context.cpp
@@ -140,10 +169,15 @@ index 0cd87db..ae49e70 100644
      /// in cached system memory. Enabled automatically when recording
      /// an api trace.
 diff --git a/src/d3d11/d3d11_texture.cpp b/src/d3d11/d3d11_texture.cpp
-index 2da6f5c..d80f05a 100644
+index 2da6f5c..5475a6a 100644
 --- a/src/d3d11/d3d11_texture.cpp
 +++ b/src/d3d11/d3d11_texture.cpp
-@@ -3,6 +3,8 @@
+@@ -1,8 +1,13 @@
++#include <algorithm>
++#include <unordered_set>
++#include <unordered_map>
+ #include "d3d11_device.h"
+ #include "d3d11_context_imm.h"
  #include "d3d11_gdi.h"
  #include "d3d11_texture.h"
  
@@ -152,7 +186,7 @@ index 2da6f5c..d80f05a 100644
  #include "../util/util_shared_res.h"
  #include "../util/util_win32_compat.h"
  
-@@ -49,6 +51,13 @@ namespace dxvk {
+@@ -49,6 +54,13 @@ namespace dxvk {
      if (hSharedHandle == nullptr)
        hSharedHandle = INVALID_HANDLE_VALUE;
  
@@ -166,7 +200,7 @@ index 2da6f5c..d80f05a 100644
      const auto sharingFlags = D3D11_RESOURCE_MISC_SHARED|D3D11_RESOURCE_MISC_SHARED_NTHANDLE|D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
  
      if (m_desc.MiscFlags & sharingFlags) {
-@@ -244,6 +253,8 @@ namespace dxvk {
+@@ -244,6 +256,8 @@ namespace dxvk {
      else
        m_image = m_device->GetDXVKDevice()->importImage(imageInfo, vkImage, memoryProperties);
  
@@ -175,14 +209,16 @@ index 2da6f5c..d80f05a 100644
      if (m_mapMode == D3D11_COMMON_TEXTURE_MAP_MODE_DIRECT)
        m_mapPtr = m_image->mapPtr(0);
  
-@@ -263,7 +274,88 @@ namespace dxvk {
+@@ -263,10 +277,202 @@ namespace dxvk {
    
    
    D3D11CommonTexture::~D3D11CommonTexture() {
 -    
 +    if (m_image)
 +      CountMemory(false);
-+  }
+   }
+-  
+-  
 +
 +
 +  uint32_t D3D11CommonTexture::DetermineSkippedLevels() const {
@@ -217,59 +253,196 @@ index 2da6f5c..d80f05a 100644
 +
 +  void D3D11CommonTexture::CountMemory(
 +          bool                  Created) const {
-+    // What the graphics memory of a game consists of, for its log. On a
-+    // phone this decides whether Android lets the game run.
-+    static std::atomic<int64_t> s_textures = { 0 };
-+    static std::atomic<int64_t> s_targets = { 0 };
-+    static std::atomic<int64_t> s_large = { 0 };
-+    static std::atomic<int64_t> s_skipped = { 0 };
-+    static std::atomic<uint64_t> s_reported = { 0u };
++    D3D11MemoryCensus::Texture(this, Created);
++  }
 +
-+    constexpr uint64_t Step = 256ull << 20;
-+    constexpr uint32_t Large = 1024u;
 +
-+    bool isTarget = m_desc.BindFlags & (D3D11_BIND_RENDER_TARGET
-+      | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS);
++  namespace {
++    struct CensusKind {
++      int64_t count = 0;
++      int64_t bytes = 0;
++    };
++
++    dxvk::mutex s_censusMutex;
++    std::unordered_map<std::string, CensusKind> s_censusKinds;
++    std::unordered_set<const D3D11CommonTexture*> s_censusTextures;
++    int64_t s_censusTargets = 0;
++    int64_t s_censusTextureBytes = 0;
++    int64_t s_censusSkipped = 0;
++    int64_t s_censusBuffers = 0;
++    uint64_t s_censusStep = 0u;
++    uint64_t s_censusNewest = 0u;
++    high_resolution_clock::time_point s_censusTime = { };
++
++    void countKind(const std::string& Kind, int64_t Bytes) {
++      auto& entry = s_censusKinds[Kind];
++      entry.count += Bytes < 0 ? -1 : 1;
++      entry.bytes += Bytes;
++    }
++  }
++
++
++  void D3D11MemoryCensus::Texture(const D3D11CommonTexture* pTexture, bool Created) {
++    const auto& desc = pTexture->m_desc;
 +
 +    int64_t sign = Created ? 1 : -1;
-+    (isTarget ? s_targets : s_textures) += sign * int64_t(m_image->getMemoryInfo().size);
++    int64_t size = sign * int64_t(pTexture->m_image->getMemoryInfo().size);
 +
-+    if (!isTarget) {
-+      for (uint32_t i = 0; i < m_desc.MipLevels; i++) {
-+        VkExtent3D extent = MipLevelExtent(i);
++    bool isTarget = desc.BindFlags & (D3D11_BIND_RENDER_TARGET
++      | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS);
 +
-+        if (std::max(extent.width, extent.height) <= Large && i >= m_skippedLevels)
-+          break;
++    { std::lock_guard lock(s_censusMutex);
 +
-+        int64_t size = m_desc.ArraySize * util::computeImageDataSize(m_packedFormat, extent);
-+        (i < m_skippedLevels ? s_skipped : s_large) += sign * size;
++      if (isTarget || desc.CPUAccessFlags) {
++        s_censusTargets += size;
++        countKind(str::format(desc.CPUAccessFlags ? "mapped" : "drawn", desc.Width, "x", desc.Height,
++          "x", std::max(desc.ArraySize, desc.Depth), "f", uint32_t(desc.Format), desc.MipLevels > 1 ? "m" : ""), size);
++      } else {
++        // By the size that it really has, as a power of two
++        VkExtent3D extent = pTexture->MipLevelExtent(pTexture->m_skippedLevels);
++        uint32_t side = 64u;
++
++        while (side < std::max(extent.width, extent.height))
++          side *= 2u;
++
++        s_censusTextureBytes += size;
++        countKind(str::format("textures", side), size);
++
++        for (uint32_t i = 0; i < pTexture->m_skippedLevels; i++)
++          s_censusSkipped += sign * int64_t(desc.ArraySize * util::computeImageDataSize(pTexture->m_packedFormat, pTexture->MipLevelExtent(i)));
++
++        if (Created)
++          s_censusTextures.insert(pTexture);
++        else
++          s_censusTextures.erase(pTexture);
 +      }
 +    }
 +
-+    if (!Created)
++    if (Created)
++      Report(pTexture->m_device->GetDXVKDevice().ptr());
++  }
++
++
++  void D3D11MemoryCensus::Buffer(DxvkDevice* pDevice, const D3D11_BUFFER_DESC& Desc, bool Created) {
++    int64_t size = Created ? int64_t(Desc.ByteWidth) : -int64_t(Desc.ByteWidth);
++
++    { std::lock_guard lock(s_censusMutex);
++      s_censusBuffers += size;
++
++      const char* use = Desc.Usage == D3D11_USAGE_DYNAMIC ? "dynamic" : Desc.Usage == D3D11_USAGE_STAGING ? "staging" : "buffers";
++
++      if (Desc.ByteWidth >= (4u << 20))
++        countKind(str::format(use, (Desc.ByteWidth + (1u << 19)) >> 20, "MB"), size);
++      else
++        countKind(str::format(use, "small"), size);
++    }
++
++    if (Created)
++      Report(pDevice);
++  }
++
++
++  void D3D11MemoryCensus::Report(DxvkDevice* pDevice) {
++    constexpr uint64_t Step = 256ull << 20;
++    constexpr size_t MostKinds = 12u;
++
++    auto now = high_resolution_clock::now();
++
++    std::lock_guard lock(s_censusMutex);
++
++    // At every new height, and otherwise twice per minute
++    bool waited = now - s_censusTime >= std::chrono::seconds(30);
++
++    if (!waited && now - s_censusTime < std::chrono::milliseconds(100))
 +      return;
 +
-+    DxvkMemoryStats stats = m_device->GetDXVKDevice()->getMemoryStats(0u);
-+    uint64_t reported = s_reported.load();
-+    uint64_t now = stats.memoryAllocated / Step;
++    DxvkMemoryStats all = { };
 +
-+    if (now > reported && s_reported.compare_exchange_strong(reported, now)) {
-+      Logger::info(str::format("Playcrest memory:",
-+        " taken ", stats.memoryAllocated >> 20,
-+        " used ", stats.memoryUsed >> 20,
-+        " textures ", s_textures.load() >> 20,
-+        " above1024 ", s_large.load() >> 20,
-+        " leftout ", s_skipped.load() >> 20,
-+        " drawn ", s_targets.load() >> 20));
++    for (uint32_t i = 0; i < pDevice->adapter()->memoryProperties().memoryHeapCount; i++) {
++      DxvkMemoryStats stats = pDevice->getMemoryStats(i);
++      all.memoryAllocated += stats.memoryAllocated;
++      all.memoryUsed += stats.memoryUsed;
 +    }
-   }
-   
-   
++
++    uint64_t step = all.memoryAllocated / Step;
++
++    if (step <= s_censusStep && (!waited || !s_censusStep))
++      return;
++
++    s_censusStep = std::max(step, s_censusStep);
++
++    // Textures that nothing was drawn with since the last report
++    // could be somewhere else while the game does not need them.
++    uint64_t newest = s_censusNewest;
++    int64_t unused = 0;
++
++    for (const auto* texture : s_censusTextures) {
++      uint64_t used = texture->m_image->getTrackId();
++      newest = std::max(newest, used);
++
++      if (used < s_censusNewest)
++        unused += texture->m_image->getMemoryInfo().size;
++    }
++
++    std::vector<std::pair<std::string, CensusKind>> kinds(s_censusKinds.begin(), s_censusKinds.end());
++    std::sort(kinds.begin(), kinds.end(), [] (const auto& a, const auto& b) { return a.second.bytes > b.second.bytes; });
++
++    std::string largest;
++
++    for (size_t i = 0; i < std::min(kinds.size(), MostKinds) && kinds[i].second.bytes >= (4 << 20); i++)
++      largest += str::format(" ", kinds[i].first, "*", kinds[i].second.count, "=", kinds[i].second.bytes >> 20);
++
++    DxvkStatCounters counters = pDevice->getStatCounters();
++
++    Logger::info(str::format("Playcrest memory:",
++      " taken ", all.memoryAllocated >> 20,
++      " used ", all.memoryUsed >> 20,
++      " textures ", s_censusTextureBytes >> 20,
++      " unused ", s_censusTime == high_resolution_clock::time_point() ? 0 : unused >> 20,
++      " leftout ", s_censusSkipped >> 20,
++      " drawn ", s_censusTargets >> 20,
++      " buffers ", s_censusBuffers >> 20,
++      " pipelines ", counters.getCtr(DxvkStatCounter::PipeCountGraphics),
++      "+", counters.getCtr(DxvkStatCounter::PipeCountLibrary),
++      "+", counters.getCtr(DxvkStatCounter::PipeCountCompute),
++      ";", largest));
++
++    s_censusTime = now;
++    s_censusNewest = newest;
++  }
++
++
+   VkDeviceSize D3D11CommonTexture::ComputeMappedOffset(UINT Subresource, UINT Plane, VkOffset3D Offset) const {
+     auto packedFormatInfo = lookupFormatInfo(m_packedFormat);
+ 
 diff --git a/src/d3d11/d3d11_texture.h b/src/d3d11/d3d11_texture.h
-index 589603c..cc62827 100644
+index 589603c..53575f8 100644
 --- a/src/d3d11/d3d11_texture.h
 +++ b/src/d3d11/d3d11_texture.h
-@@ -148,6 +148,19 @@ namespace dxvk {
+@@ -13,6 +13,22 @@
+ #include "d3d11_resource.h"
+ 
+ namespace dxvk {
++
++  class D3D11CommonTexture;
++
++  /**
++   * \brief Playcrest: what the graphics memory of a game consists of
++   *
++   * On a phone this decides whether Android lets the game run, so the
++   * game's log tells it from time to time. Counts what the game asked
++   * for, by kind and size.
++   */
++  struct D3D11MemoryCensus {
++    static void Texture(const D3D11CommonTexture* pTexture, bool Created);
++    static void Buffer(DxvkDevice* pDevice, const D3D11_BUFFER_DESC& Desc, bool Created);
++    static void Report(DxvkDevice* pDevice);
++  };
++
+   
+   class D3D11Device;
+   class D3D11GDISurface;
+@@ -148,6 +164,19 @@ namespace dxvk {
          VkExtent3D { m_desc.Width, m_desc.Height, m_desc.Depth }, Level);
      }
  
@@ -289,7 +462,7 @@ index 589603c..cc62827 100644
      /**
       * \brief Special DXGI usage flags
       *
-@@ -581,6 +594,7 @@ namespace dxvk {
+@@ -581,6 +610,7 @@ namespace dxvk {
      D3D11_COMMON_TEXTURE_MAP_MODE m_mapMode;
      DXGI_USAGE                    m_dxgiUsage;
      VkFormat                      m_packedFormat;
@@ -297,7 +470,7 @@ index 589603c..cc62827 100644
      
      Rc<DxvkImage>                 m_image;
      small_vector<MappedBuffer, 6> m_buffers;
-@@ -612,6 +626,11 @@ namespace dxvk {
+@@ -612,6 +642,13 @@ namespace dxvk {
  
      void ExportImageInfo();
  
@@ -305,6 +478,8 @@ index 589603c..cc62827 100644
 +
 +    void CountMemory(
 +            bool                  Created) const;
++
++    friend struct D3D11MemoryCensus;
 +
      static BOOL IsR32UavCompatibleFormat(
              DXGI_FORMAT           Format);
@@ -481,23 +656,64 @@ index 0ac710c..c5b8730 100644
    }
    
 diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
-index 31c1164..85cdb54 100644
+index 31c1164..3492006 100644
 --- a/src/dxvk/dxvk_memory.cpp
 +++ b/src/dxvk/dxvk_memory.cpp
-@@ -1846,8 +1846,11 @@ namespace dxvk {
+@@ -939,6 +939,17 @@ namespace dxvk {
+         }
+       }
+ 
++      // Playcrest: chunks are small on a phone. What a game writes anew for
++      // every picture gets a chunk of just its size, which then waits for the
++      // next picture, instead of memory that Android has to clear every time.
++      bool ownChunk = phoneChunkSize() && size > selectedPool.maxChunkSize
++        && (allocationInfo.properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
++
++      if (phoneChunkSize() && (allocationInfo.properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
++        maxChunkSize = DxvkPageAllocator::MaxChunkSize;
++        minResourcesPerChunk = 1u;
++      }
++
+       if (size * minResourcesPerChunk > maxChunkSize) {
+         DxvkDeviceMemory memory = allocateDeviceMemory(type, requirements.size, nullptr);
+ 
+@@ -956,6 +967,9 @@ namespace dxvk {
+       while (desiredSize < size * minResourcesPerChunk)
+         desiredSize *= 2u;
+ 
++      if (ownChunk)
++        desiredSize = align(size, DxvkPageAllocator::PageSize);
++
+       if (allocateChunkInPool(type, selectedPool, allocationInfo.properties, size, desiredSize)) {
+         address = selectedPool.alloc(size, requirements.alignment);
+         return createAllocation(type, selectedPool, address, size, allocationInfo);
+@@ -1846,8 +1860,9 @@ namespace dxvk {
      // resources.
      VkDeviceSize maxUnusedMemory = pool.maxChunkSize;
  
 +    // Playcrest: but not that many on a phone, where they are taken from the game itself.
-+    bool isUnified = m_device->properties().core.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-+
      if (&pool == &type.mappedPool)
 -      maxUnusedMemory *= 4u;
-+      maxUnusedMemory *= isUnified ? 2u : 4u;
++      maxUnusedMemory = phoneChunkSize() ? PhoneUnusedMapped : 4u * maxUnusedMemory;
  
      // Factor current memory allocation into the decision to free chunks
      VkDeviceSize heapBudget = type.heap->memoryBudget;
-@@ -2073,7 +2076,7 @@ namespace dxvk {
+@@ -2070,10 +2085,22 @@ namespace dxvk {
+   }
+ 
+ 
++  VkDeviceSize DxvkMemoryAllocator::phoneChunkSize() const {
++    // The variable is for engine/native.py, which measures this on a PC
++    static const std::string s_test = env::getEnvVar("PLAYCREST_CHUNK");
++
++    if (!s_test.empty())
++      return VkDeviceSize(std::stoul(s_test)) << 20;
++
++    return m_device->properties().core.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
++      ? PhoneChunkSize : 0u;
++  }
++
++
    VkDeviceSize DxvkMemoryAllocator::determineMaxChunkSize(
      const DxvkMemoryType&       type,
            bool                  mappable) const {
@@ -506,32 +722,33 @@ index 31c1164..85cdb54 100644
  
      // Prefer smaller chunks for host-visible allocations in order to
      // reduce the amount of address space required. We compensate for
-@@ -2081,6 +2084,11 @@ namespace dxvk {
+@@ -2081,6 +2108,12 @@ namespace dxvk {
      if (mappable)
        size /= env::is32BitHostPlatform() ? 16u : 4u;
  
-+    // Playcrest: a phone's graphics chip shares its memory with everything
-+    // else, and Android cannot move it out, not even what is unused. So the
-+    // page allocator is made for chunks of at most 64 MB.
++    // Playcrest: the page allocator is made for chunks of at most 64 MB
 +    size = std::min(size, DxvkMemoryPool::MaxChunkSize);
++
++    if (phoneChunkSize())
++      size = std::min(size, phoneChunkSize());
 +
      // Ensure that we can at least do 7  allocations to fill
      // the heap. Might be useful on systems with small BAR.
      while (MinAllocationsPerHeap * size > type.heap->properties.size)
-@@ -2707,6 +2715,11 @@ namespace dxvk {
+@@ -2707,6 +2740,11 @@ namespace dxvk {
          ? pagesUsed / 8u
          : pagesUsed / 3u;
  
 +      // Playcrest: on a phone it is the memory that everything else needs, and moving
 +      // up to 64 MB per second is nothing for a chip that moves 50 GB.
-+      if (m_device->properties().core.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
++      if (phoneChunkSize())
 +        tolerance = pagesUsed / 32u;
 +
        if (pagesUsed + tolerance + pagesPerChunk >= pagesTotal)
          return;
      }
 diff --git a/src/dxvk/dxvk_memory.h b/src/dxvk/dxvk_memory.h
-index a71a77f..9ba6d50 100644
+index a71a77f..9da6c26 100644
 --- a/src/dxvk/dxvk_memory.h
 +++ b/src/dxvk/dxvk_memory.h
 @@ -155,7 +155,7 @@ namespace dxvk {
@@ -552,6 +769,33 @@ index a71a77f..9ba6d50 100644
  
      DxvkLocalAllocationCache() = default;
  
+@@ -1230,6 +1230,16 @@ namespace dxvk {
+    */
+   class DxvkMemoryAllocator {
+     friend DxvkResourceAllocation;
++
++    /// Playcrest: the largest chunk on a phone. Android can move out neither
++    /// an empty chunk nor the free part of one. Measured by engine/native.py:
++    /// of 64 MB, 245 MB are taken in vain on average, of 8 MB only 97, and of
++    /// 4 MB 84. Anything above a quarter of this gets memory of its own size.
++    constexpr static VkDeviceSize PhoneChunkSize = 8ull << 20;
++
++    /// What stays empty for the next picture, of memory that games write into
++    constexpr static VkDeviceSize PhoneUnusedMapped = 64ull << 20;
++
+     friend DxvkLocalAllocationCache;
+     friend DxvkSharedAllocationCache;
+ 
+@@ -1596,6 +1606,9 @@ namespace dxvk {
+       const DxvkMemoryPool&       pool,
+             DxvkMemoryAllocationStats& stats);
+ 
++    /// Playcrest: the largest chunk, or 0 on a PC with its own graphics memory
++    VkDeviceSize phoneChunkSize() const;
++
+     VkDeviceSize determineMaxChunkSize(
+       const DxvkMemoryType&       type,
+             bool                  mappable) const;
 diff --git a/src/dxvk/dxvk_pipemanager.cpp b/src/dxvk/dxvk_pipemanager.cpp
 index 39e3cf0..f672978 100644
 --- a/src/dxvk/dxvk_pipemanager.cpp

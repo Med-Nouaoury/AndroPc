@@ -58,6 +58,13 @@ data class Work(val seconds: Double, val fetched: Long) {
 /** That of all processes in [runningPrograms] together. */
 fun workOfPrograms(): Work = programs { _, _, work -> work }.fold(Work(0.0, 0), Work::plus)
 
+/** The game's own memory in MB, wherever Android keeps it now. What the graphics chip uses is not in it. */
+fun memoryOfPrograms(): Int = (programs { process, _, _ -> ownMemoryIn(File(process, "status").readText()) }.sum() / 1024).toInt()
+
+/** In kB, from a process' "status". */
+internal fun ownMemoryIn(status: String): Long = status.lineSequence().filter { it.startsWith("RssAnon:") || it.startsWith("VmSwap:") }
+    .sumOf { it.substringAfter(':').trim().substringBefore(' ').toLongOrNull() ?: 0 }
+
 private fun <T> programs(read: (File, String, Work) -> T): List<T> = File("/proc").listFiles().orEmpty()
     .filter { it.name.all(Char::isDigit) && it.name != android.os.Process.myPid().toString() }
     .mapNotNull { process ->

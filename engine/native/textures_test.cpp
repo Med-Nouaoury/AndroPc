@@ -7,8 +7,10 @@
 #include <dxgi1_4.h>
 #include <d3dcompiler.h>
 #include <algorithm>
+#include <utility>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <vector>
 
@@ -17,6 +19,7 @@ template<typename T> struct Com {
     Com() = default;
     Com(const Com&) = delete;
     Com(Com&& other) : p(other.p) { other.p = nullptr; }
+    Com& operator=(Com&& other) { std::swap(p, other.p); return *this; }
     ~Com() { if (p) p->Release(); }
     T* operator->() const { return p; }
     T** operator&() { return &p; }
@@ -165,10 +168,97 @@ static int taken() {
     return static_cast<int>(info.CurrentUsage >> 20);
 }
 
+/* A game that walks through its world: it keeps about 600 MB of textures and buffers of many sizes, and exchanges some of
+ * them all the time. Tells how much more than that the layer takes, which on a phone nobody else can use. */
+static void walk() {
+    struct Kept { Com<ID3D11Texture2D> texture; Com<ID3D11Buffer> buffer; long long bytes; };
+    static const unsigned sizes[] = {2048, 1024, 1024, 1024, 512, 512, 512, 512, 256, 256, 128, 64};
+    std::vector<Kept> kept;
+    unsigned seed = 1;
+    auto random = [&seed](unsigned below) { return (seed = seed * 1103515245u + 12345u) / 65536u % below; };
+    long long bytes = 0, most = 0, sum = 0;
+    int without = taken(), rounds = 0;
+    auto add = [&] {
+        Kept one = {};
+        if (random(4)) {
+            unsigned size = sizes[random(12)], count = 1;
+            for (unsigned side = size; side > 1; side /= 2) count++;
+            one.texture = texture(describe(size, count, D3D11_USAGE_DEFAULT), nullptr);
+            for (unsigned side = size; side; side /= 2) one.bytes += static_cast<long long>(std::max(side, 4u)) * std::max(side, 4u) / 2;
+        } else {
+            D3D11_BUFFER_DESC desc = {};
+            desc.ByteWidth = (1 + random(random(8) ? 32 : 768)) * 16384;
+            desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+            desc.Usage = random(4) ? D3D11_USAGE_DEFAULT : D3D11_USAGE_DYNAMIC;
+            desc.CPUAccessFlags = desc.Usage == D3D11_USAGE_DYNAMIC ? D3D11_CPU_ACCESS_WRITE : 0;
+            check(device->CreateBuffer(&desc, nullptr, &one.buffer), "CreateBuffer");
+            one.bytes = desc.ByteWidth;
+        }
+        bytes += one.bytes;
+        kept.push_back(std::move(one));
+    };
+    for (int round = 0; round < 160; round++) {
+        /* a new place now and then, where much goes at once */
+        for (size_t n = kept.size() / (round % 40 == 39 ? 3 : 40); n; n--) {
+            size_t at = random(static_cast<unsigned>(kept.size()));
+            bytes -= kept[at].bytes;
+            if (at + 1 < kept.size()) kept[at] = std::move(kept.back());
+            kept.pop_back();
+        }
+        for (int n = 0; n < 60 && bytes < 600ll << 20; n++) add();
+        context->Flush();
+        Sleep(50);
+        if (round < 40) continue;
+        long long more = taken() - without - (bytes >> 20);
+        sum += more;
+        most = std::max(most, more);
+        rounds++;
+    }
+    printf("while walking: %lld MB in use, %lld MB more taken on average, %lld at most\n", bytes >> 20, sum / rounds, most);
+}
+
+/* A game that writes large buffers anew for every picture. The layer must not ask for new memory each time. */
+static void write() {
+    static const unsigned sizes[] = {3, 5, 9, 12};
+    Com<ID3D11Buffer> buffers[4], target;
+    D3D11_BUFFER_DESC desc = {};
+    desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    desc.ByteWidth = 65536;
+    check(device->CreateBuffer(&desc, nullptr, &target), "CreateBuffer");
+    desc.Usage = D3D11_USAGE_DYNAMIC;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    for (int i = 0; i < 4; i++) {
+        desc.ByteWidth = sizes[i] << 20;
+        check(device->CreateBuffer(&desc, nullptr, &buffers[i]), "CreateBuffer");
+    }
+    std::vector<double> times;
+    LARGE_INTEGER before, after, second;
+    QueryPerformanceFrequency(&second);
+    for (int picture = 0; picture < 400; picture++) {
+        QueryPerformanceCounter(&before);
+        for (auto& buffer : buffers) {
+            D3D11_MAPPED_SUBRESOURCE mapped;
+            check(context->Map(buffer.p, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "Map");
+            memset(mapped.pData, picture, 65536);
+            context->Unmap(buffer.p, 0);
+            D3D11_BOX box = {0, 0, 0, 65536, 1, 1};
+            context->CopySubresourceRegion(target.p, 0, 0, 0, 0, buffer.p, 0, &box);
+        }
+        context->Flush();
+        QueryPerformanceCounter(&after);
+        times.push_back(1000.0 * static_cast<double>(after.QuadPart - before.QuadPart) / static_cast<double>(second.QuadPart));
+        Sleep(5);
+    }
+    std::sort(times.begin() + 100, times.end());
+    printf("while writing: %.2f ms for a picture, %.2f for the slowest of a hundred\n", times[250], times[397]);
+}
+
 int wmain(int count, wchar_t** arguments) {
     limit = count > 1 ? static_cast<unsigned>(_wtoi(arguments[1])) : 0;
     D3D_FEATURE_LEVEL wanted = D3D_FEATURE_LEVEL_11_0;
     check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &wanted, 1, D3D11_SDK_VERSION, &device, nullptr, &context), "D3D11CreateDevice");
+
+    if (count > 2) return arguments[2][1] == L'a' ? walk() : write(), 0;
 
     auto data = levelsOf(4096, 13);
     auto smaller = levelsOf(1024, 11);

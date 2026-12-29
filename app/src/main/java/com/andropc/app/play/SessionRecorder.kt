@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.util.Log
+import com.andropc.app.engine.memoryOfPrograms
 import java.io.File
 import java.io.IOException
 
@@ -59,12 +60,13 @@ class SessionRecorder(private val context: Context) {
             unpluggedPictures += numbers.pictures
             energy += watts
         }
+        val memory = memory()
         lines.append(
             listOf(
                 (System.currentTimeMillis() - start) / 1000, numbers.pictures, numbers.between, numbers.cpu, numbers.gpu, Meters.chipClock(),
                 headroom.takeUnless(Float::isNaN)?.let { "%.2f".format(java.util.Locale.ROOT, it) }, numbers.temperature,
                 watts?.let { "%.2f".format(java.util.Locale.ROOT, it) }, orders.limit, orders.shading.ordinal,
-            ).plus(memory()).plus(numbers.fetched).joinToString(",") { it?.toString() ?: "" },
+            ).plus(memory.take(3)).plus(numbers.fetched).plus(memory.drop(3)).joinToString(",") { it?.toString() ?: "" },
         ).append('\n')
         GraphicsMemory.said?.takeIf { it != said }?.let {
             said = it
@@ -95,12 +97,20 @@ class SessionRecorder(private val context: Context) {
         if (unplugged >= 60) Log.i("AndroPC", "power: %.1f W, %.0f mJ for a picture".format(java.util.Locale.ROOT, energy / unplugged, 1000 * energy / unpluggedPictures))
     }
 
-    /** In MB: what Android could still give away, what it could still move out, and what the graphics chip holds, if the phone tells. */
+    /**
+     * In MB, if the phone tells: what Android could still give away, what it could still move out, and what the graphics chip
+     * holds. Then the game's own memory, what the memory that was moved out still takes after packing, and the part of the
+     * first number that Samsung keeps for its camera, which no game can get.
+     */
     private fun memory(): List<Int?> = try {
-        megabytesIn(File("/proc/meminfo").readText(), listOf("MemAvailable", "SwapFree", "KgslShmemUsage"))
+        val (free, swap, graphics, packed, camera, cameraFree) =
+            megabytesIn(File("/proc/meminfo").readText(), listOf("MemAvailable", "SwapFree", "KgslShmemUsage", "zram0", "RbinCached", "RbinFree"))
+        listOf(free, swap, graphics, memoryOfPrograms(), packed, if (camera == null) null else camera + (cameraFree ?: 0))
     } catch (_: IOException) {
-        listOf(null, null, null)
+        List(6) { null }
     }
+
+    private operator fun <T> List<T>.component6() = this[5]
 
     private fun watts(battery: Intent?): Double? {
         val volts = battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)?.takeIf { it > 0 } ?: return null
@@ -113,7 +123,7 @@ class SessionRecorder(private val context: Context) {
 
     companion object {
         const val FOLDER = "sessions"
-        private const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics,fetched"
+        private const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics,fetched,own,packed,reserved"
         private const val KEPT = 30
     }
 }

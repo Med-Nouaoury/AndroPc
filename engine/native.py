@@ -183,6 +183,11 @@ def test():
         (folder / "layer").mkdir(exist_ok=True)
         shutil.copy(objects / dll, folder / "layer")
         shutil.copy(folder / "textures_test.exe", folder / "layer")
+    # How much memory the layer takes that no texture is in, with the pieces of 0.8.3 and earlier and those of a phone now.
+    for where, chunk in ((folder, ""), (folder / "layer", "64"), (folder / "layer", "16"), (folder / "layer", "8")):
+        for what in ("walk", "write"):
+            print(f"{'DXVK, pieces of ' + chunk + ' MB' if chunk else 'the DirectX of this PC'}, ", end="", flush=True)
+            run(where / "textures_test.exe", "0", what, cwd=where, env={**os.environ, "PLAYCREST_CHUNK": chunk, "DXVK_LOG_PATH": "none"})
     failed = False
     for where, limit in ((folder, 0), (folder / "layer", 0), (folder / "layer", 1024), (folder / "layer", 512)):
         environment = {**os.environ, "DXVK_CONFIG": f"d3d11.maxTextureSize = {limit}", "DXVK_LOG_PATH": str(where), "DXVK_LOG_LEVEL": "info"}

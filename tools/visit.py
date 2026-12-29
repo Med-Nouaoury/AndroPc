@@ -97,7 +97,8 @@ FACTS = {
     "phone.txt": "getprop ro.build.version.release; cat /proc/meminfo; df /data; dumpsys battery; dumpsys thermalservice;"
                  " for f in gpu_available_frequencies thermal_pwrlevel num_pwrlevels gpuclk; do echo $f; cat /sys/class/kgsl/kgsl-3d0/$f; done",
     # Which programs Android closed to get memory, in what order and why. A game is the last of them.
-    "closed.txt": "logcat -d -b system,events -v time | grep -iE 'lmkd|am_kill|am_proc_died' | tail -n 400",
+    "closed.txt": "logcat -d -b main,system,events -v time -t \"$(date -d @$(($(date +%s) - 1800)) '+%m-%d %H:%M:%S.000')\""
+                  " lmkd:I killinfo:I lowmemorykiller:I am_kill:I am_proc_died:I am_low_memory:I '*:S' | grep -v 'cached 0' | tail -n 900",
 }
 
 
