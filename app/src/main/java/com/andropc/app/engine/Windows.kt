@@ -426,7 +426,8 @@ class Windows(
                 Regex("time to read small textures=([0-9.]+)").find(run.output)?.let { time = " ${it.groupValues[1]}" }
                 run.judge() is EngineTest.Passed
             }
-            driver.writeText(rows + time)
+            driver.writeText(rows + time.ifEmpty { " ?" })
+            if (works && stopReport == null) driver.appendText(" ${chooseEarly(log)}")
             // What the test drew says nothing about the game.
             GraphicsMemory.forget()
             if (works || stopReport != null) return
@@ -435,12 +436,32 @@ class Windows(
         log.append("the app's own graphics driver does not work here, so the older one is used\n")
     }
 
+    /**
+     * The app's driver can let the chip prepare a shader ahead also when it uses a sampler. That should be faster on every phone,
+     * but only a phone can tell. So a test runs with the old way and with the new one, which stays unless it is slower.
+     */
+    private fun chooseEarly(log: StringBuilder): String {
+        val program = context.unpackAsset("engine/gfxtest64.exe", File(home, "gfxtest64.exe"))
+        val times = listOf(EarlyTimes.OLD_WAY, EarlyTimes.NEW_WAY).map { way ->
+            val run = run(Step("preparing shaders ahead, way $way", 40, program.path, "early", graphics = true, debug = GAME_DEBUG, extra = mapOf(EARLY to way)), log)
+            run.takeIf { it.judge() is EngineTest.Passed }?.let { EarlyTimes.read(it.output) }
+        }
+        val (old, new) = times
+        return when {
+            new == null -> "${EarlyTimes.OLD_WAY} failed"
+            old == null -> "${EarlyTimes.NEW_WAY} not compared"
+            else -> new.comparedWith(old).toString()
+        }.also { log.append("preparing shaders ahead: $it\n") }
+    }
+
     /** What the driver is told about small textures, or null for the ready-made one. */
     private fun smallTextures(): String? =
         if (options.olderDriver || AutoSetting.OTHER_DRIVER in auto || !driver.exists()) null else driver.readText().substringBefore(' ').takeIf { it != OLDER_DRIVER }
 
     /** For the report of a session. */
-    val driverName get() = smallTextures()?.let { "own, rows of $it bytes, reading them takes ${driver.readText().substringAfter(' ', "?")}" } ?: "older"
+    val driverName get() = smallTextures()?.let { "own, rows of $it bytes, reading them takes ${driverWord(1) ?: "?"}, early ${driver.readText().split(' ').drop(2).joinToString(" ")}" } ?: "older"
+
+    private fun driverWord(at: Int) = driver.takeIf(File::exists)?.readText()?.split(' ')?.getOrNull(at)
 
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
     private fun prepare(log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
@@ -585,6 +606,7 @@ class Windows(
         "ANDROPC_LIVE" to live.path,
         "ANDROPC_VULKAN" to if (smallTextures() == null) File(wine, "lib/libvulkan_freedreno.so").path else File(programs, "libturnip.so").path,
         "PLAYCREST_SMALL" to smallTextures().orEmpty(),
+        EARLY to (driverWord(2) ?: EarlyTimes.NEW_WAY),
         "MESA_SHADER_CACHE_DIR" to preparedShaders(context).path,
         // Games write vertices and values straight into the graphics chip's memory. Without this it is memory that the
         // processor does not cache. Translated programs keep every write in order, and there each one would have to arrive
@@ -705,6 +727,9 @@ class Windows(
     companion object {
         /** Read by engine/aside.h. */
         private const val ASIDE = "PLAYCREST_ASIDE"
+
+        /** Read by the app's graphics driver, see engine/turnip.py. */
+        private const val EARLY = "PLAYCREST_EARLY"
 
         /** In place of a length of rows in [driver]. */
         private const val OLDER_DRIVER = "older"

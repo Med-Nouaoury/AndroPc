@@ -47,6 +47,22 @@ TIGHT = """      /* Playcrest: small textures that are only read, see engine/tur
 """
 
 
+EARLY = """/* Playcrest: a sampler that is found by a number from the draw is not fetched ahead, see engine/turnip.py. */
+static void
+leave_sampler(nir_def **descs)
+{
+   static int old_way = -1;
+   if (old_way < 0) {
+      const char *early = getenv("PLAYCREST_EARLY");
+      old_way = early && !strcmp(early, "0");
+   }
+   if (!old_way && descs[0] && descs[1] && is_descriptor_prefetch_speculatable(descs[0]) && !is_descriptor_prefetch_speculatable(descs[1]))
+      descs[1] = NULL;
+}
+
+"""
+
+
 # Small changes to the source, each made once: file, what is there, what comes in its place.
 CHANGES = [
     # A check of the style of its own source, which does not know Windows' paths.
@@ -77,6 +93,18 @@ CHANGES = [
     ("src/freedreno/fdl/fd6_layout.c", "      layout->size = layout->layer_size * params->array_size;",
      "      layout->size = params->tight && params->array_size == 1 ? align64(layout->size, 64) : layout->layer_size * params->array_size;"),
     ("src/freedreno/vulkan/tu_image.cc", "      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);", TIGHT + "      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);"),
+    # What a shader needs only once, such as numbers from the game's constants, it works out in a preamble. The chip can run that
+    # ahead, while it still finishes earlier work, or late, while all of the shader's waves wait. Ahead allows no ordinary
+    # registers. The driver also has the preamble fetch the descriptors, and DXVK finds each sampler by a number that comes with
+    # the draw, for which the fetch takes such a register. So one sampler made the whole preamble a late one: in 203 of 295
+    # compute shaders of a large game some reason did, in 53 only this. Now the texture is fetched ahead without its sampler.
+    # PLAYCREST_EARLY=0 is the old way, for the comparison on the phone (engine/gfxtest64/early.cpp). Kept shaders know the way.
+    ("src/freedreno/ir3/ir3_nir_opt_preamble.c", "static unsigned\nget_preamble_offset(nir_def *def)", EARLY + "static unsigned\nget_preamble_offset(nir_def *def)"),
+    ("src/freedreno/ir3/ir3_nir_opt_preamble.c", "         get_descriptors(instr, descs);\n\n         /* Bail unless we found",
+     "         get_descriptors(instr, descs);\n         leave_sampler(descs);\n\n         /* Bail unless we found"),
+    ("src/freedreno/ir3/ir3_nir_opt_preamble.c", "      if (sampler_index >= 0) {\n         bool sampler_already", "      if (sampler_index >= 0 && descs[1]) {\n         bool sampler_already"),
+    ("src/freedreno/vulkan/tu_device.cc", "   _mesa_blake3_update(&ctx, &chip_id, sizeof(chip_id));\n",
+     "   _mesa_blake3_update(&ctx, &chip_id, sizeof(chip_id));\n   const char *early = getenv(\"PLAYCREST_EARLY\");\n   if (early)\n      _mesa_blake3_update(&ctx, early, strlen(early));\n"),
 ]
 
 
