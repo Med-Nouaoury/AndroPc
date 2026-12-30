@@ -51,6 +51,8 @@ inline struct {
     PFN_vkGetPhysicalDeviceFeatures2 features;
     PFN_vkGetPhysicalDeviceProperties2 properties;
     PFN_vkGetPhysicalDeviceFormatProperties2 formats;
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties families;
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties2 families2;
 } driver;
 
 // Takes structures that the driver does not know out of chains, and puts them back at the end of the block. It has to be made
@@ -130,6 +132,27 @@ inline void VKAPI_CALL formats(VkPhysicalDevice device, VkFormat format, VkForma
         auto* more = reinterpret_cast<VkFormatProperties3*>(at);
         more->linearTilingFeatures = more->optimalTilingFeatures = more->bufferFeatures = 0;
     }
+}
+
+// Only the first kind of queue, which draws and does all the rest. Our own driver has no other that DXVK would use, so with a
+// second one the two would be compared at different work. And a driver that refuses a device has one thing less to refuse.
+inline bool firstDraws(VkPhysicalDevice device) {
+    uint32_t count = 1;
+    VkQueueFamilyProperties first{};
+    driver.families(device, &count, &first);
+    return count && first.queueFlags & VK_QUEUE_GRAPHICS_BIT && first.queueFlags & VK_QUEUE_COMPUTE_BIT;
+}
+
+inline void VKAPI_CALL families(VkPhysicalDevice device, uint32_t* count, VkQueueFamilyProperties* out) {
+    if (out && *count && firstDraws(device)) *count = 1;
+    driver.families(device, count, out);
+    if (!out && *count && firstDraws(device)) *count = 1;
+}
+
+inline void VKAPI_CALL families2(VkPhysicalDevice device, uint32_t* count, VkQueueFamilyProperties2* out) {
+    if (out && *count && firstDraws(device)) *count = 1;
+    driver.families2(device, count, out);
+    if (!out && *count && firstDraws(device)) *count = 1;
 }
 
 // Leaves out of a request for a device what the driver would not understand. [names] are the wanted extensions.
@@ -226,10 +249,11 @@ private:
 };
 
 // Makes a device for a driver that refused to, although it had said that it can do all that was asked for. It does not tell what
-// it did not like, so each structure and, where one is refused, each of its switches is tried after the other. What remains is
-// the most that it takes. [make] tries to make a device, [end] takes one down again. [told] gets what was left out: the number of
-// the structure's type, and of the switch in it from 0 on; or "53 in parts", which leaves nothing out. A program does not learn
-// of it, so this is for measuring only.
+// it did not like, so each extension, each structure and, where one is refused, each of its switches is tried after the other.
+// What remains is the most that it takes. [make] tries to make a device, [end] takes one down again. [told] gets what was left
+// out: the name of an extension; the number of a structure's type, and of the switch in it from 0 on; or "53 in parts", which
+// leaves nothing out. "everything" means that it does not even make a device with nothing in it. A program does not learn of
+// all this, so it is for measuring only.
 template <typename Make, typename End>
 VkResult makeWithLess(const VkDeviceCreateInfo& info, Make make, End end, VkDevice* out, std::string& told) {
     std::vector<VkBaseOutStructure*> chain;
@@ -260,14 +284,31 @@ VkResult makeWithLess(const VkDeviceCreateInfo& info, Make make, End end, VkDevi
     struct alignas(8) Words { VkBool32 word[64 + 4]; };
     std::deque<Words> copies;  // which stay where they are
     std::unique_ptr<Apart> apart;
-    if (!works()) told += " everything";
+    bool any = works();
+    std::vector<const char*> names;
+    if (!any) {
+        // Not the switches, or not only those.
+        less.enabledExtensionCount = 0;
+        any = works();
+        for (uint32_t i = 0; i < info.enabledExtensionCount && any; i++) {
+            names.push_back(info.ppEnabledExtensionNames[i]);
+            less.enabledExtensionCount = static_cast<uint32_t>(names.size());
+            less.ppEnabledExtensionNames = names.data();
+            if (works()) continue;
+            told += std::string(" ") + names.back();
+            names.pop_back();
+        }
+        less.enabledExtensionCount = static_cast<uint32_t>(names.size());
+        less.ppEnabledExtensionNames = names.data();
+        if (!any) told += " everything";
+    }
     VkBaseOutStructure* last = nullptr;
     auto add = [&](VkBaseOutStructure* one) {
         if (one) one->pNext = nullptr;
         if (last) last->pNext = one;
         else less.pNext = one;
     };
-    for (size_t i = 0; i < chain.size() && told != " everything"; i++) {
+    for (size_t i = 0; i < chain.size() && any; i++) {
         add(chain[i]);
         if (works()) {
             last = chain[i];
@@ -446,6 +487,8 @@ inline PFN_vkVoidFunction ofInstance(const char* name) {
     // Always, because Wine asks before anybody has looked at what is missing.
     if (!strcmp(name, "vkGetPhysicalDeviceFeatures2") || !strcmp(name, "vkGetPhysicalDeviceFeatures2KHR")) return reinterpret_cast<PFN_vkVoidFunction>(features);
     if (!strcmp(name, "vkGetPhysicalDeviceProperties2") || !strcmp(name, "vkGetPhysicalDeviceProperties2KHR")) return reinterpret_cast<PFN_vkVoidFunction>(properties);
+    if (!strcmp(name, "vkGetPhysicalDeviceQueueFamilyProperties")) return reinterpret_cast<PFN_vkVoidFunction>(families);
+    if (!strcmp(name, "vkGetPhysicalDeviceQueueFamilyProperties2") || !strcmp(name, "vkGetPhysicalDeviceQueueFamilyProperties2KHR")) return reinterpret_cast<PFN_vkVoidFunction>(families2);
     if (!strcmp(name, "vkGetPhysicalDeviceFormatProperties2") || !strcmp(name, "vkGetPhysicalDeviceFormatProperties2KHR")) return reinterpret_cast<PFN_vkVoidFunction>(formats);
     return nullptr;
 }

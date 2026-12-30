@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <vector>
 #include <wrl/client.h>
 
 namespace fxc {
@@ -497,6 +498,33 @@ private:
     }
 };
 
+/**
+ * What a game is told about the screens before it opens its window. It first asks how many sizes there are, and then for them.
+ * Only told and never a failure, because the app chooses its graphics driver by this program, which has no part in the screens.
+ */
+void tellScreens(IDXGIAdapter1* adapter) {
+    auto check = [](const char* what, HRESULT result) {
+        if (FAILED(result)) printf("not told: %s, error %#lx\n", what, static_cast<unsigned long>(result));
+        return SUCCEEDED(result);
+    };
+    ComPtr<IDXGIOutput> output;
+    UINT found = 0;
+    for (; SUCCEEDED(adapter->EnumOutputs(found, output.ReleaseAndGetAddressOf())); found++) {
+        DXGI_OUTPUT_DESC about{};
+        UINT count = 0;
+        const DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        if (!check("screen", output->GetDesc(&about)) || !check("number of sizes", output->GetDisplayModeList(format, 0, &count, nullptr))) return;
+        std::vector<DXGI_MODE_DESC> sizes(count);
+        if (!check("sizes", count ? output->GetDisplayModeList(format, 0, &count, sizes.data()) : E_FAIL)) return;
+        DXGI_MODE_DESC wanted = sizes.back(), nearest{};
+        if (!check("nearest size", output->FindClosestMatchingMode(&wanted, &nearest, nullptr))) return;
+        printf("screen %u: %ls, %ldx%ld, %u sizes up to %ux%u at %u Hz\n", found, about.DeviceName, about.DesktopCoordinates.right - about.DesktopCoordinates.left,
+               about.DesktopCoordinates.bottom - about.DesktopCoordinates.top, count, nearest.Width, nearest.Height,
+               nearest.RefreshRate.Denominator ? nearest.RefreshRate.Numerator / nearest.RefreshRate.Denominator : 0);
+    }
+    check("a screen of this card", found ? S_OK : DXGI_ERROR_NOT_FOUND);
+}
+
 }  // namespace
 
 int main(int count, char** words) {
@@ -519,6 +547,7 @@ int main(int count, char** words) {
         DXGI_ADAPTER_DESC1 card{};
         adapter->GetDesc1(&card);
         printf("adapter name: %ls, video memory: %llu MB\n", card.Description, static_cast<unsigned long long>(card.DedicatedVideoMemory >> 20));
+        if (!textures && !pace) tellScreens(adapter.Get());
         fflush(stdout);
         if (textures) failures += testTextures(adapter.Get());
         else if (pace && count > 2 && !strcmp(words[2], "alone")) failures += testAlone(adapter.Get(), count > 3 ? words[3] : nullptr);

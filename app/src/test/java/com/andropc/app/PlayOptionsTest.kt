@@ -129,6 +129,17 @@ class PlayOptionsTest {
         assertEquals(expected(0, 0, 1, 1), fex(Translation.FAST))
     }
 
+    /** Only while the player has not chosen, and never fewer rows than without it. */
+    @Test
+    fun looksLikeAPcToAGameThatRefused() {
+        val refused = setOf(AutoSetting.PC_SCREEN, AutoSetting.PC_CARD)
+        fun card(options: PlayOptions) = options.graphicsConfig(auto = refused).filter { it.startsWith("dxgi.custom") }.map { it.substringAfter("= ") }
+        assertEquals(listOf("1002", "67df", "\"AMD Radeon RX 580\""), card(PlayOptions()))
+        assertEquals("10de", card(PlayOptions(card = GraphicsCard.NVIDIA)).first())
+        assertEquals(listOf(720, 720, 900), listOf(setOf(AutoSetting.HEAVY_GAME), setOf(AutoSetting.SMALL_CHIP), emptySet()).map { PlayOptions().rowsWith(it + refused) })
+        assertEquals(600, PlayOptions(rows = 600).rowsWith(refused))
+    }
+
     @Test
     fun drawsInTilesOnlyWhenAsked() {
         val options = PlayOptions(tiles = Tiles.ALWAYS, textureFilter = 8)

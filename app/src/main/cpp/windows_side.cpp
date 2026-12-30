@@ -8,18 +8,23 @@
 #include <sys/syscall.h>
 #include <sys/un.h>
 
+#include <algorithm>
+#include <string>
+
 using screen::Kind;
 using screen::Message;
 
 namespace side {
 
 void say(const char* format, ...) {
-    char text[512];
-    va_list values;
+    va_list values, again;
     va_start(values, format);
-    vsnprintf(text, sizeof(text), format, values);
+    va_copy(again, values);
+    std::string text(static_cast<size_t>(std::max(vsnprintf(nullptr, 0, format, values), 0)) + 1, 0);
+    vsnprintf(text.data(), text.size(), format, again);
+    va_end(again);
     va_end(values);
-    fprintf(stderr, "screen: %s\n", text);
+    fprintf(stderr, "screen: %s\n", text.c_str());
 }
 
 int connectScreen() {

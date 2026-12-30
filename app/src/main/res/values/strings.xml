@@ -106,6 +106,7 @@
     <string name="problem_libraries">It needs files that neither its folder nor Playcrest has: %1$s</string>
     <string name="problem_function">It uses a part of Windows that Playcrest doesn\'t have yet: %1$s</string>
     <string name="problem_graphics">Its graphics could not start.</string>
+    <string name="problem_refused">It did not accept the graphics card or the screen that it found.</string>
     <string name="problem_crash">%1$s crashed.</string>
     <string name="problem_crash_unknown">It crashed.</string>
     <string name="last_message">Its last message: “%1$s”</string>
@@ -157,6 +158,8 @@
     <string name="textures_whole">Whole</string>
     <string name="textures_up_to">Up to %1$d pixels</string>
     <string name="auto_layer">Another DirectX layer, because the usual one could not draw.</string>
+    <string name="auto_screen">A screen of at least 720 rows, because the game did not start with a smaller one.</string>
+    <string name="auto_card">The game is told of an AMD graphics card, because it did not start with the phone\'s own.</string>
     <string name="auto_known">The graphics driver without its newest ways, because the game stopped with them.</string>
     <string name="auto_driver">The older graphics driver, because the game crashed with the newer one.</string>
     <string name="auto_translator">The older translator for 64-bit programs, because the game crashed with the newer one.</string>

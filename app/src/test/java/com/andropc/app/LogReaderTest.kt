@@ -64,6 +64,33 @@ class LogReaderTest {
         )
     }
 
+    /** The words of a real game. A small program beside it had crashed before, and the game went on without it. */
+    @Test
+    fun hearsWhenAGameRefuses() {
+        fun box(text: String) = """5.0:00d8:00dc:trace:msgbox:MSGBOX_OnInit L"$text"..."""
+        val beside = arrayOf(
+            """1.0:016c:0170:trace:loaddll:build_module Loaded L"G:\\Game\\crs-video.exe" at 0000000140000000: native""",
+            "2.0:016c:0170:err:seh:NtRaiseException Unhandled exception code c0000409 flags 1 addr 0x1400c0075",
+        )
+        assertEquals(null, read(*beside).problem)
+        assertEquals(Problem.Refused, read(*beside, box("No installed graphics card has been detected on this PC.")).problem)
+        for (text in listOf("Votre carte graphique ne convient pas", "Keine passende Grafikkarte", "Requiere DirectX 12", "The minimum resolution is 1280x720", "Not enough VRAM"))
+            assertEquals(text, Problem.Refused, read(box(text)).problem)
+        for (text in listOf("Save before you go?", "Monitoring is off", "Steam is not running", "The name resolution failed", "CryptographicException"))
+            assertEquals(text, null, read(box(text)).problem)
+        // It went on after the first one, or a helper said it.
+        assertEquals(null, read(box("Your graphics driver is old"), box("Save before you go?")).problem)
+        assertEquals(null, read(beside[0], box("No graphics card").replace("00d8:00dc", "016c:0170")).problem)
+        // Reasons that the app knows more about come first.
+        assertEquals(Problem.Crash("Game.exe"), read(box("The graphics driver crashed")).problem)
+        assertEquals(Problem.Crash("Game.exe"), read(box("Old video card"), "1.0:00d8:00f0:err:seh:NtRaiseException Unhandled exception code c000001d flags 0 addr 0x7fffbf5bb8").problem)
+        assertEquals(Problem.NoGraphics(false), read("err:   DXVK: No adapters found. Please check your device filter settings", box("No graphics card")).problem)
+        assertEquals(
+            Problem.MissingLibraries(setOf("d3dx9_43.dll")),
+            read("""1.0:00d8:00dc:err:module:import_dll Library d3dx9_43.dll (which is needed by L"G:\\Game\\Game.exe") not found""", box("Please install DirectX")).problem,
+        )
+    }
+
     @Test
     fun seesWhenNothingCanDraw() {
         assertEquals(Problem.NoGraphics(false), read("err:   DXVK: No adapters found. Please check your device filter settings").problem)

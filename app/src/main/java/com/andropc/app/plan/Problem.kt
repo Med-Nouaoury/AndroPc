@@ -13,6 +13,9 @@ sealed interface Problem {
     /** The graphics layer found no way to draw. */
     data class NoGraphics(val directX12: Boolean) : Problem
 
+    /** The program itself did not accept the graphics card or the screen, and said so in a window. */
+    data object Refused : Problem
+
     data class Crash(val program: String?) : Problem
 }
 
@@ -40,6 +43,14 @@ object LogReader {
     /** Many games catch their own crash and tell the player about it. */
     private val crashWords = Regex("""access.violation|exited unexpectedly|crash|fatal error|unhandled exception|stopped working""", RegexOption.IGNORE_CASE)
 
+    /**
+     * What games write about when they do not accept the card or the screen. "Graphi" and "grafi" are in the word for it in
+     * most languages that games come in.
+     */
+    private val graphicsWords = Regex(
+        """\bgr[aá](?:ph|f)i|video card|\bgpu\b|direct ?(?:x|3d)\b|\bd3d|\bdxgi|\bmonitor\b|(?:screen|display|minimum|supported) resolution|video memory|\bvram\b""", RegexOption.IGNORE_CASE,
+    )
+
     /** The text of a message box that a program opens, if [line] is about one. Wine cuts it after about 300 letters. */
     fun messageOf(line: String): String? =
         if (!line.contains("MSGBOX_OnInit")) null else messageBox.find(line)?.let { plain(it.groupValues[1]) }?.takeIf(String::isNotEmpty)
@@ -51,6 +62,7 @@ object LogReader {
         var function: String? = null
         var graphics: Problem.NoGraphics? = null
         var crash: Problem.Crash? = null
+        var refused = false
         var failed = false
         var message: String? = null
 
@@ -74,6 +86,8 @@ object LogReader {
                 val text = plain(it.groupValues[1])
                 message = text
                 if (crashWords.containsMatchIn(text)) crashed(process)
+                // A later question about something else shows that the game went on.
+                refused = graphicsWords.containsMatchIn(text) && programs[process]?.let(GameScanner::isHelper) != true
             }
         }
         // A library that only a part of the game wants may be missing while the game runs well.
@@ -82,7 +96,9 @@ object LogReader {
             missing.isNotEmpty() && stopped -> Problem.MissingLibraries(missing)
             function != null && crash != null -> Problem.MissingFunction(function!!)
             graphics != null -> graphics
-            else -> crash
+            crash != null -> crash
+            refused -> Problem.Refused
+            else -> null
         }
         return LogFindings(problem, message)
     }

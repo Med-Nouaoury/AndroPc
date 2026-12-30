@@ -2,7 +2,8 @@
 // looks for that name first. It passes everything on to the PC's own driver, but hides what a phone's driver may lack, so that
 // DXVK gets it from missing_parts.h. PLAYCREST_HIDE names more extensions to hide. At the end it says how often each part was
 // needed, and it stops the program when something gets through that such a driver would not understand. PLAYCREST_REFUSE makes it
-// refuse a device for no reason that it tells, as a phone's driver did: "49.1 1000286000" are a switch and a whole structure.
+// refuse a device for no reason that it tells, as a phone's driver did: "49.1 1000286000" are a switch and a whole structure, and
+// the name of an extension is that.
 #define NOMINMAX
 #include <windows.h>
 #include <atomic>
@@ -94,6 +95,8 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
     lent::driver.features = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(get("vkGetPhysicalDeviceFeatures2"));
     lent::driver.properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(get("vkGetPhysicalDeviceProperties2"));
     lent::driver.formats = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties2>(get("vkGetPhysicalDeviceFormatProperties2"));
+    lent::driver.families = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(get("vkGetPhysicalDeviceQueueFamilyProperties"));
+    lent::driver.families2 = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties2>(get("vkGetPhysicalDeviceQueueFamilyProperties2"));
     extensions = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(get("vkEnumerateDeviceExtensionProperties"));
     createRealDevice = reinterpret_cast<PFN_vkCreateDevice>(get("vkCreateDevice"));
     findInDevice = reinterpret_cast<PFN_vkGetDeviceProcAddr>(get("vkGetDeviceProcAddr"));
@@ -124,6 +127,10 @@ VkResult VKAPI_CALL enumerate(VkPhysicalDevice device, const char* layer, uint32
 VkResult makeDevice(VkPhysicalDevice physical, const VkDeviceCreateInfo& info, const VkAllocationCallbacks* allocator, VkDevice* out) {
     const char* refuses = getenv("PLAYCREST_REFUSE");
     const std::string all = std::string(" ") + (refuses ? refuses : "") + " ";
+    for (uint32_t i = 0; i < info.enabledExtensionCount; i++) {
+        if (all.find(std::string(" ") + info.ppEnabledExtensionNames[i] + " ") != std::string::npos) return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    for (uint32_t i = 0; i < info.queueCreateInfoCount; i++) if (info.pQueueCreateInfos[i].queueFamilyIndex) refuse("a second kind of queue");
     for (auto* at = static_cast<const VkBaseInStructure*>(info.pNext); at; at = at->pNext) {
         const std::string type = " " + std::to_string(at->sType);
         if (all.find(type + " ") != std::string::npos) return VK_ERROR_FEATURE_NOT_PRESENT;

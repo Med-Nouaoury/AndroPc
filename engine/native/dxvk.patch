@@ -507,7 +507,7 @@ index 78f4830..53491a8 100644
        m_imageView = texture->GetImage()->createView(viewInfo);
      }
 diff --git a/src/dxgi/dxgi_adapter.cpp b/src/dxgi/dxgi_adapter.cpp
-index b10026e..7b1c53b 100644
+index b10026e..3da51f5 100644
 --- a/src/dxgi/dxgi_adapter.cpp
 +++ b/src/dxgi/dxgi_adapter.cpp
 @@ -1,3 +1,4 @@
@@ -515,53 +515,78 @@ index b10026e..7b1c53b 100644
  #include <cstdlib>
  #include <cstring>
  
-@@ -17,6 +18,16 @@
+@@ -11,12 +12,39 @@
+ #include "dxgi_output.h"
+ 
+ #include "../util/util_luid.h"
++#include "../util/util_time.h"
+ #include "../util/util_win32_compat.h"
+ 
+ #include "../wsi/wsi_monitor.h"
  
  namespace dxvk {
  
-+  // Playcrest: some games refuse to start because of what they are told here,
-+  // and do not say what it was. Only the first answers, some games ask in every frame.
-+  template<typename... Args>
-+  static void tellAnswer(const Args&... args) {
-+    static std::atomic<uint32_t> s_count = { 0u };
++  void tellAnswer(const std::string& answer) {
++    struct Told {
++      uint32_t count = 0u;
++      dxvk::high_resolution_clock::time_point last = { };
++    };
 +
-+    if (s_count.load() < 40u && s_count++ < 40u)
-+      Logger::info(str::format("Playcrest asked: ", args...));
++    static dxvk::mutex s_mutex;
++    static std::unordered_map<std::string, Told> s_told;
++
++    std::lock_guard lock(s_mutex);
++
++    if (s_told.size() >= 60u && s_told.find(answer) == s_told.end())
++      return;
++
++    auto now = dxvk::high_resolution_clock::now();
++    auto& told = s_told[answer];
++
++    if (told.count >= 4u || (told.count && now - told.last < std::chrono::seconds(1)))
++      return;
++
++    told.count += 1u;
++    told.last = now;
++
++    Logger::info(str::format("Playcrest asked: ", answer));
 +  }
 +
    DxgiVkAdapter::DxgiVkAdapter(DxgiAdapter* pAdapter)
    : m_adapter(pAdapter) {
  
-@@ -66,7 +77,9 @@ namespace dxvk {
+@@ -66,7 +94,11 @@ namespace dxvk {
      m_index   (index),
      m_desc    (GetAdapterDesc()),
      m_destructionNotifier(this) {
 -    
-+    tellAnswer("card ", index, " is ", str::fromws(m_desc.Description),
-+      ", ", std::hex, m_desc.VendorId, ":", m_desc.DeviceId, std::dec,
-+      ", ", m_desc.DedicatedVideoMemory >> 20, " + ", m_desc.SharedSystemMemory >> 20, " MB");
++    tellAnswer(str::format("card ", index, " is ", str::fromws(m_desc.Description),
++      ", ", std::hex, m_desc.VendorId, ":", m_desc.DeviceId, ", number ",
++      m_desc.AdapterLuid.HighPart, ":", m_desc.AdapterLuid.LowPart, std::dec,
++      adapter->info().luidIsValid ? "" : " of our own",
++      ", ", m_desc.DedicatedVideoMemory >> 20, " + ", m_desc.SharedSystemMemory >> 20, " MB"));
    }
    
    
-@@ -154,6 +167,8 @@ namespace dxvk {
+@@ -154,6 +186,8 @@ namespace dxvk {
        }
      }
  
-+    tellAnswer("interface ", InterfaceName, SUCCEEDED(hr) ? ": yes" : ": no");
++    tellAnswer(str::format("interface ", InterfaceName, SUCCEEDED(hr) ? ": yes" : ": no"));
 +
      if (FAILED(hr)) {
        Logger::err("DXGI: CheckInterfaceSupport: Unsupported interface");
        Logger::err(str::format(InterfaceName));
-@@ -207,6 +222,8 @@ namespace dxvk {
+@@ -207,6 +241,8 @@ namespace dxvk {
  
      HMONITOR monitor = wsi::enumMonitors(luidPointers.data(), luidPointers.size(), Output);
  
-+    tellAnswer("screen ", Output, " of card ", m_index, monitor ? ": yes" : ": no");
++    tellAnswer(str::format("screen ", Output, " of card ", m_index, monitor ? ": yes" : ": no"));
 +
      if (monitor == nullptr)
        return DXGI_ERROR_NOT_FOUND;
  
-@@ -315,6 +332,8 @@ namespace dxvk {
+@@ -315,6 +351,8 @@ namespace dxvk {
        pVideoMemoryInfo->AvailableForReservation += memInfo.heaps[i].heapSize / 2;
      }
  
@@ -570,7 +595,7 @@ index b10026e..7b1c53b 100644
      // We don't implement reservation, but the observable
      // behaviour should match that of Windows drivers
      uint32_t segmentId = uint32_t(MemorySegmentGroup);
-@@ -522,6 +541,26 @@ namespace dxvk {
+@@ -522,6 +560,26 @@ namespace dxvk {
    }
  
  
@@ -597,7 +622,7 @@ index b10026e..7b1c53b 100644
    void DxgiAdapter::runEventThread() {
      env::setThreadName(str::format("dxvk-adapter-", m_index));
  
-@@ -539,8 +578,8 @@ namespace dxvk {
+@@ -539,8 +597,8 @@ namespace dxvk {
        bool budgetChanged = false;
  
        for (uint32_t i = 0; i < memoryInfoNew.heapCount; i++) {
@@ -609,10 +634,22 @@ index b10026e..7b1c53b 100644
  
        if (budgetChanged) {
 diff --git a/src/dxgi/dxgi_adapter.h b/src/dxgi/dxgi_adapter.h
-index 5f8f3e5..45904b9 100644
+index 5f8f3e5..829bac1 100644
 --- a/src/dxgi/dxgi_adapter.h
 +++ b/src/dxgi/dxgi_adapter.h
-@@ -130,6 +130,8 @@ namespace dxvk {
+@@ -13,6 +13,11 @@ namespace dxvk {
+   class DxgiFactory;
+   class DxgiOutput;
+ 
++  // Playcrest: some games refuse to start because of what they are told by these
++  // classes, and do not say what it was. This writes an answer to the log, and again
++  // when a game asks later. Some games ask in every frame, so each only a few times.
++  void tellAnswer(const std::string& answer);
++
+ 
+   class DxgiVkAdapter : public IDXGIVkInteropAdapter {
+ 
+@@ -130,6 +135,8 @@ namespace dxvk {
  
      void runEventThread();
  
@@ -621,21 +658,55 @@ index 5f8f3e5..45904b9 100644
    };
  
  }
+diff --git a/src/dxgi/dxgi_factory.cpp b/src/dxgi/dxgi_factory.cpp
+index d89409e..1b175ac 100644
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -343,8 +343,11 @@ namespace dxvk {
+       Com<IDXGIAdapter> adapter;
+       HRESULT hr = EnumAdapters(adapterId++, &adapter);
+ 
+-      if (FAILED(hr))
++      if (FAILED(hr)) {
++        tellAnswer(str::format("card with number ", std::hex,
++          AdapterLuid.HighPart, ":", AdapterLuid.LowPart, ": no"));
+         return hr;
++      }
+       
+       DXGI_ADAPTER_DESC desc;
+       adapter->GetDesc(&desc);
 diff --git a/src/dxgi/dxgi_output.cpp b/src/dxgi/dxgi_output.cpp
-index 8814f5c..34b1d2e 100644
+index 8814f5c..574aa68 100644
 --- a/src/dxgi/dxgi_output.cpp
 +++ b/src/dxgi/dxgi_output.cpp
-@@ -358,6 +358,14 @@ namespace dxvk {
+@@ -181,8 +181,10 @@ namespace dxvk {
+     FilterModesByDesc(modes, modeToMatch);
+     FilterModesByDesc(modes, defaultMode);
+ 
+-    if (modes.empty())
++    if (modes.empty()) {
++      tellAnswer(str::format("no screen size near ", modeToMatch.Width, "x", modeToMatch.Height));
+       return DXGI_ERROR_NOT_FOUND;
++    }
+ 
+     *pClosestMatch = modes[0];
+ 
+@@ -232,6 +234,9 @@ namespace dxvk {
+       return E_FAIL;
+     }
+ 
++    tellAnswer(str::format("a screen's place is ", pDesc->DesktopCoordinates.left, ",", pDesc->DesktopCoordinates.top,
++      " to ", pDesc->DesktopCoordinates.right, ",", pDesc->DesktopCoordinates.bottom));
++
+     pDesc->AttachedToDesktop     = 1;
+     pDesc->Rotation              = DXGI_MODE_ROTATION_UNSPECIFIED;
+     pDesc->Monitor               = m_monitor;
+@@ -358,6 +363,9 @@ namespace dxvk {
          return DXGI_ERROR_MORE_DATA;
      }
      
-+    // Playcrest: see tellAnswer
-+    static std::atomic<uint32_t> s_count = { 0u };
-+
-+    if (pDesc && s_count++ < 10u) {
-+      Logger::info(str::format("Playcrest asked: ", dstModeId, " screen sizes for format ", EnumFormat,
-+        dstModeId ? str::format(", up to ", modeList.back().Width, "x", modeList.back().Height) : std::string()));
-+    }
++    tellAnswer(str::format(pDesc ? "" : "how many, ", dstModeId, " screen sizes for format ", EnumFormat,
++      !modeList.empty() ? str::format(", up to ", modeList.back().Width, "x", modeList.back().Height) : std::string()));
 +
      *pNumModes = dstModeId;
      return S_OK;

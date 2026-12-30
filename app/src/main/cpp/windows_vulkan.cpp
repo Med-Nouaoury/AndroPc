@@ -65,6 +65,8 @@ struct {
 bool loadDriver() {
     static const bool loaded = [] {
         const char* path = getenv("ANDROPC_VULKAN");
+        // The phone's driver refused a device that it should be able to make. In case it reads memory that nobody has written.
+        if (lent::wanted()) mallopt(M_BIONIC_ZERO_INIT, 1);
         void* library = path ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : nullptr;
         if (!library) {
             say("no graphics driver: %s", path ? dlerror() : "ANDROPC_VULKAN is not set");
@@ -232,6 +234,8 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
     lent::driver.features = driver.vkGetPhysicalDeviceFeatures2;
     lent::driver.properties = driver.vkGetPhysicalDeviceProperties2;
     lent::driver.formats = driver.vkGetPhysicalDeviceFormatProperties2;
+    lent::driver.families = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(driver.find(*out, "vkGetPhysicalDeviceQueueFamilyProperties"));
+    lent::driver.families2 = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties2>(driver.find(*out, "vkGetPhysicalDeviceQueueFamilyProperties2"));
     const bool dxvk = about.pEngineName && !strcmp(about.pEngineName, "DXVK");
     if (dxvk || (about.pEngineName && !strncmp(about.pEngineName, "vkd3d", 5))) {
         auto& known = dxvk ? dxvkDevices : vkd3dDevices;
@@ -301,16 +305,23 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
     }
     changed.enabledExtensionCount = static_cast<uint32_t>(names.size());
     changed.ppEnabledExtensionNames = names.data();
-    VkResult result = driver.vkCreateDevice(physical, &changed, allocator, out);
-    if (lent::wanted() && result == VK_ERROR_FEATURE_NOT_PRESENT) {
-        // Its answers may depend on what it did before, or on memory that it did not clear.
-        const VkResult again = driver.vkCreateDevice(physical, &changed, allocator, out);
-        if (again != VK_SUCCESS) mallopt(M_BIONIC_ZERO_INIT, 1);
-        const VkResult cleared = again == VK_SUCCESS ? again : driver.vkCreateDevice(physical, &changed, allocator, out);
-        say("the driver refused, again %d, with cleared memory %d", again, cleared);
-        result = cleared;
+    if (lent::wanted()) {
+        std::string asked;
+        for (uint32_t i = 0; i < changed.queueCreateInfoCount; i++) {
+            auto& queues = changed.pQueueCreateInfos[i];
+            asked += " " + std::to_string(queues.queueCount) + " of kind " + std::to_string(queues.queueFamilyIndex);
+        }
+        for (const char* name : names) asked += std::string(" ") + name;
+        say("the driver is asked for queues:%s", asked.c_str());
     }
-    if (lent::wanted() && result == VK_ERROR_FEATURE_NOT_PRESENT) {
+    VkResult result = driver.vkCreateDevice(physical, &changed, allocator, out);
+    // Any answer, because a driver that refuses for no reason that it tells may also name a wrong one.
+    if (lent::wanted() && result != VK_SUCCESS) {
+        const VkResult first = result;
+        result = driver.vkCreateDevice(physical, &changed, allocator, out);
+        say("the driver refused, error %d, and the second time %d", first, result);
+    }
+    if (lent::wanted() && result != VK_SUCCESS) {
         std::string refused;
         result = lent::makeWithLess(changed, [&](auto& less, VkDevice* made) { return driver.vkCreateDevice(physical, &less, allocator, made); },
                                     [&](VkDevice made) { driver.vkDestroyDevice(made, allocator); }, out, refused);

@@ -122,7 +122,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
          * On Android, Java stops listening as soon as the first program ends, and what the other one prints is
          * lost. [pipe] avoids that: a named pipe that this function reads by itself.
          *
-         * [kept] gets every line at once.
+         * [kept] gets every line at once. Those that [leaveOut] is true for go nowhere.
          */
         @Throws(IOException::class)
         fun start(
@@ -132,6 +132,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
             timeoutSeconds: Long,
             pipe: File? = null,
             kept: KeptLog? = null,
+            leaveOut: ((String) -> Boolean)? = null,
             othersRun: () -> Boolean = { false },
         ): ProgramRun {
             val builder = ProcessBuilder(command).directory(folder).redirectErrorStream(true)
@@ -155,6 +156,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
             val reader = thread {
                 try {
                     printed.bufferedReader().forEachLine {
+                        if (leaveOut?.invoke(it) == true) return@forEachLine
                         output.add(it)
                         GraphicsMemory.read(it)
                         SleepingMemory.read(it)

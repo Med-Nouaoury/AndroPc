@@ -222,9 +222,11 @@ class Windows(
 
     /**
      * Runs a game until it ends or [stop] is called. [program] is inside [folder], with / between the names. What it needs
-     * besides Windows, and any of [libraries], is first installed from the folder if that has the installers.
+     * besides Windows, and any of [libraries], is first installed from the folder if that has the installers. With [explain],
+     * Wine also writes down what the game asks it about cards and screens, for one that did not accept them. That ends with the
+     * first pictures: a game that draws has accepted them, and the end of its log is for other things.
      */
-    fun play(folder: File, program: String, libraries: Set<String> = emptySet(), kept: KeptLog? = null, onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
+    fun play(folder: File, program: String, libraries: Set<String> = emptySet(), kept: KeptLog? = null, explain: Boolean = false, onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
         val place = Place(folder)
         val file = File(folder, program)
         log.append("$file, ${file.length()} bytes\n")
@@ -235,8 +237,14 @@ class Windows(
         val added = addRedistributables(place, file, libraries, log, onProgress)
         // Looking through a large game takes a while, and the player may have stopped it meanwhile.
         if (stopReport != null) return@play added ?: ProgramRun(null, 0, "")
+        val before = Screen.frames()
+        var draws = false
+        val leaveOut = { line: String ->
+            draws = draws || (Screen.frames() > before + 100 && !Screen.showsWindows())
+            draws && GRAPHICS_NOTES.any { it in line }
+        }
         // Some games start through a small program that hands over to the real one.
-        run(Step("game", DAY_SECONDS, place.path(program), folder = File(place.unix, program).parentFile!!, graphics = true, debug = GAME_DEBUG, extra = keepCode(keptCode.of(folder)), kept = kept), log) {
+        run(Step("game", DAY_SECONDS, place.path(program), folder = File(place.unix, program).parentFile!!, graphics = true, debug = GAME_DEBUG + if (explain) GRAPHICS_DEBUG else "", extra = keepCode(keptCode.of(folder)), kept = kept, leaveOut = leaveOut.takeIf { explain }), log) {
             runningPrograms().any(::isPlayersProgram)
         }
     }
@@ -603,6 +611,8 @@ class Windows(
         val check: Boolean = false,
         /** Where its log goes when it has to outlive the app. */
         val kept: KeptLog? = null,
+        /** See [ProgramRun.start]. */
+        val leaveOut: ((String) -> Boolean)? = null,
         /** Whether to look for what still went on when its time was over, which itself takes some seconds. */
         val explain: Boolean = true,
     )
@@ -614,7 +624,7 @@ class Windows(
             listOf(File(unix, "wine").path) + step.command, step.folder,
             // Wine turns PWD into the program's folder. Without it, links on the way there are lost.
             environment(step.graphics, step.debug, step.dotnet, step.check) + step.extra + ("PWD" to step.folder.path), step.timeoutSeconds,
-            newPipe(), step.kept?.also { it.start(log.toString()) }, othersRun,
+            newPipe(), step.kept?.also { it.start(log.toString()) }, step.leaveOut, othersRun,
         )
         log.append("== ${step.name}: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n")
         log.append(run.output)
@@ -884,6 +894,10 @@ class Windows(
 
         /** Also logs which libraries a game loads, and the messages it shows or writes for its makers. */
         private const val GAME_DEBUG = ",+loaddll,+msgbox,+debugstr"
+
+        /** Of win32u's sysparams.c and d3dkmt.c. Some games ask them all the time, so this is not always on. */
+        private const val GRAPHICS_DEBUG = ",+system,+d3dkmt"
+        private val GRAPHICS_NOTES = listOf(":trace:system:", ":trace:d3dkmt:")
 
         /** The Windows drive that holds the game's folder. */
         private const val GAME_DRIVE = "g:"

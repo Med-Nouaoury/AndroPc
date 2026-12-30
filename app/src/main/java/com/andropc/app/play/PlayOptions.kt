@@ -111,7 +111,11 @@ data class PlayOptions(
     val extra: String = "",
 ) {
     /** [auto] only matters while the player has not chosen a size. */
-    fun rowsWith(auto: Set<AutoSetting>) = if (rows > 0) rows else AUTOMATIC_ROWS[auto.sumOf { it.steps }.coerceIn(AUTOMATIC_ROWS.indices)]
+    fun rowsWith(auto: Set<AutoSetting>): Int {
+        if (rows > 0) return rows
+        val suited = AUTOMATIC_ROWS[auto.sumOf { it.steps }.coerceIn(AUTOMATIC_ROWS.indices)]
+        return if (AutoSetting.PC_SCREEN in auto) maxOf(suited, PC_ROWS) else suited
+    }
 
     fun sharpWith(auto: Set<AutoSetting>) = sharp || (rows == 0 && rowsWith(auto) < USUAL_ROWS)
 
@@ -207,10 +211,11 @@ data class PlayOptions(
         add("dxgi.maxDeviceMemory = ${if (videoMemory > 0) videoMemory else usual}")
         // Our own, see engine/native/dxvk.patch.
         textureLimit(auto, phoneMemory)?.let { add("d3d11.maxTextureSize = $it") }
-        if (card != GraphicsCard.AUTOMATIC) {
-            both("customVendorId", card.vendor)
-            both("customDeviceId", card.device)
-            both("customDeviceDesc", "\"${card.label}\"")
+        val named = if (card == GraphicsCard.AUTOMATIC && AutoSetting.PC_CARD in auto) GraphicsCard.AMD else card
+        if (named != GraphicsCard.AUTOMATIC) {
+            both("customVendorId", named.vendor)
+            both("customDeviceId", named.device)
+            both("customDeviceDesc", "\"${named.label}\"")
         }
     }
 
@@ -264,6 +269,9 @@ data class PlayOptions(
 
         /** What the app chooses from. Each has about two thirds of the pixels of the one before. */
         val AUTOMATIC_ROWS = listOf(USUAL_ROWS, 720, 600)
+
+        /** Hardly any PC of the last fifteen years has a screen with fewer, so some games do not expect one. */
+        const val PC_ROWS = 720
 
         /** The least pictures per second that every game should keep up. */
         const val STEADY = 30

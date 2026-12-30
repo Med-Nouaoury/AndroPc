@@ -4,6 +4,7 @@ import com.andropc.app.plan.Problem
 import com.andropc.app.play.Attempt
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Conductor
+import com.andropc.app.play.GraphicsCard
 import com.andropc.app.play.LearnedStore
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Recovery
@@ -17,8 +18,8 @@ import org.junit.Test
 class RecoveryTest {
     private val usual = Attempt()
     private val again = Attempt(repeated = true)
-    private fun next(problem: Problem?, last: Attempt = usual, options: PlayOptions = PlayOptions(), is64Bit: Boolean = false, canInstall: Boolean = true, newWays: Boolean = false) =
-        Recovery.next(problem, last, options, is64Bit, otherDriver(last, options, newWays)) { canInstall }
+    private fun next(problem: Problem?, last: Attempt = usual, options: PlayOptions = PlayOptions(), is64Bit: Boolean = false, canInstall: Boolean = true, newWays: Boolean = false, known: Set<AutoSetting> = emptySet()) =
+        Recovery.next(problem, last, options, is64Bit, otherDriver(last, options, newWays), known) { canInstall }
 
     /** As Windows.otherDriver. */
     private fun otherDriver(last: Attempt, options: PlayOptions, newWays: Boolean) = when {
@@ -50,6 +51,27 @@ class RecoveryTest {
         assertNull(next(Problem.MissingLibraries(setOf("own.dll")), canInstall = false))
     }
 
+    /** A game that does not like what it found gets a larger screen, then another card, and then the player its words. */
+    @Test
+    fun answersAGameThatRefuses() {
+        val heavy = setOf(AutoSetting.HEAVY_GAME)
+        val screen = next(Problem.Refused, known = heavy)!!
+        assertEquals(Attempt(setOf(AutoSetting.PC_SCREEN), explains = true), screen)
+        assertEquals(720, PlayOptions().rowsWith(heavy + screen.auto))
+        val card = next(Problem.Refused, screen, known = heavy)!!
+        assertEquals(setOf(AutoSetting.PC_CARD), card.auto)
+        assertNull(next(Problem.Refused, card, known = heavy))
+        // Said late or after pictures, it was not the reason.
+        assertEquals(listOf(true, true, false, false), listOf(0 to 40L, 2 to 299L, 3 to 40L, 0 to 300L).map { (pictures, seconds) -> Recovery.believes(Problem.Refused, pictures, seconds) })
+        assertTrue(Recovery.believes(Problem.Crash(null), 90, 3000) && Recovery.believes(null, 0, 0))
+        // The screen was large enough, or the player has chosen it. So has the player the card.
+        val alone = Attempt(setOf(AutoSetting.PC_CARD), explains = true)
+        assertEquals(alone, next(Problem.Refused))
+        assertEquals(alone, next(Problem.Refused, options = PlayOptions(rows = 600), known = heavy))
+        assertNull(next(Problem.Refused, options = PlayOptions(rows = 600, card = GraphicsCard.NVIDIA), known = heavy))
+        assertEquals(setOf(AutoSetting.PC_SCREEN), next(Problem.Refused, options = PlayOptions(card = GraphicsCard.NVIDIA), known = heavy)!!.auto)
+    }
+
     /** Only 64-bit programs have a second translator, and only after the careful way did not help or was not possible. */
     @Test
     fun changesTheTranslatorLast() {
@@ -66,12 +88,12 @@ class RecoveryTest {
     /** Whatever goes wrong, a game does not start again and again. */
     @Test
     fun comesToAnEnd() {
-        val problems = listOf(Problem.Crash(null), Problem.NoGraphics(false), Problem.MissingLibraries(setOf("a.dll")))
+        val problems = listOf(Problem.Crash(null), Problem.NoGraphics(false), Problem.MissingLibraries(setOf("a.dll")), Problem.Refused)
         for (first in problems) for (second in problems) for (third in problems) {
             var attempt: Attempt? = usual
             val seen = mutableSetOf<Attempt>()
             for (i in 0..9) {
-                attempt = next(listOf(first, second, third)[i % 3], attempt!!, newWays = true) ?: break
+                attempt = next(listOf(first, second, third)[i % 3], attempt!!, newWays = true, known = setOf(AutoSetting.HEAVY_GAME)) ?: break
                 assertTrue(seen.add(attempt))
             }
             assertTrue(seen.size <= 6)
@@ -125,6 +147,16 @@ class RecoveryTest {
         assertEquals(AutoSetting.FEWER_PIXELS, after(300, 59, 60, learned = AutoSetting.FEWER_PIXELS))
     }
 
+    /** With 720 rows at least there are two sizes, so one step up is enough, and none down. */
+    @Test
+    fun knowsTheSizesOfAPcScreen() {
+        val known = setOf(AutoSetting.HEAVY_GAME, AutoSetting.PC_SCREEN)
+        assertEquals(AutoSetting.MOST_PIXELS, after(300, 59, 40, known = known))
+        assertEquals(900, PlayOptions().rowsWith(known + AutoSetting.MOST_PIXELS))
+        assertNull(after(300, 21, 97, known = known))
+        assertEquals(AutoSetting.MORE_PIXELS, after(300, 21, 97, known = known, learned = AutoSetting.MOST_PIXELS))
+    }
+
     @Test
     fun leavesThePlayersTranslationAlone() {
         for (translation in Translation.entries.filter { it != Translation.BALANCED }) {
@@ -157,7 +189,7 @@ class RecoveryTest {
         assertEquals(setOf(AutoSetting.SMALLER_TEXTURES), LearnedStore.read("23 CAREFUL SMALLER_TEXTURES", "24"))
         val both = ways + (AutoSetting.LESS_MEMORY to AutoSetting.LEAST_MEMORY)
         assertEquals(setOf(AutoSetting.SMALLEST_TEXTURES, AutoSetting.LESS_MEMORY), Recovery.afterClosing(setOf(AutoSetting.SMALLER_TEXTURES), both))
-        val lasting = "35 LESS_MEMORY LEAST_MEMORY LARGE_LISTS LARGE_BUFFERS"
-        assertEquals(4, LearnedStore.read(lasting, "36").size)
+        val lasting = "35 LESS_MEMORY LEAST_MEMORY LARGE_LISTS LARGE_BUFFERS PC_SCREEN PC_CARD"
+        assertEquals(6, LearnedStore.read(lasting, "36").size)
     }
 }

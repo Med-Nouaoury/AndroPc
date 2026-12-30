@@ -5,9 +5,10 @@ import com.andropc.app.plan.Problem
 
 /**
  * What the app does differently in one start of a game. [libraries] should come from installers in the game's folder.
- * [repeated]: a crash has already been answered by starting the game once more in the same way.
+ * [repeated]: a crash has already been answered by starting the game once more in the same way. [explains]: Wine writes down
+ * what the game asks about cards and screens, see [com.andropc.app.engine.Windows.play].
  */
-data class Attempt(val auto: Set<AutoSetting> = emptySet(), val libraries: Set<String> = emptySet(), val repeated: Boolean = false)
+data class Attempt(val auto: Set<AutoSetting> = emptySet(), val libraries: Set<String> = emptySet(), val repeated: Boolean = false, val explains: Boolean = false)
 
 /**
  * Finds the next way to start a game that ended before the player could play it. Each step is slower or looks worse than
@@ -17,8 +18,8 @@ object Recovery {
     /** A game that has shown pictures for this long works. If it ends then, the player or the game wanted that. */
     const val WORKS_SECONDS = 20
 
-    /** Null when nothing is left. [is64Bit]: what crashed was a 64-bit program, for which there are two translators. [otherDriver] is the graphics driver to try after that of [last], see [com.andropc.app.engine.Windows.otherDriver]. [canInstall] tells whether the game's folder has an installer for one of the libraries. */
-    fun next(problem: Problem?, last: Attempt, options: PlayOptions, is64Bit: Boolean, otherDriver: AutoSetting?, canInstall: (Set<String>) -> Boolean): Attempt? = when (problem) {
+    /** Null when nothing is left. [is64Bit]: what crashed was a 64-bit program, for which there are two translators. [otherDriver] is the graphics driver to try after that of [last], see [com.andropc.app.engine.Windows.otherDriver]. [known] is what the app has set for the game anyway. [canInstall] tells whether the game's folder has an installer for one of the libraries. */
+    fun next(problem: Problem?, last: Attempt, options: PlayOptions, is64Bit: Boolean, otherDriver: AutoSetting?, known: Set<AutoSetting> = emptySet(), canInstall: (Set<String>) -> Boolean): Attempt? = when (problem) {
         is Problem.MissingLibraries -> {
             val new = problem.names - last.libraries
             if (new.isNotEmpty() && canInstall(new)) last.copy(libraries = last.libraries + new) else null
@@ -29,8 +30,20 @@ object Recovery {
         // slower ways would seem to help then, and the game would keep them for nothing.
         is Problem.Crash -> if (!last.repeated) last.copy(repeated = true) else
             otherDriver?.let { last.with(it, options) } ?: last.with(AutoSetting.CAREFUL, options) ?: if (is64Bit) last.with(AutoSetting.OTHER_TRANSLATOR, options) else null
+        // A game does not say what it missed. First a screen as every PC has one, and then instead a card that was made for PCs:
+        // a larger picture that did not help would only make the game slower.
+        Problem.Refused -> if (AutoSetting.PC_CARD in last.auto) null else {
+            val screen = last.with(AutoSetting.PC_SCREEN, options)?.takeIf { options.rowsWith(known + it.auto) > options.rowsWith(known + last.auto) }
+            (screen ?: last.copy(auto = last.auto - AutoSetting.PC_SCREEN).with(AutoSetting.PC_CARD, options))?.copy(explains = true)
+        }
         is Problem.MissingFunction, null -> null
     }
+
+    /**
+     * Whether a window about graphics was the reason for the end. A game that does not accept the card says so soon and before
+     * its first picture. One that was played for [pictures] seconds, or in ordinary windows, had only mentioned it.
+     */
+    fun believes(problem: Problem?, pictures: Int, seconds: Long) = problem != Problem.Refused || (pictures < SEEN_SECONDS && seconds < REFUSES_SECONDS)
 
     /**
      * The learned size of the picture for the next start, judged by a session with [options], [known] about the game and phone,
@@ -53,7 +66,7 @@ object Recovery {
             speed.chipLoad!! < 50 && pictures >= goal * 0.9 -> -1
             else -> return learned
         }
-        val sizes = PlayOptions.AUTOMATIC_ROWS.indices
+        val sizes = if (AutoSetting.PC_SCREEN in known) 0..PlayOptions.AUTOMATIC_ROWS.indexOf(PlayOptions.PC_ROWS) else PlayOptions.AUTOMATIC_ROWS.indices
         val before = known.sumOf { it.steps }
         val now = (before + (learned?.steps ?: 0)).coerceIn(sizes)
         val next = (now + change).coerceIn(sizes)
@@ -70,6 +83,12 @@ object Recovery {
     }
 
     private const val MEASURED_SECONDS = 90
+
+    /** The window with the refusal can itself count as a picture for a moment. */
+    private const val SEEN_SECONDS = 3
+
+    /** With the time that a player needs to read the window. */
+    private const val REFUSES_SECONDS = 300
 
     /** Not all of the time, because a game loads in between. */
     private const val MOSTLY = 0.65

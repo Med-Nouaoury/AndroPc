@@ -227,6 +227,8 @@ def missing(folder):
         done = subprocess.run([str(where / "gfxtest64.exe"), *words], cwd=where, capture_output=True, text=True, timeout=90,
                               env={**os.environ, "PLAYCREST_HIDE": hidden, "PLAYCREST_REFUSE": refused or "", "DXVK_LOG_PATH": "none", "__GL_SHADER_DISK_CACHE": "0"})
         works = done.returncode == 0 and "result=ok" in done.stdout and "maintenance5 1, maintenance6 1" in done.stderr
+        if words[0] == "11":
+            works &= " sizes up to " in done.stdout and "not told:" not in done.stdout
         if refused:
             told = re.search(r"the driver refused:(.*), after", done.stderr)
             # The collection of Vulkan 1.3 is replaced by its single parts, so nothing of it is left out.
@@ -237,9 +239,10 @@ def missing(folder):
     # Three at once, because only what they draw counts here and not how fast.
     runs = [(hidden, words) for hidden in (phone, phone + ",VK_EXT_load_store_op_none", "", "VK_EXT_load_store_op_none")
             for words in (["11", "1"], ["textures"], ["pace", "wh"], ["pace", "alone", "scattered"])]
-    # A driver that refuses a device without a reason: a switch of Vulkan 1.0, one of 1.2 and one of an extension, whole structures.
+    # A driver that refuses a device without a reason: a switch of Vulkan 1.0, one of 1.2 and one of an extension, whole
+    # structures, and extensions.
     runs += [(phone, ["11", "1"], refused) for refused in
-             ("1000059000.4 51.0 1000286000.1", "1000287002 1000028000", "53.9", "53.14 1000259000.0")]
+             ("1000059000.4 51.0 1000286000.1", "1000287002 1000028000", "53.9", "53.14 1000259000.0", "VK_EXT_custom_border_color VK_EXT_depth_clip_enable", "VK_EXT_custom_border_color 51.0")]
     good = True
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         for works, text in pool.map(lambda run: draw(*run), runs):

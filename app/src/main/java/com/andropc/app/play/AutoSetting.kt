@@ -81,7 +81,13 @@ enum class AutoSetting(val steps: Int = 0) {
     OTHER_TRANSLATOR,
 
     /** Only when DXVK cannot draw: Wine's own DirectX, on top of OpenGL. See [Recovery]. */
-    OTHER_LAYER;
+    OTHER_LAYER,
+
+    /** Only after the game itself did not accept the card or the screen: at least [PlayOptions.PC_ROWS] rows. See [Recovery]. */
+    PC_SCREEN,
+
+    /** Only when that did not help: the game is told of a card that was made for PCs, [GraphicsCard.AMD]. See [Recovery]. */
+    PC_CARD;
 
     /** Whether a game with these [options] really runs with it. The player's own choices come first. */
     fun worksWith(options: PlayOptions) = when (this) {
@@ -90,7 +96,8 @@ enum class AutoSetting(val steps: Int = 0) {
         KEYBOARD -> options.controls == Controls.KEYBOARD
         TOUCH -> options.controls == Controls.TOUCH
         DIRECTX -> options.environment(setOf(this)).let { it == options.environment() + ("RENPY_RENDERER" to "angle2") }
-        HEAVY_GAME, SMALL_CHIP, FEWER_PIXELS, FEWEST_PIXELS, MORE_PIXELS, MOST_PIXELS -> options.rows == 0
+        HEAVY_GAME, SMALL_CHIP, FEWER_PIXELS, FEWEST_PIXELS, MORE_PIXELS, MOST_PIXELS, PC_SCREEN -> options.rows == 0
+        PC_CARD -> options.card == GraphicsCard.AUTOMATIC
         STEADY, LIGHTER, LIGHTEST, FULL_SHADING -> options.steady
         SMALLER_TEXTURES, SMALLEST_TEXTURES -> options.largestTexture == 0
         LESS_MEMORY, LEAST_MEMORY -> options.videoMemory == 0
@@ -113,8 +120,11 @@ enum class AutoSetting(val steps: Int = 0) {
         /** Those that only a crash speaks for. See [LearnedStore.forStart]. */
         val afterCrashes = setOf(KNOWN_WAYS, OTHER_DRIVER, CAREFUL, OTHER_TRANSLATOR)
 
-        /** Those that outlive an update of the app. Nobody should lose a fight again to find out about the phone's memory. */
-        val lasting = corrected + setOf(SMALLER_TEXTURES, SMALLEST_TEXTURES, LESS_MEMORY, LEAST_MEMORY, LARGE_LISTS, LARGE_BUFFERS)
+        /**
+         * Those that outlive an update of the app. Nobody should lose a fight again to find out about the phone's memory, or
+         * answer the same window of a game again.
+         */
+        val lasting = corrected + setOf(SMALLER_TEXTURES, SMALLEST_TEXTURES, LESS_MEMORY, LEAST_MEMORY, LARGE_LISTS, LARGE_BUFFERS, PC_SCREEN, PC_CARD)
 
         /**
          * What can make this game take less memory, each as a first and a second step. Our DirectX layer for 64-bit games up

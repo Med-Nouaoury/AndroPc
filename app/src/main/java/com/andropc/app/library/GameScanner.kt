@@ -180,6 +180,8 @@ object GameScanner {
     private val helperWords = listOf(
         "unins", "setup", "install", "redist", "crash", "report", "dxwebsetup", "dotnet",
         "easyanticheat", "battleye", "beservice", "updater", "patcher", "cefprocess", "helper", "handler", "autorun",
+        // Sentry's programs that report crashes, as several studios name them.
+        "crs-",
     )
 
     /** Those that install something other than the game. */

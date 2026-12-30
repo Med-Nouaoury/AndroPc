@@ -252,10 +252,11 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             // What was answered by starting again is over.
             ChipStops.forget()
             val restarts = AtomicBoolean()
+            val startTime = System.nanoTime()
             val watching = watchGame(started, secondsBefore, restarts)
-            val end = try {
+            val ended = try {
                 conduct(conductor)
-                windows.play(folder, program, attempt.libraries, kept, show)
+                windows.play(folder, program, attempt.libraries, kept, attempt.explains, show)
             } finally {
                 watching.cancel()
                 synchronized(conductor) {
@@ -263,6 +264,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                     Live.orders = Orders()
                 }
             }
+            val believes = Recovery.believes(ended.findings?.problem, speed.seconds - secondsBefore, (System.nanoTime() - startTime) / 1_000_000_000)
+            val end = if (believes) ended else ended.copy(findings = ended.findings?.copy(problem = null))
             val result = end.copy(log = "$earlier${end.log}", retried = earlier.isNotEmpty())
             learn()
             learn = {}
@@ -273,14 +276,15 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             val is64Bit = crashed != null && folder.walkTopDown().maxDepth(4).find { it.name.equals(crashed, ignoreCase = true) }
                 ?.let(LibraryCheck::read)?.arch == CpuArch.X86_64
             val needs = LargeBuffers.needs + chipNeeds() - attempt.auto
-            val next = if (needs.isNotEmpty()) attempt.copy(auto = attempt.auto + needs) else Recovery.next(end.findings?.problem, attempt, options.value, is64Bit, windows.otherDriver) { names ->
+            val next = if (needs.isNotEmpty()) attempt.copy(auto = attempt.auto + needs) else Recovery.next(end.findings?.problem, attempt, options.value, is64Bit, windows.otherDriver, auto) { names ->
                 val arch = LibraryCheck.read(File(folder, program))?.arch
                 arch != null && Redistributable.find(folder, names, arch).isNotEmpty()
             }
             if (next == null) {
-                // What was learned does not help any more, or never did. A short game without a problem says nothing about that.
+                // What was learned does not help any more, or never did. A short game without a problem says nothing about that,
+                // nor does one that says it is not content: the phone may only be short of memory today.
                 // Only how large the game's buffers are does not change.
-                if (end.findings?.problem != null) gameId?.let { learned.save(it, attempt.auto intersect LargeBuffers.settings) }
+                if (end.findings?.problem != null && end.findings.problem != Problem.Refused) gameId?.let { learned.save(it, attempt.auto intersect LargeBuffers.settings) }
                 return result
             }
             val why = if (needs.isNotEmpty()) "it needs $needs" else "${end.findings?.problem}, exit code ${end.exitCode ?: "none"}"
@@ -300,7 +304,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun learn(attempt: Attempt) = synchronized(conductor) {
         val before = attempt.auto.find { it in AutoSetting.learnedPictures }
-        val picture = Recovery.pictureAfter(speed, options.value, auto, before, conductor)
+        val picture = Recovery.pictureAfter(speed, options.value, auto + (attempt.auto intersect setOf(AutoSetting.PC_SCREEN)), before, conductor)
         // What was found out with one size of the picture says little about another.
         val conducted = if (picture == before) conductor.learned else emptySet()
         gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures - AutoSetting.conducted + setOfNotNull(picture) + conducted + LargeBuffers.needs + chipNeeds()) }

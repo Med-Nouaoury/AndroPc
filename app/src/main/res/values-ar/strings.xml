@@ -105,6 +105,7 @@
     <string name="problem_libraries">تحتاج ملفات غير موجودة في مجلدها ولا في Playcrest: %1$s</string>
     <string name="problem_function">تستعمل جزءاً من Windows غير موجود في Playcrest بعد: %1$s</string>
     <string name="problem_graphics">لم تبدأ رسوميات اللعبة.</string>
+    <string name="problem_refused">لم تقبل اللعبة بطاقة الرسوميات أو الشاشة التي وجدتها.</string>
     <string name="problem_crash">انهار %1$s.</string>
     <string name="problem_crash_unknown">انهارت اللعبة.</string>
     <string name="last_message">آخر رسالة منها: «%1$s»</string>
@@ -156,6 +157,8 @@
     <string name="textures_whole">كاملة</string>
     <string name="textures_up_to">حتى %1$d بكسل</string>
     <string name="auto_layer">طبقة DirectX أخرى، لأن المعتادة لم تستطع الرسم.</string>
+    <string name="auto_screen">شاشة من 720 سطراً على الأقل، لأن اللعبة لم تبدأ بشاشة أصغر.</string>
+    <string name="auto_card">تُعرَّف اللعبة على بطاقة رسوميات من AMD، لأنها لم تبدأ ببطاقة الهاتف.</string>
     <string name="auto_known">مشغّل الرسوميات دون أحدث طرقه، لأن اللعبة توقفت معها.</string>
     <string name="auto_driver">مشغّل الرسوميات الأقدم، لأن اللعبة انهارت مع الأحدث.</string>
     <string name="auto_translator">مترجم 64 بت الأقدم، لأن اللعبة انهارت مع الأحدث.</string>

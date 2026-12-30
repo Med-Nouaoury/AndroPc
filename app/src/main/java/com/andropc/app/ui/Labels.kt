@@ -73,6 +73,8 @@ val AutoSetting.label: Int
         AutoSetting.CAREFUL -> R.string.auto_careful
         AutoSetting.OTHER_TRANSLATOR -> R.string.auto_translator
         AutoSetting.OTHER_LAYER -> R.string.auto_layer
+        AutoSetting.PC_SCREEN -> R.string.auto_screen
+        AutoSetting.PC_CARD -> R.string.auto_card
     }
 
 /** Product names, the same in every language. */
@@ -89,6 +91,7 @@ fun Problem.text(): String = when (this) {
     is Problem.MissingLibraries -> stringResource(R.string.problem_libraries, names.joinToString())
     is Problem.MissingFunction -> stringResource(R.string.problem_function, name)
     is Problem.NoGraphics -> stringResource(R.string.problem_graphics)
+    Problem.Refused -> stringResource(R.string.problem_refused)
     is Problem.Crash -> program?.let { stringResource(R.string.problem_crash, it) } ?: stringResource(R.string.problem_crash_unknown)
 }
 
