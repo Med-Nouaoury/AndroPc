@@ -207,7 +207,8 @@ data class PlayOptions(
         // Older games cannot reach more than 4 GB in all, so they keep what they were measured with.
         add("d3d9.maxAvailableMemory = ${if (videoMemory > 0) videoMemory else MOST_VIDEO_MEMORY}")
         val told = videoMemoryOn(phoneMemory)
-        val usual = if (AutoSetting.LEAST_MEMORY in auto) told / 2 else if (AutoSetting.LESS_MEMORY in auto) told * 2 / 3 else told
+        // The layer tells a game of less than this as long as it takes more in all, see engine/native/dxvk.patch.
+        val usual = if (AutoSetting.LEAST_MEMORY in auto) told * 2 / 3 else if (AutoSetting.LESS_MEMORY in auto) told * 5 / 6 else told
         add("dxgi.maxDeviceMemory = ${if (videoMemory > 0) videoMemory else usual}")
         // Our own, see engine/native/dxvk.patch.
         textureLimit(auto, phoneMemory)?.let { add("d3d11.maxTextureSize = $it") }

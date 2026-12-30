@@ -78,8 +78,8 @@ class PlayOptionsTest {
         assertEquals(1024, told(15_900_000_000, PlayOptions(videoMemory = 1024)))
         // Less after Android closed the game, unless the player has chosen.
         fun after(setting: AutoSetting, options: PlayOptions = PlayOptions()) = options.graphicsConfig(11_900_000_000, auto = setOf(setting)).single { it.startsWith("dxgi.maxDeviceMemory = ") }
-        assertEquals("dxgi.maxDeviceMemory = 2048", after(AutoSetting.LESS_MEMORY))
-        assertEquals("dxgi.maxDeviceMemory = 1536", after(AutoSetting.LEAST_MEMORY))
+        assertEquals("dxgi.maxDeviceMemory = 2560", after(AutoSetting.LESS_MEMORY))
+        assertEquals("dxgi.maxDeviceMemory = 2048", after(AutoSetting.LEAST_MEMORY))
         assertEquals("dxgi.maxDeviceMemory = 4096", after(AutoSetting.LEAST_MEMORY, PlayOptions(videoMemory = 4096)))
         for ((memory, frees) in listOf(7_600_000_000 to true, 11_900_000_000 to true, 15_900_000_000 to false)) {
             assertEquals(frees, "dxvk.trackPipelineLifetime = True" in PlayOptions().graphicsConfig(memory))

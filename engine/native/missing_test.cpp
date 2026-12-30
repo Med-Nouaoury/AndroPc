@@ -3,7 +3,7 @@
 // DXVK gets it from missing_parts.h. PLAYCREST_HIDE names more extensions to hide. At the end it says how often each part was
 // needed, and it stops the program when something gets through that such a driver would not understand. PLAYCREST_REFUSE makes it
 // refuse a device for no reason that it tells, as a phone's driver did: "49.1 1000286000" are a switch and a whole structure, and
-// the name of an extension is that.
+// the name of an extension is that. With PLAYCREST_ONE_KIND all of the PC's memory looks like the chip's own, as on a phone.
 #define NOMINMAX
 #include <windows.h>
 #include <atomic>
@@ -21,6 +21,12 @@ PFN_vkGetDeviceProcAddr findInDevice;
 PFN_vkCreateInstance createReal;
 PFN_vkEnumerateDeviceExtensionProperties extensions;
 PFN_vkCreateDevice createRealDevice;
+PFN_vkGetPhysicalDeviceMemoryProperties2 memoryReal;
+
+void VKAPI_CALL memoryOfOneKind(VkPhysicalDevice device, VkPhysicalDeviceMemoryProperties2* out) {
+    memoryReal(device, out);
+    for (uint32_t i = 0; i < out->memoryProperties.memoryHeapCount; i++) out->memoryProperties.memoryHeaps[i].flags |= VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+}
 
 void refuse(const char* what) {
     fprintf(stderr, "missing: %s reached the driver\nresult=failed\n", what);
@@ -183,6 +189,10 @@ extern "C" __declspec(dllexport) PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProc
     if (!strcmp(name, "vkEnumerateDeviceExtensionProperties")) return reinterpret_cast<PFN_vkVoidFunction>(enumerate);
     if (!strcmp(name, "vkCreateDevice")) return reinterpret_cast<PFN_vkVoidFunction>(createDevice);
     if (!strcmp(name, "vkGetDeviceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(inDevice);
+    if (!strcmp(name, "vkGetPhysicalDeviceMemoryProperties2") && getenv("PLAYCREST_ONE_KIND")) {
+        memoryReal = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties2>(find(instance, name));
+        return reinterpret_cast<PFN_vkVoidFunction>(memoryOfOneKind);
+    }
     if (auto own = lent::ofInstance(name)) return own;
     return find(instance, name);
 }

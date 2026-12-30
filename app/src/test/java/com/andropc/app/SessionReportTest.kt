@@ -68,6 +68,8 @@ class SessionReportTest {
     fun showsOnlySomeOfTheMemoryLines() {
         val lines = listOf("# a", names) + (0..9).flatMap { listOf("$it,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10,1,1,1", "# graphics memory after $it s: taken $it") }
         assertEquals(listOf(0, 7, 8, 9).map { "graphics memory after $it s: taken $it" }, sessionTable(lines).lines().filter { it.startsWith("graphics") })
+        val told = lines.map { it.replace("# graphics memory", "# told memory") }
+        assertEquals(4, sessionTable(told).lines().count { it.startsWith("told memory") })
     }
 
     @Test

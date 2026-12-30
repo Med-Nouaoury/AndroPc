@@ -27,8 +27,11 @@ open class MemoryNotes(private val mark: String) {
     }
 }
 
-/** Our DirectX layer: what the graphics memory is taken for. */
+/** Our DirectX layers: what the graphics memory is taken for. */
 object GraphicsMemory : MemoryNotes("Playcrest memory:")
+
+/** The same layers: how much graphics memory the game was last told it may use, and how much it takes. */
+object ToldMemory : MemoryNotes("Playcrest budget:")
 
 /** engine/aside.h: how much of what the game does not use has gone from memory into a file. */
 object SleepingMemory : MemoryNotes("Playcrest aside:") {
@@ -118,7 +121,7 @@ class SessionRecorder(private val context: Context) {
     /** What the engine and the game's log have told since the last time. */
     private fun addNotes(end: Boolean = false) {
         for (text in Complaints.take(end)) lines.append("# message after ${(System.currentTimeMillis() - start) / 1000} s: $text\n")
-        for ((name, notes) in listOf("graphics" to GraphicsMemory, "sleeping" to SleepingMemory)) {
+        for ((name, notes) in listOf("graphics" to GraphicsMemory, "told" to ToldMemory, "sleeping" to SleepingMemory)) {
             val new = notes.said?.takeIf { it != said[notes] } ?: continue
             said[notes] = new
             lines.append("# $name memory after ${(System.currentTimeMillis() - start) / 1000} s:$new\n")

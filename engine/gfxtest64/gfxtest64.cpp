@@ -95,13 +95,15 @@ double now() {
     return double(time.QuadPart) / unit.QuadPart;
 }
 
-// Calls draw(seconds, number) until the time is over or it fails.
+// Calls draw(seconds, number) until the time is over or it fails. A phone that is busy with something else at that moment gets
+// longer for the first pictures, because this is about whether they are right and not about how fast they come. On 2026-12-30
+// a slow moment made the app give up everything that is new in its graphics driver.
 template <typename Draw>
 void run(Draw draw) {
     double start = now(), seconds = 0;
     int frames = 0;
     HRESULT result = S_OK;
-    while (seconds < duration && SUCCEEDED(result)) {
+    while ((seconds < duration || (frames < 11 && seconds < 25)) && SUCCEEDED(result)) {
         MSG message;
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
         result = draw(seconds, ++frames);

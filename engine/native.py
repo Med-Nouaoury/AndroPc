@@ -10,6 +10,7 @@ The 32-bit files stay as released, because Windows has no such mix for 32-bit pr
 python -I engine/native.py [dxvk] [vkd3d]     (after wine.py, which unpacks the released files)
 python -I engine/native.py test               (tests our own changes to DXVK on this PC's graphics card)
 python -I engine/native.py test missing       (only app/src/main/cpp/missing_parts.h)
+python -I engine/native.py test budget        (only what games are told about memory, also DirectX 12)
 Needs git, the Android NDK and its CMake package for ninja.
 """
 import concurrent.futures, hashlib, os, pathlib, re, shutil, struct, subprocess, sys, urllib.request, zipfile
@@ -252,6 +253,39 @@ def missing(folder):
     return good
 
 
+def budget(folder):
+    """How much memory a DirectX 12 game takes in the end that believes what it is told, see native/budget_test.cpp."""
+    where, core = folder / "budget", build("vkd3d", pc=True)
+    where.mkdir(exist_ok=True)
+    compiler = BUILD / COMPILER / "bin/x86_64-w64-mingw32-g++"
+    run(compiler, "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-static", HERE / "native/budget_test.cpp", "-o", where / "budget_test.exe",
+        "-ld3d12", "-ldxgi", "-luuid")
+    run(compiler, "-std=c++17", "-O1", "-Wno-missing-field-initializers", "-static", "-shared", f"-I{HERE.parent / 'app/src/main/cpp'}",
+        f"-I{BUILD / 'dxvk/include/vulkan/include'}", HERE / "native/missing_test.cpp", "-o", where / "winevulkan.dll")
+    for dll in (BUILD / "dxvk-pc/src/dxgi/dxgi.dll", core / "libs/d3d12/d3d12.dll", core / "libs/d3d12core/d3d12core.dll"):
+        shutil.copy(dll, where)
+
+    def play(words):
+        logs = where / f"log{words[1]}"
+        shutil.rmtree(logs, ignore_errors=True)
+        logs.mkdir()
+        environment = {**os.environ, "PLAYCREST_ONE_KIND": "1", "DXVK_CONFIG": f"dxgi.maxDeviceMemory = {words[0]}", "DXVK_LOG_PATH": str(logs), "DXVK_LOG_LEVEL": "info"}
+        done = subprocess.run([str(where / "budget_test.exe"), *map(str, words)], cwd=where, env=environment, capture_output=True, text=True, timeout=90)
+        notes = [line for line in done.stderr.splitlines() if "Playcrest memory: DirectX 12, taken" in line][-1:]
+        told = [line for log in logs.glob("*.log") for line in open(log, errors="replace").read().splitlines() if "Playcrest budget" in line]
+        works = "result=ok" in done.stdout and bool(notes) and len(told) > 1
+        notes += told
+        return works, f"== limit, on top, textures, seconds: {words}\n{done.stdout}" + "\n".join(notes) + ("" if works else "\nFAILED\n" + done.stderr[-1500:])
+
+    good = True
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        for works, text in pool.map(play, [(1024, 416, 4096, 20), (1024, 0, 384, 20)]):
+            good &= works
+            print(text, flush=True)
+    print("PASSED" if good else "FAILED", flush=True)
+    return good
+
+
 def test():
     """Draws the same with and without our options, and with the DirectX of this PC."""
     objects, folder = build("dxvk", pc=True), BUILD / "test"
@@ -264,6 +298,8 @@ def test():
         shutil.copy(folder / "textures_test.exe", folder / "layer")
     if sys.argv[2:] == ["missing"]:
         sys.exit(0 if missing(folder) else 1)
+    if sys.argv[2:] == ["budget"]:
+        sys.exit(0 if budget(folder) else 1)
     if sys.argv[2:] == ["shaders"]:
         sys.exit(0 if shaders(folder) else 1)
     # How much memory the layer takes that no texture is in, with the pieces of 0.8.3 and earlier and those of a phone now.
