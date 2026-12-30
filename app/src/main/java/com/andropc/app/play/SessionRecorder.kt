@@ -88,7 +88,7 @@ class SessionRecorder(private val context: Context) {
                 (System.currentTimeMillis() - start) / 1000, numbers.pictures, numbers.between, numbers.cpu, numbers.gpu, Meters.chipClock(),
                 numbers.heat?.let { "%.2f".format(java.util.Locale.ROOT, it / 100f) }, numbers.temperature,
                 watts?.let { "%.2f".format(java.util.Locale.ROOT, it) }, orders.limit, orders.shading.ordinal,
-            ).plus(memory.take(3)).plus(numbers.fetched).plus(memory.drop(3)).joinToString(",") { it?.toString() ?: "" },
+            ).plus(memory.take(3)).plus(numbers.fetched).plus(memory.drop(3)).plus(Presses.take()).plus(read(numbers)).joinToString(",") { it?.toString() ?: "" },
         ).append('\n')
         addNotes()
     }
@@ -98,9 +98,11 @@ class SessionRecorder(private val context: Context) {
     fun waiting(numbers: Numbers) {
         if (++waited % 10 != 0) return
         val (free, swap, graphics, own, packed) = memory().map { it ?: "-" }
-        lines.append("# no picture yet after ${(System.currentTimeMillis() - start) / 1000} s: processor ${numbers.cpu ?: "-"}% chip ${numbers.gpu ?: "-"}% free $free swap $swap graphics $graphics own $own packed $packed\n")
+        lines.append("# no picture yet after ${(System.currentTimeMillis() - start) / 1000} s: processor ${numbers.cpu ?: "-"}% chip ${numbers.gpu ?: "-"}% free $free swap $swap graphics $graphics own $own packed $packed read ${read(numbers) ?: "-"}\n")
         addNotes()
     }
+
+    private fun read(numbers: Numbers) = numbers.read?.let { "%.1f".format(java.util.Locale.ROOT, it) }
 
     /** The last messages are often about why a game ended. When these lines are missing, Android has closed the app. */
     @Synchronized
@@ -178,7 +180,7 @@ class SessionRecorder(private val context: Context) {
 
     companion object {
         const val FOLDER = "sessions"
-        private const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics,fetched,own,packed,reserved"
+        private const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics,fetched,own,packed,reserved,presses,read"
         private const val KEPT = 30
     }
 }

@@ -83,12 +83,20 @@ internal fun sessionTable(lines: List<String>): String {
     val step = (rows.last()["second"]!!.toInt() / 60 / MOST_ROWS + 1) * 60
     val out = StringBuilder()
     notes(about).forEach { out.append(it).append('\n') }
-    out.append("${rows.size} s of play, ${shown(rows.all("pictures").mean())} pictures, ${shown(rows.slow())}% of it below ${SessionSpeed.ALMOST_STEADY}, ${shown(rows.slow(SessionSpeed.ALMOST_GOOD))}% below ${SessionSpeed.ALMOST_GOOD}\n")
+    out.append("${rows.size} s with pictures, ${shown(rows.all("pictures").mean())} per second, ${shown(rows.slow())}% of it below ${SessionSpeed.ALMOST_STEADY}, ${shown(rows.slow(SessionSpeed.ALMOST_GOOD))}% below ${SessionSpeed.ALMOST_GOOD}\n")
     // Seconds without any picture have no row: the game stood still, or the player was in the menu or in another app. A single
     // one says nothing, because rows are a little more than a second apart.
     val still = rows.zipWithNext { a, b -> (b["second"]!! - a["second"]!!).toInt() - 1 }.filter { it > 1 }
     if (still.isNotEmpty()) out.append("no picture in ${still.sum()} s more, the longest time ${still.max()} s\n")
-    out.append("min pictures lowest slow% cpu chip mhz heat battery watts limit shading free swap graphics fetched own packed reserved\n")
+    // A loading screen has pictures as well.
+    if (rows.all("presses").isNotEmpty()) {
+        val pressed = rows.filter { (it["presses"] ?: 0.0) > 0 }
+        out.append(
+            if (pressed.isEmpty()) "nothing was pressed: perhaps nobody played yet\n"
+            else "${shown(rows.all("presses").sum())} presses in ${pressed.size} of these seconds, from ${shown(pressed.first()["second"])} s to ${shown(pressed.last()["second"])} s\n",
+        )
+    }
+    out.append("min pictures lowest slow% cpu chip mhz heat battery watts limit shading free swap graphics fetched own packed reserved presses read\n")
     rows.groupBy { it["second"]!!.toInt() / step }.forEach { (part, some) ->
         val pictures = some.all("pictures")
         out.append(
@@ -98,6 +106,7 @@ internal fun sessionTable(lines: List<String>): String {
                 shown(some.last()["limit"]), shown(some.last()["shading"]), shown(some.all("free").minOrNull()), shown(some.all("swap").minOrNull()),
                 shown(some.all("graphics").maxOrNull()), shown(some.all("fetched").mean()), shown(some.all("own").maxOrNull()),
                 shown(some.all("packed").maxOrNull()), shown(some.last()["reserved"]),
+                some.all("presses").let { if (it.isEmpty()) "-" else shown(it.sum()) }, some.all("read").mean()?.let { "%.1f".format(Locale.ROOT, it) } ?: "-",
             ).joinToString(" "),
         ).append('\n')
     }

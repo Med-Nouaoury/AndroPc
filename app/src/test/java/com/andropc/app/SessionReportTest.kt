@@ -2,7 +2,9 @@ package com.andropc.app
 
 import com.andropc.app.engine.ProgramRun
 import com.andropc.app.engine.ownMemoryIn
+import com.andropc.app.engine.readIn
 import com.andropc.app.play.GraphicsMemory
+import com.andropc.app.play.Presses
 import com.andropc.app.play.SleepingMemory
 import com.andropc.app.play.megabytesIn
 import com.andropc.app.play.sessionTable
@@ -22,11 +24,11 @@ class SessionReportTest {
             (60 until 120).map { "$it,${if (it % 2 == 0) 20 else 24},0,25,99,700,,35,,30,1,${600 - it},100,${2500 + it},5000,${3000 + it},1400,512" }
         val report = sessionTable(lines).lines()
         assertEquals("app 0.8.2, rows 600", report[0])
-        assertEquals("120 s of play, 26 pictures, 50% of it below 28, 100% below 38", report[1])
+        assertEquals("120 s with pictures, 26 per second, 50% of it below 28, 100% below 38", report[1])
         assertEquals(report[2].split(' ').size, report[3].split(' ').size)
-        assertEquals("0 30 30 0 20 90 900 50 30 9.0 30 0 3000 2000 2500 10 2900 900 512", report[3])
+        assertEquals("0 30 30 0 20 90 900 50 30 9.0 30 0 3000 2000 2500 10 2900 900 512 - -", report[3])
         // Without power, because the phone was plugged in.
-        assertEquals("1 22 20 100 25 99 700 - 35 - 30 1 481 100 2619 5000 3119 1400 512", report[4])
+        assertEquals("1 22 20 100 25 99 700 - 35 - 30 1 481 100 2619 5000 3119 1400 512 - -", report[4])
         assertEquals("119: 24 481 100 2619 5000 3119 1400", report.last())
         assertEquals(12, report.dropWhile { !it.startsWith("last seconds") }.size - 1)
     }
@@ -37,9 +39,26 @@ class SessionReportTest {
         val lines = listOf(names.substringBefore(",free")) + (0 until 10_800).map { "$it,30,30,20,90,900,0.50,30,9.00,30,0" } + "10800,3"
         val report = sessionTable(lines).lines()
         assertTrue("${report.size} lines", report.size <= 45)
-        assertTrue(report[2], report[2].endsWith(" - - - - - - -"))
+        assertTrue(report[2], report[2].endsWith(" - - - - - - - - -"))
         assertEquals("nothing recorded", sessionTable(emptyList()))
         assertEquals("a\nnothing recorded", sessionTable(listOf("# a", names)))
+    }
+
+    /** On 2026-12-30 a game stayed in its loading screen, and the report looked as if somebody had played it. */
+    @Test
+    fun tellsLoadingFromPlaying() {
+        fun report(presses: (Int) -> Int) = sessionTable(listOf("# a", "$names,presses,read") + (0 until 120).map { "$it,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10,2900,900,512,${presses(it)},2.5" }).lines()
+        assertTrue("nothing was pressed: perhaps nobody played yet" in report { 0 })
+        val played = report { if (it in 70..80) 2 else 0 }
+        assertTrue(played.joinToString("\n"), "22 presses in 11 of these seconds, from 70 s to 80 s" in played)
+        assertTrue(played.single { it.startsWith("0 30") }.endsWith(" 512 0 2.5"))
+        assertTrue(played.single { it.startsWith("1 30") }.endsWith(" 512 22 2.5"))
+        assertEquals(1500L, readIn("rchar: 1500\nwchar: 20\nread_bytes: 4096\n"))
+        assertEquals(0L, readIn(""))
+        Presses.take()
+        listOf(true, false, true).forEach(Presses::add)
+        assertEquals(2, Presses.take())
+        assertEquals(0, Presses.take())
     }
 
     /** What DXVK says is written between the seconds, and shown above the table. */
@@ -47,7 +66,7 @@ class SessionReportTest {
     fun tellsWhatTheGraphicsMemoryIsFor() {
         val lines = listOf("# a", names, "0,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10", "# graphics memory after 1 s: taken 2560", "1,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10")
         val report = sessionTable(lines).lines()
-        assertEquals(listOf("a", "graphics memory after 1 s: taken 2560", "2 s of play, 30 pictures, 0% of it below 28, 100% below 38"), report.take(3))
+        assertEquals(listOf("a", "graphics memory after 1 s: taken 2560", "2 s with pictures, 30 per second, 0% of it below 28, 100% below 38"), report.take(3))
         GraphicsMemory.read("info:  Playcrest memory: taken 512 used 400")
         assertEquals(" taken 512 used 400", GraphicsMemory.said)
         SleepingMemory.read("Playcrest aside: moved 640 refused 2")

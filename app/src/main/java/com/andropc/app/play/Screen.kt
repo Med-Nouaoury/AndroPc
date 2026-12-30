@@ -2,6 +2,7 @@ package com.andropc.app.play
 
 import android.view.Surface
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The screen of the Windows side: its pictures come in here and touches go back. */
 object Screen {
@@ -62,9 +63,15 @@ object Screen {
 
     fun moveBy(x: Int, y: Int) = input(0, x, y, 0)
 
-    fun press(button: Button, down: Boolean) = input(2, button.ordinal, if (down) 1 else 0, 0)
+    fun press(button: Button, down: Boolean) {
+        Presses.add(down)
+        input(2, button.ordinal, if (down) 1 else 0, 0)
+    }
 
-    fun press(key: Key, down: Boolean) = input(3, key.code, key.scan, if (down) 1 else 0)
+    fun press(key: Key, down: Boolean) {
+        Presses.add(down)
+        input(3, key.code, key.scan, if (down) 1 else 0)
+    }
 
     /** For a UTF-16 unit that no key has. Windows then gives it to the program just as if one had. */
     fun press(letter: Char, down: Boolean) = input(5, letter.code, 0, if (down) 1 else 0)
@@ -77,4 +84,19 @@ object Screen {
 
     /** See InputKind in screen_protocol.h. */
     private external fun input(kind: Int, b: Int, c: Int, d: Int)
+}
+
+/**
+ * How often the player has pressed something: a button of a controller, a key, or the screen as a mouse. Pictures alone do
+ * not say that somebody plays, because a loading screen has them too.
+ */
+object Presses {
+    private val count = AtomicInteger()
+
+    fun add(down: Boolean) {
+        if (down) count.incrementAndGet()
+    }
+
+    /** Those since the last call. */
+    fun take(): Int = count.getAndSet(0)
 }

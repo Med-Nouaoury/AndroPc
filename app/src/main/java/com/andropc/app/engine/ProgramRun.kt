@@ -59,12 +59,22 @@ fun runningPrograms(): List<String> = programs { process, state, work ->
 }
 
 /** What programs have used so far: processor time, and how often they stood still until Android had fetched back a piece of memory. */
-data class Work(val seconds: Double, val fetched: Long) {
-    operator fun plus(other: Work) = Work(seconds + other.seconds, fetched + other.fetched)
+data class Work(val seconds: Double, val fetched: Long, val read: Long = 0) {
+    operator fun plus(other: Work) = Work(seconds + other.seconds, fetched + other.fetched, read + other.read)
 }
 
 /** That of all processes in [runningPrograms] together. */
-fun workOfPrograms(): Work = programs { _, _, work -> work }.fold(Work(0.0, 0), Work::plus)
+fun workOfPrograms(): Work = programs { process, _, work -> work.copy(read = readBy(process)) }.fold(Work(0.0, 0), Work::plus)
+
+/** How many bytes a [process] has read from files, or 0 when the phone does not tell. */
+private fun readBy(process: File): Long = try {
+    readIn(File(process, "io").readText())
+} catch (_: IOException) {
+    0
+}
+
+/** From a process' "io". It counts what programs ask for, wherever Android takes it from. */
+internal fun readIn(io: String): Long = io.lineSequence().firstOrNull { it.startsWith("rchar:") }?.substringAfter(':')?.trim()?.toLongOrNull() ?: 0
 
 /** The game's own memory in MB, wherever Android keeps it now. What the graphics chip uses is not in it. */
 fun memoryOfPrograms(): Int = (programs { process, _, _ -> ownMemoryIn(File(process, "status").readText()) }.sum() / 1024).toInt()

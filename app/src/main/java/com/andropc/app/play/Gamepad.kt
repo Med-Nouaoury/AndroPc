@@ -49,6 +49,7 @@ class Gamepad(private val memory: ByteBuffer, private val index: Int, private va
         }
 
     override fun press(button: Button, down: Boolean) = change {
+        Presses.add(down)
         buttons = if (down) buttons or button.bit else buttons and button.bit.inv()
         memory.putShort(start + BUTTONS, buttons.toShort())
     }
