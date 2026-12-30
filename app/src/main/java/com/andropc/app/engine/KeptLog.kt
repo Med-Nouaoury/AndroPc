@@ -10,14 +10,26 @@ import java.io.IOException
  * app's memory is gone, and those are the sessions whose log matters most.
  *
  * It keeps the start and the end, in three files of up to [part] bytes: the first one, and the last two. The files of the
- * session before stay as well, because a player often starts the game again before looking.
+ * session before stay as well, because a player often starts the game again before looking. When the app itself starts a game
+ * again in another way, that is still the same session.
  */
-class KeptLog(private val folder: File, about: String, private val part: Int = 128 * 1024) : Closeable {
+class KeptLog(private val folder: File, private val part: Int = 128 * 1024) : Closeable {
+    private var started = false
     private var out: FileOutputStream? = null
     private var number = 1
     private var room = part
 
-    init {
+    /** The game starts, or starts again. [about] says how. */
+    @Synchronized
+    fun start(about: String) {
+        if (started) add("==== started again by the app") else open()
+        started = true
+        // After an update it has the output of all the app's own checks, which would fill the first file.
+        val short = if (about.length <= part / 8) about else about.take(part / 32) + "\n...\n" + about.takeLast(part / 16)
+        short.lineSequence().filter { it.isNotEmpty() }.forEach(::add)
+    }
+
+    private fun open() {
         try {
             folder.mkdirs()
             for (n in 1..3) {
@@ -27,7 +39,6 @@ class KeptLog(private val folder: File, about: String, private val part: Int = 1
                 last.renameTo(earlier)
             }
             out = FileOutputStream(File(folder, "$LAST-1.txt"))
-            about.lineSequence().filter { it.isNotEmpty() }.forEach(::add)
         } catch (_: IOException) {
             close()
         }

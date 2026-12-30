@@ -62,6 +62,11 @@ class SessionRecorder(private val context: Context) {
 
     /** Which graphics driver it was, known only after the driver's test. */
     @Volatile var driver = ""
+        @Synchronized set(value) {
+            // The first line of the file may already have another one.
+            if (written && value != field) lines.append("# started with driver: $value\n")
+            field = value
+        }
 
     @Synchronized
     fun add(numbers: Numbers, orders: Orders) {
@@ -97,14 +102,22 @@ class SessionRecorder(private val context: Context) {
     /** The last messages are often about why a game ended. When these lines are missing, Android has closed the app. */
     @Synchronized
     fun finish(gameId: String?, how: String) {
-        addNotes()
+        addNotes(end = true)
         lines.append("# ended after ${(System.currentTimeMillis() - start) / 1000} s: $how\n")
         gameId?.let(::save)
     }
 
+    /** The app starts the game once more in the same session, because of [why], and with [how]. */
+    @Synchronized
+    fun again(gameId: String?, why: String, how: String) {
+        addNotes(end = true)
+        lines.append("# started again after ${(System.currentTimeMillis() - start) / 1000} s: $why, now with $how\n")
+        gameId?.let(::save)
+    }
+
     /** What the engine and the game's log have told since the last time. */
-    private fun addNotes() {
-        for (text in Complaints.take()) lines.append("# message after ${(System.currentTimeMillis() - start) / 1000} s: $text\n")
+    private fun addNotes(end: Boolean = false) {
+        for (text in Complaints.take(end)) lines.append("# message after ${(System.currentTimeMillis() - start) / 1000} s: $text\n")
         for ((name, notes) in listOf("graphics" to GraphicsMemory, "sleeping" to SleepingMemory)) {
             val new = notes.said?.takeIf { it != said[notes] } ?: continue
             said[notes] = new

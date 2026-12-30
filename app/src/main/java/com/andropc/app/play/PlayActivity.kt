@@ -22,6 +22,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
+import com.andropc.app.engine.KeptLog
 import com.andropc.app.engine.PlayState
 import com.andropc.app.engine.Windows
 import com.andropc.app.library.Cover
@@ -215,7 +216,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             val end = runInterruptible {
                 when {
                     setup -> windows.install(File(folder!!), program!!, show).also { installedStore(getApplication()).add(it.installed.orEmpty()) }
-                    folder != null && program != null -> play(File(folder), program, show)
+                    folder != null && program != null -> KeptLog(File(app.filesDir, KeptLog.FOLDER)).use { play(File(folder), program, it, show) }
                     ways -> windows.chooseWays(show).also { File(app.filesDir, WAYS_LOG).writeText(it.log) }
                     measures -> windows.speedTest(show)
                     else -> windows.needsTest(show, NeedsStore(getApplication())::write)
@@ -229,7 +230,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Starts the game, and again in other ways while it ends too early for a reason that the app knows an answer to. */
-    private fun play(folder: File, program: String, show: (PlayState) -> Unit): PlayState.Ended {
+    private fun play(folder: File, program: String, kept: KeptLog, show: (PlayState) -> Unit): PlayState.Ended {
         var attempt = Attempt(gameId?.let(learned::of).orEmpty())
         val earlier = StringBuilder()
         windows = Windows(getApplication(), options.value, auto + attempt.auto)
@@ -244,7 +245,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             val watching = watchBuffers(started, secondsBefore, restarts)
             val end = try {
                 conduct(conductor)
-                windows.play(folder, program, attempt.libraries, show)
+                windows.play(folder, program, attempt.libraries, kept, show)
             } finally {
                 watching.cancel()
                 synchronized(conductor) {
@@ -268,10 +269,13 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (next == null) {
                 // What was learned does not help any more, or never did. A short game without a problem says nothing about that.
-                if (end.findings?.problem != null) gameId?.let(learned::forget)
+                // Only how large the game's buffers are does not change.
+                if (end.findings?.problem != null) gameId?.let { learned.save(it, attempt.auto intersect LargeBuffers.settings) }
                 return result
             }
-            earlier.append(end.log).append("== it ended too early: ${end.findings?.problem ?: needs}. Next try: $next\n")
+            val why = if (needs.isNotEmpty()) "it needs $needs" else "${end.findings?.problem}"
+            earlier.append(end.log).append("== it ended too early: $why. Next try: $next\n")
+            recorder.again(gameId, why, "$next")
             attempt = next
             windows = Windows(getApplication(), options.value, auto + attempt.auto)
             // From here on, [stop] reaches the new one.
@@ -302,6 +306,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             val needs = LargeBuffers.needs - attempt.auto
             if (needs.isNotEmpty()) {
                 restarts.set(true)
+                // At once, because it is a fact, and Android may close the app while the game loads again.
+                gameId?.let { learned.save(it, learned.of(it) + needs) }
                 return@launch windows.stopForRestart("it needs $needs")
             }
             delay(500)

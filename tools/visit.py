@@ -99,7 +99,7 @@ FACTS = {
     "driver.txt": f"run-as {APP} cat files/windows/playcrest-driver",
     # The first line shows that the phone was asked at all: up to 0.9.3 this held only an error, because a phone with a second
     # user (Samsung's Secure Folder) does not list packages to a computer.
-    "crashes.txt": f"u=$(run-as {APP} id -u); case $u in ''|*[!0-9]*) ;; *) echo \"crashes of user $u:\"; logcat -d -b crash -v time --uid=$u -t 700;; esac",
+    "crashes.txt": f"u=$(run-as {APP} id -u); case $u in ''|*[!0-9]*) ;; *) echo \"crashes of user $u:\"; logcat -d -b crash -v time --uid=$u | tail -n 700;; esac",
     # What the last two games printed, also when Android closed them (KeptLog.kt).
     "games.txt": f"run-as {APP} sh -c 'cat files/logs/earlier-*.txt; echo; echo ==== the last game; cat files/logs/last-*.txt'",
     "phone.txt": "getprop ro.build.version.release; cat /proc/meminfo; df /data; dumpsys battery; dumpsys thermalservice;"

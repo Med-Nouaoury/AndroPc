@@ -127,7 +127,8 @@ fun GameSettingsScreen(game: Game, options: PlayOptions, own: Boolean, auto: Set
             Panel { SwitchRow(stringResource(R.string.own_title), stringResource(if (own) R.string.own_on else if (atWork.isEmpty()) R.string.own_off else R.string.own_off_auto), own, onOwn) }
             if (atWork.isNotEmpty()) {
                 Panel(title = autoTitle(game)) {
-                    atWork.forEach { Text(stringResource(it.label), Modifier.padding(horizontal = 18.dp, vertical = 7.dp), style = MaterialTheme.typography.bodyMedium) }
+                    // Some are steps of the same thing, or need the same words.
+                    atWork.map { it.label }.distinct().forEach { Text(stringResource(it), Modifier.padding(horizontal = 18.dp, vertical = 7.dp), style = MaterialTheme.typography.bodyMedium) }
                 }
             }
         },

@@ -15,8 +15,8 @@ class GameNotesTest {
         Complaints.forget()
         val lines = listOf(
             "208025.605:0420:0424:info:vkd3d-proton:vkd3d_bindless_state_add_binding: Device supports VK_EXT_descriptor_buffer!",
-            "208025.605:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, this chip reaches 128 MB.",
-            "208026.605:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, this chip reaches 128 MB.",
+            "208025.605:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, Turnip Adreno (TM) 750 reaches 128 MB.",
+            "208026.605:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 300 MB, Turnip Adreno (TM) 750 reaches 128 MB.",
             "info:  DXVK: v3.2.1",
             "err:   DxvkMemoryAllocator: Memory allocation failed",
             "err:   Failed to open C:\\users\\player\\My Games\\state.bin",
@@ -28,7 +28,7 @@ class GameNotesTest {
         val said = Complaints.take()
         assertEquals(
             listOf(
-                "err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, this chip reaches 128 MB.",
+                "err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, Turnip Adreno (TM) 750 reaches 128 MB.",
                 "err: DxvkMemoryAllocator: Memory allocation failed",
                 "err: Failed to open (file)",
                 "err:virtual:allocate_virtual_memory out of memory for allocation, base (address) size 00100000",
@@ -37,9 +37,25 @@ class GameNotesTest {
             said,
         )
         assertEquals(emptyList<String>(), Complaints.take())
-        repeat(500) { Complaints.read("err:   number $it " + "x".repeat(400)) }
+        Complaints.forget()
+    }
+
+    /** What repeats with other numbers counts once, and the reason for the end is told whatever came before. */
+    @Test
+    fun hasRoomForTheEnd() {
+        Complaints.forget()
+        repeat(500) { Complaints.read("err:   DxvkMemoryAllocator: Memory allocation failed, size $it, used ${it * 7}") }
+        assertEquals(1, Complaints.take().size)
+        val words = (0 until 500).map { n -> "err:   " + "${'a' + n / 26}${'a' + n % 26} ".repeat(100) }
+        words.forEach(Complaints::read)
+        words.forEach(Complaints::read)
+        Complaints.read("wine: Unhandled page fault at the end")
         val many = Complaints.take()
-        assertTrue("${many.size}", many.size == 95 && many.all { it.length <= 160 })
+        assertTrue("${many.size}", many.size == 99 && many.all { it.length <= 160 })
+        val last = Complaints.take(end = true)
+        assertEquals(10, last.size)
+        assertEquals("wine: Unhandled page fault at the end", last.last())
+        assertEquals(emptyList<String>(), Complaints.take(end = true))
         Complaints.forget()
     }
 
@@ -48,13 +64,22 @@ class GameNotesTest {
         LargeBuffers.forget()
         LargeBuffers.read("info:vkd3d-proton: something else")
         assertEquals(emptySet<AutoSetting>(), LargeBuffers.needs)
-        LargeBuffers.read("1.2:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: typed, 700 MB, this chip reaches 128 million elements.")
+        LargeBuffers.read("1.2:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: typed, 700 MB, Turnip Adreno (TM) 750 reaches 128 million elements.")
         assertEquals(setOf(AutoSetting.LARGE_LISTS), LargeBuffers.needs)
-        LargeBuffers.read("1.2:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, this chip reaches 128 MB.")
+        LargeBuffers.read("1.2:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, Adreno X1-85 reaches 128 MB.")
         assertEquals(setOf(AutoSetting.LARGE_LISTS, AutoSetting.LARGE_BUFFERS), LargeBuffers.needs)
         val given = PlayOptions().environment(LargeBuffers.needs) - PlayOptions().environment().keys
         assertEquals(mapOf("tu_enable_texel_buffer_emulation" to "true", "tu_enable_ssbo_emulation" to "true"), given)
         LargeBuffers.forget()
         assertEquals(emptySet<AutoSetting>(), LargeBuffers.needs)
+        // Nothing would be gained by starting again there.
+        for (chip in listOf("Turnip Adreno (TM) 650", "Adreno (TM) 830", "Adreno (TM) 702", "NVIDIA GeForce GTX 1650")) {
+            LargeBuffers.read("1.2:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, $chip reaches 128 MB.")
+            assertEquals(chip, emptySet<AutoSetting>(), LargeBuffers.needs)
+        }
+        LargeBuffers.forget(canHelp = false)
+        LargeBuffers.read("1.2:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, Turnip Adreno (TM) 750 reaches 128 MB.")
+        assertEquals(emptySet<AutoSetting>(), LargeBuffers.needs)
+        LargeBuffers.forget()
     }
 }

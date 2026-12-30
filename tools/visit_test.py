@@ -63,13 +63,14 @@ assert "time for this visit is over" in out and took < 9 and code, f"{out} {took
 out, calls, took, code = visit(fresh(), "--limit", "24", WAYS="")
 assert "not finished yet" in out and "notification" in calls and took < 24, f"{out} {took}"
 
-# The line for crashes, in a real shell with pretended programs: only a number may reach logcat.
+# The line for crashes, in a real shell with pretended programs: only a number may reach logcat, and the newest lines of our
+# own programs are kept. logcat counts with -t before it looks at whose lines they are.
 sys.path.insert(0, str(HERE))
 import visit as real
 shell = shutil.which("sh")
 if shell:
-    for answer, wanted in (("echo 10467", "crashes of user 10467:\nlogcat -d -b crash -v time --uid=10467 -t 700"), ("echo run-as: unknown package; false", ""), ("false", "")):
-        line = f"run_as() {{ {answer}; }}; logcat() {{ echo logcat \"$@\"; }}; " + real.FACTS["crashes.txt"].replace("run-as", "run_as")
+    for answer, wanted in (("echo 10467", "crashes of user 10467:\n-d -b crash -v time --uid=10467\n" + "\n".join(["last"] * 699)), ("echo run-as: unknown package; false", ""), ("false", "")):
+        line = f"run_as() {{ {answer}; }}; logcat() {{ seq 9; echo \"$@\"; yes last | head -n 699; }}; " + real.FACTS["crashes.txt"].replace("run-as", "run_as")
         done = subprocess.run([shell, "-c", line], capture_output=True, text=True)
         assert done.stdout.strip() == wanted, (answer, done)
 print("TEST passed")

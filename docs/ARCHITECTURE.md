@@ -72,7 +72,19 @@ On a PC, the store installs what a game needs, and the player searches the web w
 4. **What helped is kept** for that game once it has shown pictures for 20 seconds. After an update of the app it starts again with the usual way, because the reason may be gone.
 5. **If nothing helped**, the end page gives the reason in plain words, with the last message of the game itself.
 
-A game that the player stops, or that ran for 20 seconds, is never started again by itself.
+A game that the player stops, or that ran for 20 seconds, is never started again by itself. Up to then the app also starts one again that has not failed, if it turns out to need another way to reach its buffers, see "DirectX 12 games that nobody has tried".
+
+### DirectX 12 games that nobody has tried
+
+Three things stood between the app and a good first start of a large DirectX 12 game. 0.9.4 works on them without the name of any game.
+
+**Buffers larger than the chip reaches.** DirectX 12 lets a program see up to 2 GB through one view of a buffer. Most Adreno 7xx chips reach 128 MB of a raw or structured one, and 128 million elements of a typed one. What lies behind that reads as zero: objects are missing or have wrong textures. Turnip has slower ways that reach everything, but uses them only for a handful of games that its makers know by the names of their programs. Now our DirectX 12 layer says it when a game makes such a view (`playcrest_check_buffer_view` in `engine/native/vkd3d.patch`), and the app turns on the way for that kind of buffer (`LargeBuffers`). Games make their large views while they start. So if no more than 20 seconds of pictures were shown, the app starts the game again by itself, and remembers it for good, at once. Later it only remembers. All other games keep the fast way and pay nothing. Only the Adreno 700 series is treated like this: Turnip has no such way for older chips, and newer ones reach everything.
+
+Checked on a PC with the limits of an Adreno 750 put in: views of exactly the limit say nothing, larger ones are told once for each kind, and a view that only claims more than its buffer has says nothing. Neither does one of 2 GB on a chip that calls its limit one byte less. Not known: how much slower the other ways are on the phone, and whether a game makes such a view without ever reading behind the limit. It would then be slower for nothing.
+
+**Memory.** A game that Android closed for memory gets smaller textures at its next start, but only our layer for DirectX 10 and 11 can do that. With DirectX 12 a game now is told of two thirds of the usual graphics memory (on a phone with 12 GB 2 instead of 3 GB), and after a second time of half. Whether a game takes less then is its own choice.
+
+**What the log says when Android closes the game.** Until 0.9.3 the log was only in memory and gone with the app, in exactly the sessions that matter most. Now every line is in a file at once (`KeptLog`): the start and the end of the last two sessions, never more than 384 KB for each. When the app itself starts a game again, that is still the same session. `tools/visit.py` fetches them. The report that a player can send has the complaints of the graphics layers and of Windows, each once and without names of files, what happened before the first picture, why the app started the game again if it did, how long no picture came during play, and how the game ended. A report now also exists for a game that never showed a picture.
 
 ### Games that come as a setup program
 
@@ -345,6 +357,8 @@ If joining pays, 4 to 5 of the 39 thousandths of a second of a picture are the m
 `hidden.cpp` in the small ARM machine checks this: random draws in three passes with the real driver, a model of what the chip keeps, and beside it what is really true. Of 8201 draws 4336 can skip instead of 2227, none wrongly, none lost it. With the protection at the end of the pass taken out on purpose, it found 8 wrong ones. The way has the letter `h`, a part of its own in `pace` (`hidden`), and the phone decides. How much it brings in a game is not known: pixels behind others were already skipped one by one, and if the game draws this pass with the comparison "equal", the chip cannot use the coarse picture there at all.
 
 **Corrected numbers.** "37% of a picture does not follow the clock" came from comparing whole sessions. From 35 steps of the clock within sessions it is about 29%, with a wide margin (8 to 52%), so the full clock gives about 32 pictures, not 30. The driver that came with the phone never ran `pace` because it lacks `VK_KHR_load_store_op_none`, which DXVK 3.2.1 needs.
+
+**Three faults of our own, found on 2026-12-29 and corrected in 0.9.4.** `visit.py` never collected a crash: a phone with a second user (Samsung's Secure Folder) answers a computer's question for the app's number with an error, and the file held only that. The library that shows every picture was built without optimization in the builds that are played. How much that cost is not measured. And on a phone that does not tell how busy its graphics chip is, a game that was once held at 30 stayed there for ever, because the app took "unknown" for "busy". Now it tries the next speed from time to time, more and more rarely if that fails. In the simulation this is as good as knowing: 11 instead of 10% slow seconds in a heavy game, 74 and 74% in a too heavy one. The driver's own test also runs with the usual options now, no longer with those of the game that happens to be started first after an update.
 
 **What it means for 40.** Neither the heat nor the work alone is enough. Clock at 900 MHz gives about 31 pictures; with 10 to 15% less work on top 34 to 36. The rest has no known source yet.
 

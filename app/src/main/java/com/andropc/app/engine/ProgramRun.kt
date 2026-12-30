@@ -120,7 +120,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
          * On Android, Java stops listening as soon as the first program ends, and what the other one prints is
          * lost. [pipe] avoids that: a named pipe that this function reads by itself.
          *
-         * [kept] gets every line at once, and is closed at the end.
+         * [kept] gets every line at once.
          */
         @Throws(IOException::class)
         fun start(
@@ -173,7 +173,6 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
             keeper?.close()
             // Helpers the program left running may keep the stream open, so do not wait for its end.
             reader.join(1_000)
-            kept?.close()
             return ProgramRun(if (finished) process.exitValue() else null, milliseconds, output.toString())
         }
     }

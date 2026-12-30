@@ -177,7 +177,7 @@ class Windows(
      * Runs a game until it ends or [stop] is called. [program] is inside [folder], with / between the names. What it needs
      * besides Windows, and any of [libraries], is first installed from the folder if that has the installers.
      */
-    fun play(folder: File, program: String, libraries: Set<String> = emptySet(), onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
+    fun play(folder: File, program: String, libraries: Set<String> = emptySet(), kept: KeptLog? = null, onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
         val place = Place(folder)
         val file = File(folder, program)
         log.append("$file, ${file.length()} bytes\n")
@@ -189,7 +189,7 @@ class Windows(
         // Looking through a large game takes a while, and the player may have stopped it meanwhile.
         if (stopReport != null) return@play added ?: ProgramRun(null, 0, "")
         // Some games start through a small program that hands over to the real one.
-        run(Step("game", DAY_SECONDS, place.path(program), folder = File(place.unix, program).parentFile!!, graphics = true, debug = GAME_DEBUG, extra = keepCode(keptCode.of(folder)), keep = true), log) {
+        run(Step("game", DAY_SECONDS, place.path(program), folder = File(place.unix, program).parentFile!!, graphics = true, debug = GAME_DEBUG, extra = keepCode(keptCode.of(folder)), kept = kept), log) {
             runningPrograms().any(::isPlayersProgram)
         }
     }
@@ -303,7 +303,7 @@ class Windows(
                 onProgress(PlayState.Starting)
                 // What the app's own checks have written says nothing about the game.
                 Complaints.forget()
-                LargeBuffers.forget()
+                LargeBuffers.forget(canHelp = ownDriver() != null)
                 val before = Screen.frames()
                 last = program(log)
                 log.append("pictures shown: ${Screen.frames() - before}\n")
@@ -515,8 +515,8 @@ class Windows(
         val extra: Map<String, String> = emptyMap(),
         /** One of the app's own checks. It gets the usual options, because what it finds out holds for every game. */
         val check: Boolean = false,
-        /** Whether its log has to outlive the app, see [KeptLog]. */
-        val keep: Boolean = false,
+        /** Where its log goes when it has to outlive the app. */
+        val kept: KeptLog? = null,
     )
 
     private fun run(step: Step, log: StringBuilder, othersRun: () -> Boolean = { false }): ProgramRun {
@@ -526,7 +526,7 @@ class Windows(
             listOf(File(unix, "wine").path) + step.command, step.folder,
             // Wine turns PWD into the program's folder. Without it, links on the way there are lost.
             environment(step.graphics, step.debug, step.dotnet, step.check) + step.extra + ("PWD" to step.folder.path), step.timeoutSeconds,
-            newPipe(), if (step.keep) KeptLog(File(context.filesDir, KeptLog.FOLDER), log.toString()) else null, othersRun,
+            newPipe(), step.kept?.also { it.start(log.toString()) }, othersRun,
         )
         log.append("== ${step.name}: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n")
         log.append(run.output)

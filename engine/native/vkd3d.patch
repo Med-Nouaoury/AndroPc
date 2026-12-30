@@ -16,10 +16,10 @@ index 53da50d..7a7a2d8 100644
  		if (device->memory_properties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)
  			continue;
 diff --git a/libs/vkd3d/resource.c b/libs/vkd3d/resource.c
-index b95ca81..b27a2e4 100644
+index b95ca81..fcda513 100644
 --- a/libs/vkd3d/resource.c
 +++ b/libs/vkd3d/resource.c
-@@ -5303,6 +5303,38 @@ bool vkd3d_create_acceleration_structure_view(struct d3d12_device *device, const
+@@ -5303,6 +5303,40 @@ bool vkd3d_create_acceleration_structure_view(struct d3d12_device *device, const
      return true;
  }
  
@@ -30,11 +30,13 @@ index b95ca81..b27a2e4 100644
 +static void playcrest_check_buffer_view(struct d3d12_device *device, const struct d3d12_resource *resource,
 +        DXGI_FORMAT view_format, const struct vkd3d_descriptor_metadata_buffer_view *view)
 +{
-+    const VkPhysicalDeviceLimits *limits = &device->device_info.properties2.properties.limits;
++    const VkPhysicalDeviceProperties *chip = &device->device_info.properties2.properties;
++    /* Chips that reach everything say one less than 2 GB. */
++    const uint64_t raw_limit = chip->limits.maxStorageBufferRange + 1ull, typed_limit = chip->limits.maxTexelBufferElements + 1ull;
 +    static uint32_t raw_told, typed_told;
 +    VkDeviceSize offset, range;
 +
-+    if (view->range <= min(limits->maxStorageBufferRange, limits->maxTexelBufferElements))
++    if (view->range <= min(raw_limit, typed_limit))
 +        return;
 +
 +    /* Some programs ask for more than there is. */
@@ -43,22 +45,22 @@ index b95ca81..b27a2e4 100644
 +
 +    if (view_format == DXGI_FORMAT_UNKNOWN || view_format == DXGI_FORMAT_R32_TYPELESS)
 +    {
-+        if (range > limits->maxStorageBufferRange && !vkd3d_atomic_uint32_exchange_explicit(&raw_told, 1, vkd3d_memory_order_relaxed))
-+            ERR("Playcrest buffers: raw, %u MB, this chip reaches %u MB.\n",
-+                    (unsigned int)(range >> 20), (unsigned int)((limits->maxStorageBufferRange + 1ull) >> 20));
++        if (range > raw_limit && !vkd3d_atomic_uint32_exchange_explicit(&raw_told, 1, vkd3d_memory_order_relaxed))
++            ERR("Playcrest buffers: raw, %u MB, %s reaches %u MB.\n",
++                    (unsigned int)(range >> 20), chip->deviceName, (unsigned int)(raw_limit >> 20));
 +    }
-+    else if (range / vkd3d_get_format(device, view_format, false)->byte_count > limits->maxTexelBufferElements
++    else if (range / vkd3d_get_format(device, view_format, false)->byte_count > typed_limit
 +            && !vkd3d_atomic_uint32_exchange_explicit(&typed_told, 1, vkd3d_memory_order_relaxed))
 +    {
-+        ERR("Playcrest buffers: typed, %u MB, this chip reaches %u million elements.\n",
-+                (unsigned int)(range >> 20), (unsigned int)((limits->maxTexelBufferElements + 1ull) >> 20));
++        ERR("Playcrest buffers: typed, %u MB, %s reaches %u million elements.\n",
++                (unsigned int)(range >> 20), chip->deviceName, (unsigned int)(typed_limit >> 20));
 +    }
 +}
 +
  #define VKD3D_VIEW_RAW_BUFFER 0x1
  #define VKD3D_VIEW_BUFFER_SRV 0x2
  
-@@ -5320,6 +5352,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_heap_byte_offset(struct
+@@ -5320,6 +5354,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_heap_byte_offset(struct
          size = resource->desc.Width - offset;
      view->va = resource->res.va + offset;
      view->range = size;
@@ -66,7 +68,7 @@ index b95ca81..b27a2e4 100644
      view->dxgi_format = raw ? DXGI_FORMAT_UNKNOWN : view_format;
      view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
  }
-@@ -5336,6 +5369,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_heap(struct d3d12_device
+@@ -5336,6 +5371,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_heap(struct d3d12_device
  
      view->va = resource->res.va + offset * element_size;
      view->range = size * element_size;
@@ -74,7 +76,7 @@ index b95ca81..b27a2e4 100644
      view->dxgi_format = raw ? DXGI_FORMAT_UNKNOWN : view_format;
      view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
  }
-@@ -5355,6 +5389,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_legacy_byte_offset(struc
+@@ -5355,6 +5391,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_legacy_byte_offset(struc
      /* Validating the inputs is left to outer entry point. */
      view->va = resource->res.va + offset;
      view->range = size;
@@ -82,7 +84,7 @@ index b95ca81..b27a2e4 100644
      view->dxgi_format = view_format;
      view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
  
-@@ -5376,6 +5411,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_legacy(struct d3d12_devi
+@@ -5376,6 +5413,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_legacy(struct d3d12_devi
  
      view->va = resource->res.va + offset * element_size;
      view->range = size * element_size;

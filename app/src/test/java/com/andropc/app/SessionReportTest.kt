@@ -86,7 +86,9 @@ class SessionReportTest {
     fun tellsAboutAGameThatShowedNothing() {
         val waiting = (1..9).map { "# no picture yet after ${it * 10} s: processor 63% own ${it * 100}" }
         val messages = (1..40).map { "# message after $it s: err: number $it" }
-        val report = sessionTable(listOf("# a", names) + waiting + messages).lines()
+        val again = "# started again after 41 s: it needs [LARGE_BUFFERS], now with Attempt(auto=[LARGE_BUFFERS])"
+        val report = sessionTable(listOf("# a", names) + waiting.take(4) + again + waiting.drop(4) + messages).lines()
+        assertTrue(again.removePrefix("# ") in report)
         assertEquals("a", report.first())
         assertEquals("nothing recorded", report.last())
         assertEquals(listOf(10, 70, 80, 90), report.filter { it.startsWith("no picture yet") }.map { it.substringAfter("after ").substringBefore(' ').toInt() })
