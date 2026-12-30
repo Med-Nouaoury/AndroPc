@@ -27,6 +27,7 @@ class LogReaderTest {
         assertEquals(null, read("""1.0:00d8:00dc:err:module:import_dll Library nvapi.dll (which is needed by L"G:\\Game\\extra.dll") not found""").problem)
         // A helper that watches the game crashed, not the game.
         assertEquals(null, read("1.0:0174:0178:err:seh:NtRaiseException Unhandled exception code c0000005 flags 0 addr 0x7fffbf5bb8").problem)
+        assertEquals(null, read("""1.0:0274:0278:trace:loaddll:build_module Loaded L"G:\\Game\\crs-handler.exe" at 0000000140000000: native""", "1.0:0274:0278:err:seh:NtRaiseException Unhandled exception code c0000005 flags 0 addr 0x7fffbf5bb8").problem)
     }
 
     @Test
@@ -35,6 +36,9 @@ class LogReaderTest {
         assertEquals(expected, read("1.0:00d8:00f0:err:seh:NtRaiseException Unhandled exception code c000001d flags 0 addr 0x7fffbf5bb8").problem)
         assertEquals(expected, read("wine: Unhandled page fault on write access to 03BD0FF8 at address 7A71B600 (thread 00dc), starting debugger...").problem)
         assertEquals(Problem.Crash(null), read("wine: Unhandled stack overflow (thread 0999), starting debugger...").problem)
+        // It gave up by itself, or two of its threads wait for each other for ever.
+        assertEquals(expected, read("wine: Assertion failed at address 000000014000A1B0 (thread 00dc), starting debugger...").problem)
+        assertEquals(expected, read("wine: Critical section 0000000140A0B0C0 wait failed at address 00006FFFFF0A1B2C (thread 00dc), starting debugger...").problem)
         val told = read(
             """22678.970:00d8:020c:trace:msgbox:MSGBOX_OnInit L"The game exited unexpectedly.\n\nError Code: ACCESS_VIOLATION (C0000005)\nIt\2019s over"""",
         )

@@ -86,6 +86,20 @@ class LearnedStore(context: Context) {
 
     fun of(gameId: String): Set<AutoSetting> = store.getString(gameId, null)?.let { read(it, version) }.orEmpty()
 
+    /**
+     * What the next start of a game does. Two crashes in a row can be chance, and the ways that then helped are slower or need
+     * more memory. So the start after them tries the usual way once more, and only what helps a second time is kept.
+     */
+    fun forStart(gameId: String): Set<AutoSetting> {
+        val all = of(gameId)
+        val start = firstTry(all, sure = store.getString("$gameId sure", null) == version)
+        if (start != all) sure(gameId)
+        return start
+    }
+
+    /** From now on, what helps this game after crashes is kept, until the next update of the app. */
+    fun sure(gameId: String) = store.edit().putString("$gameId sure", version).apply()
+
     fun save(gameId: String, settings: Set<AutoSetting>) {
         if (settings.isEmpty()) forget(gameId) else store.edit().putString(gameId, (listOf(version) + settings.map { it.name }).joinToString(" ")).apply()
     }
@@ -101,6 +115,8 @@ class LearnedStore(context: Context) {
     }
 
     companion object {
+        fun firstTry(learned: Set<AutoSetting>, sure: Boolean) = if (sure) learned else learned - AutoSetting.afterCrashes
+
         /**
          * What [text] says for this [version] of the app. An update may have removed the reason for the rest, so only
          * [AutoSetting.lasting] outlives one. Without it, every heavy game would first heat the phone up again.

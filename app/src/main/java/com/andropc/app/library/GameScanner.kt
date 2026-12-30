@@ -179,7 +179,7 @@ object GameScanner {
 
     private val helperWords = listOf(
         "unins", "setup", "install", "redist", "crash", "report", "dxwebsetup", "dotnet",
-        "easyanticheat", "battleye", "beservice", "updater", "patcher", "cefprocess", "helper", "autorun",
+        "easyanticheat", "battleye", "beservice", "updater", "patcher", "cefprocess", "helper", "handler", "autorun",
     )
 
     /** Those that install something other than the game. */

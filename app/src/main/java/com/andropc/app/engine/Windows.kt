@@ -65,6 +65,11 @@ class Windows(
     /** Holds the [DriverChoice] for this phone, or [OLDER_DRIVER]. See [chooseDriver]. */
     private val driver = File(drive, "playcrest-driver")
 
+    /** Whether the game itself runs now, and not one of the app's own tests before it. */
+    @Volatile
+    var gameRuns = false
+        private set
+
     /** Holds the version of the app that filled [drive] with its DirectX and controller libraries. */
     private val libraries = File(drive, "andropc-libraries")
 
@@ -307,16 +312,19 @@ class Windows(
                 LargeBuffers.forget(canHelp = ownDriver() != null)
                 ChipStops.forget()
                 val before = Screen.frames()
+                gameRuns = true
                 last = program(log)
                 log.append("pictures shown: ${Screen.frames() - before}\n")
             }
             stopReport?.let { log.append("stopped by the player or the app, before that:\n").append(it) }
             PlayState.Ended(
                 ProgramRun(last.exitCode, last.milliseconds, log.toString()).judge() is EngineTest.Passed, log.toString(), LogReader.read(last.output),
+                exitCode = last.exitCode,
             )
         } catch (e: IOException) {
             PlayState.Ended(false, "$log${e.stackTraceToString()}")
         } finally {
+            gameRuns = false
             stopAll()
         }
     }
@@ -375,7 +383,11 @@ class Windows(
             val tests = if (driver.exists()) DriverChoice.read(driver.readText()).takeIf { it.rows == OLDER_DRIVER }?.reading else null
             if (tests != "1") return
             onProgress(PlayState.MakingWindows)
-            return chooseDriver(log, 2)
+            // If Android closes the app meanwhile, everything is tested again. A driver is never used half tested.
+            libraries.delete()
+            chooseDriver(log, 2)
+            if (stopReport == null) libraries.writeText(version)
+            return
         }
         onProgress(PlayState.MakingWindows)
         libraries.delete()
@@ -441,6 +453,13 @@ class Windows(
      * not help either, the ready-made driver does it, as before. The report of every session then says why.
      */
     private fun chooseDriver(log: StringBuilder, tests: Int = 1) {
+        val before = if (driver.exists()) driver.readText() else null
+        testDrivers(log, tests)
+        // What was found out until then is not enough to use it.
+        if (stopReport != null) if (before != null) driver.writeText(before) else driver.delete()
+    }
+
+    private fun testDrivers(log: StringBuilder, tests: Int) {
         val program = context.unpackAsset("engine/gfxtest64.exe", File(home, "gfxtest64.exe"))
         fun test(name: String, vararg words: String, extra: Map<String, String> = emptyMap()) =
             run(Step("the app's graphics driver, $name", 40, program.path, *words, graphics = true, debug = GAME_DEBUG, extra = extra, check = true), log)
@@ -891,6 +910,8 @@ sealed interface PlayState {
     /** [passed] is only true for the app's own test programs. */
     data class Ended(
         val passed: Boolean, val log: String, val findings: LogFindings? = null, val retried: Boolean = false,
+        /** Null if the program was stopped, or never started. */
+        val exitCode: Int? = null,
         /** Null unless a setup program ran. */
         val installed: List<Installed>? = null,
     ) : PlayState

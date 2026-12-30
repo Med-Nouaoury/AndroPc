@@ -16,7 +16,7 @@ object Complaints {
     private val late = ArrayDeque<String>()
 
     /** DXVK writes "err:   text", VKD3D-Proton "err:vkd3d-proton:function: text", and Wine its own way. */
-    private val matters = Regex("""(?:^|:)((?:err|fixme):vkd3d-proton:.*|err:(?:vulkan|virtual|d3d\w*|dxgi):.*|wine: Unhandled .*)|^(err: .*)""")
+    private val matters = Regex("""(?:^|:)((?:err|fixme):vkd3d-proton:.*|err:(?:vulkan|virtual|d3d\w*|dxgi):.*|wine: Unhandled .*|wine: .* starting debugger.*|Playcrest: the graphics chip stopped.*)|^(err: .*)""")
 
     /** Up to a quote or the end of the line, because folders have spaces in their names. */
     private val file = Regex("""(?:\b[A-Za-z]:[\\/]|/data/|/storage/)[^"'<>|]*""")
@@ -26,7 +26,7 @@ object Complaints {
     /** Looks at a [line] of the game's log. */
     fun read(line: String) {
         // Most lines are something else, and a search is much cheaper than the expression.
-        if (!line.contains("err:") && !line.contains("fixme:vkd3d") && !line.contains("wine: Unhandled")) return
+        if (!line.contains("err:") && !line.contains("fixme:vkd3d") && !line.contains("wine: ") && !line.contains("Playcrest: ")) return
         val found = matters.find(line) ?: return
         val text = found.groupValues.drop(1).first { it.isNotEmpty() }.replace(file, "(file)").replace(address, "(address)").replace(Regex("\\s+"), " ").trim().take(LONGEST)
         // The same complaint with another size or another time is the same one.

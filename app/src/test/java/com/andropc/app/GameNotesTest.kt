@@ -25,6 +25,8 @@ class GameNotesTest {
             "175323.710:0214:0218:err:ole:com_get_class_object class not registered",
             "175323.710:0214:0218:err:virtual:allocate_virtual_memory out of memory for allocation, base 0x7ffff0000000 size 00100000",
             "wine: Unhandled page fault on read access to 0000000000000000 at address 0x14001234 (thread 0218), starting debugger...",
+            "wine: Assertion failed at address 0x14001234 (thread 0218), starting debugger...",
+            "Playcrest: the graphics chip stopped",
         )
         lines.forEach(Complaints::read)
         val said = Complaints.take()
@@ -35,6 +37,8 @@ class GameNotesTest {
                 "err: Failed to open (file)",
                 "err:virtual:allocate_virtual_memory out of memory for allocation, base (address) size 00100000",
                 "wine: Unhandled page fault on read access to 0000000000000000 at address (address) (thread 0218), starting debugger...",
+                "wine: Assertion failed at address (address) (thread 0218), starting debugger...",
+                "Playcrest: the graphics chip stopped",
             ),
             said,
         )

@@ -28,7 +28,8 @@ object LogReader {
     private val notFound = Regex("""Library (?:L")?([^"\s]+)"? \(which is needed by .*\) not found""")
     private val notStarted = Regex("""Importing dlls for L"[^"]*\.exe" failed""", RegexOption.IGNORE_CASE)
     private val noFunction = Regex("""to unimplemented function (\S+), aborting""")
-    private val unhandled = Regex("""^wine: (?:Unhandled|Unimplemented) .*\(thread ([0-9a-f]+)\)""")
+    /** Also for a program that gives up by itself ("Assertion failed"), and for threads that wait for each other for ever. */
+    private val unhandled = Regex("""^wine: (?:(?:Unhandled|Unimplemented) .*\(thread ([0-9a-f]+)\)|.*\(thread ([0-9a-f]+)\), starting debugger)""")
     private val unhandledHere = Regex(""":err:seh:.*Unhandled exception code""")
 
     private val noDxvk = Regex("""^err: .*(No adapters found|No default adapter|Failed to (create Vulkan device|initialize DXVK|create .*Vulkan instance))""")
@@ -61,7 +62,7 @@ object LogReader {
             notFound.find(line)?.let { missing += it.groupValues[1].lowercase() }
             if (notStarted.containsMatchIn(line)) failed = true
             noFunction.find(line)?.let { function = it.groupValues[1] }
-            unhandled.find(line)?.let { crashed(processes[it.groupValues[1].padStart(4, '0')]) }
+            unhandled.find(line)?.let { crashed(processes[it.groupValues.drop(1).first(String::isNotEmpty).padStart(4, '0')]) }
             if (unhandledHere.containsMatchIn(line)) crashed(process)
             if (noDxvk.containsMatchIn(line)) graphics = Problem.NoGraphics(directX12 = false)
             if (noVkd3d.containsMatchIn(line)) graphics = Problem.NoGraphics(directX12 = true)

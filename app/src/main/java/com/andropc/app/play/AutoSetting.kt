@@ -110,6 +110,9 @@ enum class AutoSetting(val steps: Int = 0) {
         /** Those that go again by themselves when the graphics chip has time left. */
         private val corrected = learnedPictures + setOf(STEADY, LIGHTER, LIGHTEST)
 
+        /** Those that only a crash speaks for. See [LearnedStore.forStart]. */
+        val afterCrashes = setOf(KNOWN_WAYS, OTHER_DRIVER, CAREFUL, OTHER_TRANSLATOR)
+
         /** Those that outlive an update of the app. Nobody should lose a fight again to find out about the phone's memory. */
         val lasting = corrected + setOf(SMALLER_TEXTURES, SMALLEST_TEXTURES, LESS_MEMORY, LEAST_MEMORY, LARGE_LISTS, LARGE_BUFFERS)
 

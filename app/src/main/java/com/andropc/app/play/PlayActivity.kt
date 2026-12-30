@@ -187,6 +187,9 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private val mutableBefore = MutableStateFlow(Screen.frames())
     val framesBefore: StateFlow<Int> = mutableBefore
     private var savedSeconds = 0
+
+    /** What the game was found to need, for its first start in this session. */
+    private var begin = emptySet<AutoSetting>()
     private var started = false
 
     fun start(folder: String?, program: String?, game: String?, auto: Set<AutoSetting>, measures: Boolean, setup: Boolean, ways: Boolean) {
@@ -197,12 +200,14 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         SleepingMemory.forget()
         Complaints.forget()
         LargeBuffers.forget()
+        ChipStops.forget()
         this.auto = auto
         val options = store.forGame(game, auto)
         mutableOptions.value = if (setup) options.forSetup() else options
         val app = getApplication<Application>()
         val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName
-        recorder.about = "app $version, ${mutableOptions.value}, automatic $auto, learned ${game?.let(learned::of).orEmpty()}"
+        if (folder != null && !setup) begin = game?.let(learned::forStart).orEmpty()
+        recorder.about = "app $version, ${mutableOptions.value}, automatic $auto, learned $begin"
         windows = Windows(getApplication(), mutableOptions.value, auto)
         if (game != null) viewModelScope.launch(Dispatchers.IO) { mutableCover.value = Covers(getApplication()).load(game) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -224,14 +229,14 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             }
             Log.i("AndroPC", "ended: ${end.passed}\n${end.log}")
             saveTime()
-            recorder.finish(gameId, if (state.value is PlayState.Stopping) "by the player" else "${end.findings?.problem ?: "without a known reason"}")
+            recorder.finish(gameId, if (state.value is PlayState.Stopping) "by the player" else "${end.findings?.problem ?: "without a known reason"}, exit code ${end.exitCode ?: "none"}")
             mutableState.value = end
         }
     }
 
     /** Starts the game, and again in other ways while it ends too early for a reason that the app knows an answer to. */
     private fun play(folder: File, program: String, kept: KeptLog, show: (PlayState) -> Unit): PlayState.Ended {
-        var attempt = Attempt(gameId?.let(learned::of).orEmpty())
+        var attempt = Attempt(begin)
         val earlier = StringBuilder()
         windows = Windows(getApplication(), options.value, auto + attempt.auto)
         while (true) {
@@ -241,6 +246,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             conductor = Conductor(if (options.value.steady) attempt.auto else emptySet(), options.value.shading) { Log.i("AndroPC", "conductor: $it") }
             val started = attempt
             learn = { if (speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS) learn(started) }
+            // What was answered by starting again is over.
+            ChipStops.forget()
             val restarts = AtomicBoolean()
             val watching = watchGame(started, secondsBefore, restarts)
             val end = try {
@@ -273,7 +280,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 if (end.findings?.problem != null) gameId?.let { learned.save(it, attempt.auto intersect LargeBuffers.settings) }
                 return result
             }
-            val why = if (needs.isNotEmpty()) "it needs $needs" else "${end.findings?.problem}"
+            val why = if (needs.isNotEmpty()) "it needs $needs" else "${end.findings?.problem}, exit code ${end.exitCode ?: "none"}"
             earlier.append(end.log).append("== it ended too early: $why. Next try: $next\n")
             recorder.again(gameId, why, "$next")
             attempt = next
@@ -307,11 +314,15 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     private fun watchGame(attempt: Attempt, secondsBefore: Int, restarts: AtomicBoolean) = viewModelScope.launch(Dispatchers.IO) {
         while (true) {
             val loads = speed.seconds - secondsBefore < Recovery.WORKS_SECONDS
-            val needs = chipNeeds() + (if (loads) LargeBuffers.needs else emptySet()) - attempt.auto
+            // The app's own tests of the driver may end badly too. That is their answer, and not the game's.
+            val needs = if (windows.gameRuns) chipNeeds() + (if (loads) LargeBuffers.needs else emptySet()) - attempt.auto else emptySet()
             if (needs.isNotEmpty()) {
                 if (loads) restarts.set(true)
                 // At once, because it is a fact, and Android or the player may close the app before the game has ended.
-                gameId?.let { learned.save(it, learned.of(it) + needs) }
+                gameId?.let {
+                    learned.save(it, learned.of(it) + needs)
+                    if (ChipStops.seen) learned.sure(it)
+                }
                 if (loads) windows.stopForRestart("it needs $needs")
                 return@launch
             }
