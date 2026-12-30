@@ -51,6 +51,11 @@ class SessionRecorder(private val context: Context) {
     private var unpluggedPictures = 0L
     private var energy = 0.0
     private val said = mutableMapOf<MemoryNotes, String>()
+    private var waited = 0
+
+    /** Whether there is a file of this session, which the player can send. */
+    @Volatile var written = false
+        private set
 
     /** What this session was played with, for the first line of its file. */
     var about = ""
@@ -77,6 +82,29 @@ class SessionRecorder(private val context: Context) {
                 watts?.let { "%.2f".format(java.util.Locale.ROOT, it) }, orders.limit, orders.shading.ordinal,
             ).plus(memory.take(3)).plus(numbers.fetched).plus(memory.drop(3)).joinToString(",") { it?.toString() ?: "" },
         ).append('\n')
+        addNotes()
+    }
+
+    /** One more second in which the game has not shown a picture yet. What a game does then can take minutes, or all of the memory. */
+    @Synchronized
+    fun waiting(numbers: Numbers) {
+        if (++waited % 10 != 0) return
+        val (free, swap, graphics, own, packed) = memory().map { it ?: "-" }
+        lines.append("# no picture yet after ${(System.currentTimeMillis() - start) / 1000} s: processor ${numbers.cpu ?: "-"}% chip ${numbers.gpu ?: "-"}% free $free swap $swap graphics $graphics own $own packed $packed\n")
+        addNotes()
+    }
+
+    /** The last messages are often about why a game ended. When these lines are missing, Android has closed the app. */
+    @Synchronized
+    fun finish(gameId: String?, how: String) {
+        addNotes()
+        lines.append("# ended after ${(System.currentTimeMillis() - start) / 1000} s: $how\n")
+        gameId?.let(::save)
+    }
+
+    /** What the engine and the game's log have told since the last time. */
+    private fun addNotes() {
+        for (text in Complaints.take()) lines.append("# message after ${(System.currentTimeMillis() - start) / 1000} s: $text\n")
         for ((name, notes) in listOf("graphics" to GraphicsMemory, "sleeping" to SleepingMemory)) {
             val new = notes.said?.takeIf { it != said[notes] } ?: continue
             said[notes] = new
@@ -97,6 +125,7 @@ class SessionRecorder(private val context: Context) {
             }
             file.appendText(lines.toString())
             lines.clear()
+            written = true
         } catch (e: IOException) {
             Log.w("AndroPC", "the session was not written down", e)
         }

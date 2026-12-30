@@ -66,6 +66,8 @@ val AutoSetting.label: Int
         AutoSetting.FULL_SHADING -> R.string.auto_full
         AutoSetting.MORE_PIXELS, AutoSetting.MOST_PIXELS -> R.string.auto_more
         AutoSetting.SMALLER_TEXTURES, AutoSetting.SMALLEST_TEXTURES -> R.string.auto_textures
+        AutoSetting.LESS_MEMORY, AutoSetting.LEAST_MEMORY -> R.string.auto_memory
+        AutoSetting.LARGE_LISTS, AutoSetting.LARGE_BUFFERS -> R.string.auto_buffers
         AutoSetting.OTHER_DRIVER -> R.string.auto_driver
         AutoSetting.CAREFUL -> R.string.auto_careful
         AutoSetting.OTHER_TRANSLATOR -> R.string.auto_translator

@@ -1,5 +1,5 @@
 """Tests visit.py against a pretended phone: python tools/visit_test.py"""
-import os, pathlib, subprocess, sys, tempfile, time
+import os, pathlib, shutil, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 FAKE = '''
@@ -46,7 +46,7 @@ assert calls.index(" tar ") < calls.index("rm -f") < calls.index("install -r"), 
 starts = [x for x in calls.splitlines() if "am start" in x]
 assert len(starts) == 2 and all("/.MainActivity" in x for x in starts) and "find-ways" in starts[1], calls
 assert "ways: chosen: own, old ways: m" in out and calls.index("install -r") < calls.index("find-ways") < calls.index("notification"), out + calls
-assert "facts: 8 of 8" in out and "is open" in out, out
+assert "facts: 9 of 9" in out and "is open" in out, out
 out, calls, took, code = visit(f)
 assert "less than half a day ago" in out and not calls and code, out + calls
 out, calls, took, code = visit(f, "--again", "--look")
@@ -62,4 +62,14 @@ out, calls, took, code = visit(fresh(), "--limit", "6", SLOW="install -r")
 assert "time for this visit is over" in out and took < 9 and code, f"{out} {took}"
 out, calls, took, code = visit(fresh(), "--limit", "24", WAYS="")
 assert "not finished yet" in out and "notification" in calls and took < 24, f"{out} {took}"
+
+# The line for crashes, in a real shell with pretended programs: only a number may reach logcat.
+sys.path.insert(0, str(HERE))
+import visit as real
+shell = shutil.which("sh")
+if shell:
+    for answer, wanted in (("echo 10467", "crashes of user 10467:\nlogcat -d -b crash -v time --uid=10467 -t 700"), ("echo run-as: unknown package; false", ""), ("false", "")):
+        line = f"run_as() {{ {answer}; }}; logcat() {{ echo logcat \"$@\"; }}; " + real.FACTS["crashes.txt"].replace("run-as", "run_as")
+        done = subprocess.run([shell, "-c", line], capture_output=True, text=True)
+        assert done.stdout.strip() == wanted, (answer, done)
 print("TEST passed")

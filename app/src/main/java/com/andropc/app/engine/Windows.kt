@@ -18,7 +18,9 @@ import com.andropc.app.plan.NeedsReport
 import com.andropc.app.plan.Redistributable
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Gamepad
+import com.andropc.app.play.Complaints
 import com.andropc.app.play.GraphicsMemory
+import com.andropc.app.play.LargeBuffers
 import com.andropc.app.play.Live
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
@@ -187,7 +189,7 @@ class Windows(
         // Looking through a large game takes a while, and the player may have stopped it meanwhile.
         if (stopReport != null) return@play added ?: ProgramRun(null, 0, "")
         // Some games start through a small program that hands over to the real one.
-        run(Step("game", DAY_SECONDS, place.path(program), folder = File(place.unix, program).parentFile!!, graphics = true, debug = GAME_DEBUG, extra = keepCode(keptCode.of(folder))), log) {
+        run(Step("game", DAY_SECONDS, place.path(program), folder = File(place.unix, program).parentFile!!, graphics = true, debug = GAME_DEBUG, extra = keepCode(keptCode.of(folder)), keep = true), log) {
             runningPrograms().any(::isPlayersProgram)
         }
     }
@@ -299,11 +301,14 @@ class Windows(
                 if (options != PlayOptions()) log.append("options: ${options.toJson()}\n")
                 if (auto.isNotEmpty()) log.append("set by the app: ${auto.joinToString()}\n")
                 onProgress(PlayState.Starting)
+                // What the app's own checks have written says nothing about the game.
+                Complaints.forget()
+                LargeBuffers.forget()
                 val before = Screen.frames()
                 last = program(log)
                 log.append("pictures shown: ${Screen.frames() - before}\n")
             }
-            stopReport?.let { log.append("stopped by the player, before that:\n").append(it) }
+            stopReport?.let { log.append("stopped by the player or the app, before that:\n").append(it) }
             PlayState.Ended(
                 ProgramRun(last.exitCode, last.milliseconds, log.toString()).judge() is EngineTest.Passed, log.toString(), LogReader.read(last.output),
             )
@@ -430,7 +435,7 @@ class Windows(
     private fun chooseDriver(log: StringBuilder) {
         val program = context.unpackAsset("engine/gfxtest64.exe", File(home, "gfxtest64.exe"))
         fun test(name: String, vararg words: String, extra: Map<String, String> = emptyMap()) =
-            run(Step("the app's graphics driver, $name", 40, program.path, *words, graphics = true, debug = GAME_DEBUG, extra = extra), log)
+            run(Step("the app's graphics driver, $name", 40, program.path, *words, graphics = true, debug = GAME_DEBUG, extra = extra, check = true), log)
         fun passes(run: ProgramRun) = run.judge() is EngineTest.Passed
         for (rows in listOf("64", "256")) {
             var choice = DriverChoice(rows, old = DriverChoice.WAYS)
@@ -447,7 +452,7 @@ class Windows(
             }
             // The same work with the driver that came with the phone, as far as that one can run it. Only for the report: it shows
             // what this chip is able to do, and so what is still to be gained here.
-            val phones = run(Step("the phone's own graphics driver", 15, program.path, "pace", graphics = true, extra = mapOf("ANDROPC_VULKAN" to PHONES_DRIVER)), log)
+            val phones = run(Step("the phone's own graphics driver", 15, program.path, "pace", graphics = true, extra = mapOf("ANDROPC_VULKAN" to PHONES_DRIVER), check = true), log)
             if (stopReport != null) return
             choice = choice.copy(measured = "${choice.measured} phone: ${DriverChoice.summary(phones.output)}")
             for (old in listOf(choice.old, DriverChoice.WAYS).distinct()) {
@@ -463,9 +468,9 @@ class Windows(
         log.append("the app's own graphics driver does not work here, so the older one is used\n")
     }
 
-    /** What the driver was found to be good at here, or null for the ready-made one. */
-    private fun ownDriver(): DriverChoice? =
-        if (options.olderDriver || AutoSetting.OTHER_DRIVER in auto || !driver.exists()) null else DriverChoice.read(driver.readText()).takeIf { it.rows != OLDER_DRIVER }
+    /** What the driver was found to be good at here, or null for the ready-made one. A [check] is about this one, whatever the game uses. */
+    private fun ownDriver(check: Boolean = false): DriverChoice? =
+        if ((!check && (options.olderDriver || AutoSetting.OTHER_DRIVER in auto)) || !driver.exists()) null else DriverChoice.read(driver.readText()).takeIf { it.rows != OLDER_DRIVER }
 
     /** For the report of a session. */
     val driverName get() = ownDriver()?.describe() ?: "older"
@@ -508,6 +513,10 @@ class Windows(
         val debug: String = "",
         val dotnet: Boolean = true,
         val extra: Map<String, String> = emptyMap(),
+        /** One of the app's own checks. It gets the usual options, because what it finds out holds for every game. */
+        val check: Boolean = false,
+        /** Whether its log has to outlive the app, see [KeptLog]. */
+        val keep: Boolean = false,
     )
 
     private fun run(step: Step, log: StringBuilder, othersRun: () -> Boolean = { false }): ProgramRun {
@@ -516,8 +525,8 @@ class Windows(
         val run = ProgramRun.start(
             listOf(File(unix, "wine").path) + step.command, step.folder,
             // Wine turns PWD into the program's folder. Without it, links on the way there are lost.
-            environment(step.graphics, step.debug, step.dotnet) + step.extra + ("PWD" to step.folder.path), step.timeoutSeconds,
-            newPipe(), othersRun,
+            environment(step.graphics, step.debug, step.dotnet, step.check) + step.extra + ("PWD" to step.folder.path), step.timeoutSeconds,
+            newPipe(), if (step.keep) KeptLog(File(context.filesDir, KeptLog.FOLDER), log.toString()) else null, othersRun,
         )
         log.append("== ${step.name}: exit code ${run.exitCode ?: "none, stopped"}, ${run.milliseconds} ms\n")
         log.append(run.output)
@@ -574,6 +583,12 @@ class Windows(
         stopAll()
     }
 
+    /** Ends the program because the app wants to start it in another way. */
+    fun stopForRestart(why: String) {
+        if (stopReport == null) stopReport = "$why\n"
+        stopAll()
+    }
+
     @Volatile private var stopReport: String? = null
 
     /** Ends every Windows program, including helpers that stay in the background. */
@@ -586,7 +601,7 @@ class Windows(
         ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem
     }
 
-    private fun environment(graphics: Boolean = false, debug: String = "", dotnet: Boolean = true) = mapOf(
+    private fun environment(graphics: Boolean = false, debug: String = "", dotnet: Boolean = true, check: Boolean = false) = mapOf(
         "HOME" to home.path,
         "TMPDIR" to temp.path,
         "USER" to "player",
@@ -611,9 +626,10 @@ class Windows(
         // Read by windows_vulkan.cpp and windows_side.cpp.
         "ANDROPC_SCREEN" to screen.path,
         "ANDROPC_LIVE" to live.path,
-        "ANDROPC_VULKAN" to if (ownDriver() == null) File(wine, "lib/libvulkan_freedreno.so").path else File(programs, "libturnip.so").path,
-        "PLAYCREST_SMALL" to ownDriver()?.rows.orEmpty(),
-        OLD_WAYS to ownDriver()?.old.orEmpty(),
+        "ANDROPC_VULKAN" to if (ownDriver(check) == null) File(wine, "lib/libvulkan_freedreno.so").path else File(programs, "libturnip.so").path,
+        "PLAYCREST_SMALL" to ownDriver(check)?.rows.orEmpty(),
+        // Joined groups were never tried together with the other way to reach large buffers.
+        OLD_WAYS to ownDriver(check)?.old.orEmpty() + if (AutoSetting.LARGE_BUFFERS in auto && !check) "w" else "",
         "MESA_SHADER_CACHE_DIR" to preparedShaders(context).path,
         // Mesa keeps nothing on Android unless it is told to. Up to 0.8.8 our own driver forgot all shaders when a game ended.
         // A shader takes about 9 KB, and a large game has 25,000 of them for each of the two drivers.
@@ -634,9 +650,13 @@ class Windows(
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // Web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +
-            if (graphics) layers() else "",
+            if (graphics) layers(if (check) emptySet() else auto) else "",
         // The player's options are for games. The app's own checks always run the same way.
-    ) + (if (graphics) options.environment(auto) + ("DXVK_CONFIG_FILE" to graphicsConfig()) else PlayOptions().environment()) + extraSettings()
+    ) + when {
+        !graphics -> PlayOptions().environment()
+        check -> PlayOptions().environment() + ("DXVK_CONFIG_FILE" to graphicsConfig(PlayOptions(), emptySet()))
+        else -> options.environment(auto) + ("DXVK_CONFIG_FILE" to graphicsConfig(options, auto))
+    } + extraSettings()
 
     /** [name] is a folder of [keptCode]. */
     private fun keepCode(name: String) = mapOf("FEX_APP_CACHE_LOCATION" to windowsPath("$CODE_FOLDER/$name") + "\\")
@@ -645,14 +665,14 @@ class Windows(
     private fun windowsPath(path: String) = "C:\\" + path.replace('/', '\\')
 
     /** Writes the options of the DirectX layers down, and returns where programs find them. */
-    private fun graphicsConfig(): String {
+    private fun graphicsConfig(options: PlayOptions, auto: Set<AutoSetting>): String {
         val lines = options.graphicsConfig(phoneMemory, Runtime.getRuntime().availableProcessors(), auto)
         File(drive, "drive_c/$GRAPHICS_CONFIG").writeText(lines.joinToString("\n", postfix = "\n"))
         return windowsPath(GRAPHICS_CONFIG)
     }
 
     /** Which libraries for graphics and controllers are the app's own ones, and which are Wine's. */
-    private fun layers(): String {
+    private fun layers(auto: Set<AutoSetting>): String {
         val (own, wines) = DIRECTX_LIBRARIES.partition { AutoSetting.OTHER_LAYER !in auto || it.startsWith("d3d12") }
         return (own + GAMEPAD_LIBRARIES).joinToString(",", ";", "=n") + if (wines.isEmpty()) "" else wines.joinToString(",", ";", "=b")
     }

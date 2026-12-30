@@ -164,6 +164,10 @@ data class PlayOptions(
         put("ANDROPC_VOLUME", "$volume")
         put("ANDROPC_SOUND_DELAY", "${soundDelay.milliseconds}")
         if (AutoSetting.DIRECTX in auto) put("RENPY_RENDERER", "angle2")
+        // Turnip's own names for its ways to reach all of a large buffer. It uses them by itself for the few games that its
+        // makers know of. Every other game would pay for them with slower shaders, so they are only for those that need them.
+        if (AutoSetting.LARGE_LISTS in auto) put("tu_enable_texel_buffer_emulation", "true")
+        if (AutoSetting.LARGE_BUFFERS in auto) put("tu_enable_ssbo_emulation", "true")
         putAll(readExtra(extra))
     }
 
@@ -198,7 +202,9 @@ data class PlayOptions(
         // quarters of it, take as much, and the phone would spend its time moving memory to storage.
         // Older games cannot reach more than 4 GB in all, so they keep what they were measured with.
         add("d3d9.maxAvailableMemory = ${if (videoMemory > 0) videoMemory else MOST_VIDEO_MEMORY}")
-        add("dxgi.maxDeviceMemory = ${if (videoMemory > 0) videoMemory else videoMemoryOn(phoneMemory)}")
+        val told = videoMemoryOn(phoneMemory)
+        val usual = if (AutoSetting.LEAST_MEMORY in auto) told / 2 else if (AutoSetting.LESS_MEMORY in auto) told * 2 / 3 else told
+        add("dxgi.maxDeviceMemory = ${if (videoMemory > 0) videoMemory else usual}")
         // Our own, see engine/native/dxvk.patch.
         textureLimit(auto, phoneMemory)?.let { add("d3d11.maxTextureSize = $it") }
         if (card != GraphicsCard.AUTOMATIC) {

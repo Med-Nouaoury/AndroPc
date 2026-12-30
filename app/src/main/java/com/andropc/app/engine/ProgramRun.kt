@@ -1,6 +1,8 @@
 package com.andropc.app.engine
 
+import com.andropc.app.play.Complaints
 import com.andropc.app.play.GraphicsMemory
+import com.andropc.app.play.LargeBuffers
 import com.andropc.app.play.SleepingMemory
 import java.io.File
 import java.io.FileInputStream
@@ -19,7 +21,7 @@ class ProgramLog(private val half: Int = 32 * 1024) {
 
     @Synchronized
     fun add(line: String) {
-        if (line.contains(OWN_LIBRARY)) return
+        if (isNoise(line)) return
         if (end.isEmpty() && start.length + line.length < half) {
             start.append(line).append('\n')
             return
@@ -39,9 +41,11 @@ class ProgramLog(private val half: Int = 32 * 1024) {
         end.forEach { append(it).append('\n') }
     }
 
-    private companion object {
+    companion object {
+        private val OWN_LIBRARY = Regex(""":loaddll:.* at [0-9A-Fa-f]{16}: builtin""")
+
         /** Wine loaded one of its own 64-bit libraries. There are hundreds, and they say little about a game. */
-        val OWN_LIBRARY = Regex(""":loaddll:.* at [0-9A-Fa-f]{16}: builtin""")
+        fun isNoise(line: String) = line.contains(":loaddll:") && line.contains(OWN_LIBRARY)
     }
 }
 
@@ -115,6 +119,8 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
          *
          * On Android, Java stops listening as soon as the first program ends, and what the other one prints is
          * lost. [pipe] avoids that: a named pipe that this function reads by itself.
+         *
+         * [kept] gets every line at once, and is closed at the end.
          */
         @Throws(IOException::class)
         fun start(
@@ -123,6 +129,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
             environment: Map<String, String>,
             timeoutSeconds: Long,
             pipe: File? = null,
+            kept: KeptLog? = null,
             othersRun: () -> Boolean = { false },
         ): ProgramRun {
             val builder = ProcessBuilder(command).directory(folder).redirectErrorStream(true)
@@ -149,6 +156,9 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
                         output.add(it)
                         GraphicsMemory.read(it)
                         SleepingMemory.read(it)
+                        LargeBuffers.read(it)
+                        Complaints.read(it)
+                        kept?.add(it)
                         whole?.appendLine(it)
                     }
                 } catch (_: IOException) {
@@ -163,6 +173,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
             keeper?.close()
             // Helpers the program left running may keep the stream open, so do not wait for its end.
             reader.join(1_000)
+            kept?.close()
             return ProgramRun(if (finished) process.exitValue() else null, milliseconds, output.toString())
         }
     }

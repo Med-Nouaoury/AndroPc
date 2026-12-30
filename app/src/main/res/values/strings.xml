@@ -148,6 +148,8 @@
     <string name="auto_sizes">A short list of picture sizes in the game\'s own settings, so that it finds the right one again.</string>
     <string name="auto_careful">The slower, safer translation, because the game crashed without it.</string>
     <string name="auto_textures">Large textures without their finest size, because Android closed the game when memory ran out. Only things very close to you look a little softer.</string>
+    <string name="auto_memory">Less graphics memory for this game, because Android closed it when memory ran out. Some textures may look softer.</string>
+    <string name="auto_buffers">A slower way to reach very large parts of this game, because this phone\'s graphics chip cannot reach them in its usual way. Without it, objects would be missing.</string>
     <string name="graphics_memory">Memory</string>
     <string name="textures">Size of textures</string>
     <string name="textures_about">Smaller ones leave more memory for the game, so that Android does not close it. For 64-bit games up to DirectX 11.</string>

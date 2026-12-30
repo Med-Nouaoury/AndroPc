@@ -1,0 +1,60 @@
+package com.andropc.app
+
+import com.andropc.app.play.AutoSetting
+import com.andropc.app.play.Complaints
+import com.andropc.app.play.LargeBuffers
+import com.andropc.app.play.PlayOptions
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GameNotesTest {
+    /** Lines from recorded logs, and the one of engine/native/vkd3d.patch. */
+    @Test
+    fun keepsWhatMattersOnceAndWithoutNames() {
+        Complaints.forget()
+        val lines = listOf(
+            "208025.605:0420:0424:info:vkd3d-proton:vkd3d_bindless_state_add_binding: Device supports VK_EXT_descriptor_buffer!",
+            "208025.605:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, this chip reaches 128 MB.",
+            "208026.605:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, this chip reaches 128 MB.",
+            "info:  DXVK: v3.2.1",
+            "err:   DxvkMemoryAllocator: Memory allocation failed",
+            "err:   Failed to open C:\\users\\player\\My Games\\state.bin",
+            "175323.710:0214:0218:err:ole:com_get_class_object class not registered",
+            "175323.710:0214:0218:err:virtual:allocate_virtual_memory out of memory for allocation, base 0x7ffff0000000 size 00100000",
+            "wine: Unhandled page fault on read access to 0000000000000000 at address 0x14001234 (thread 0218), starting debugger...",
+        )
+        lines.forEach(Complaints::read)
+        val said = Complaints.take()
+        assertEquals(
+            listOf(
+                "err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, this chip reaches 128 MB.",
+                "err: DxvkMemoryAllocator: Memory allocation failed",
+                "err: Failed to open (file)",
+                "err:virtual:allocate_virtual_memory out of memory for allocation, base (address) size 00100000",
+                "wine: Unhandled page fault on read access to 0000000000000000 at address (address) (thread 0218), starting debugger...",
+            ),
+            said,
+        )
+        assertEquals(emptyList<String>(), Complaints.take())
+        repeat(500) { Complaints.read("err:   number $it " + "x".repeat(400)) }
+        val many = Complaints.take()
+        assertTrue("${many.size}", many.size == 95 && many.all { it.length <= 160 })
+        Complaints.forget()
+    }
+
+    @Test
+    fun knowsWhichBuffersAreTooLarge() {
+        LargeBuffers.forget()
+        LargeBuffers.read("info:vkd3d-proton: something else")
+        assertEquals(emptySet<AutoSetting>(), LargeBuffers.needs)
+        LargeBuffers.read("1.2:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: typed, 700 MB, this chip reaches 128 million elements.")
+        assertEquals(setOf(AutoSetting.LARGE_LISTS), LargeBuffers.needs)
+        LargeBuffers.read("1.2:0420:0424:err:vkd3d-proton:playcrest_check_buffer_view: Playcrest buffers: raw, 256 MB, this chip reaches 128 MB.")
+        assertEquals(setOf(AutoSetting.LARGE_LISTS, AutoSetting.LARGE_BUFFERS), LargeBuffers.needs)
+        val given = PlayOptions().environment(LargeBuffers.needs) - PlayOptions().environment().keys
+        assertEquals(mapOf("tu_enable_texel_buffer_emulation" to "true", "tu_enable_ssbo_emulation" to "true"), given)
+        LargeBuffers.forget()
+        assertEquals(emptySet<AutoSetting>(), LargeBuffers.needs)
+    }
+}

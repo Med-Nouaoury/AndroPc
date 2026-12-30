@@ -63,13 +63,11 @@ object Recovery {
     /**
      * What a game needs from now on, after Android closed it during play because memory ran out. Android can move most of a
      * game out of memory for a while, but nothing that the graphics chip uses, and textures are the largest part of that.
+     * [ways] are those of [AutoSetting.savingMemory].
      */
-    fun afterClosing(learned: Set<AutoSetting>): Set<AutoSetting> =
-        if (AutoSetting.SMALLER_TEXTURES in learned || AutoSetting.SMALLEST_TEXTURES in learned) {
-            learned - AutoSetting.SMALLER_TEXTURES + AutoSetting.SMALLEST_TEXTURES
-        } else {
-            learned + AutoSetting.SMALLER_TEXTURES
-        }
+    fun afterClosing(learned: Set<AutoSetting>, ways: List<Pair<AutoSetting, AutoSetting>>): Set<AutoSetting> = ways.fold(learned) { now, (first, second) ->
+        if (first in now || second in now) now - first + second else now + first
+    }
 
     private const val MEASURED_SECONDS = 90
 
@@ -95,11 +93,11 @@ class LearnedStore(context: Context) {
     fun forget(gameId: String) = store.edit().remove(gameId).apply()
 
     /** Android closed the game at this [time] because memory ran out. Each time counts once, however often the app asks. */
-    fun closed(gameId: String, time: Long) {
+    fun closed(gameId: String, time: Long, ways: List<Pair<AutoSetting, AutoSetting>>) {
         val key = "$gameId closed"
         if (time <= store.getLong(key, 0)) return
         store.edit().putLong(key, time).apply()
-        save(gameId, Recovery.afterClosing(of(gameId)))
+        save(gameId, Recovery.afterClosing(of(gameId), ways))
     }
 
     companion object {

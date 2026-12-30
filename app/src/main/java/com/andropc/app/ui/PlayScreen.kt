@@ -118,7 +118,7 @@ fun PlayScreen(
             numbers = now
             frames = Screen.frames()
             // The pictures of ordinary windows say nothing about the game.
-            if (frames > before && state !is PlayState.MakingWindows && !windows) model.count(now)
+            if (frames > before && state !is PlayState.MakingWindows && !windows) model.count(now) else if (frames == before) model.wait(now)
         }
     }
 

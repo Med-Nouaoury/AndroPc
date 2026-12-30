@@ -57,6 +57,14 @@ enum class AutoSetting(val steps: Int = 0) {
     SMALLER_TEXTURES,
     SMALLEST_TEXTURES,
 
+    /** The same for games that use DirectX 12, where our layer cannot leave out parts of textures: they are told of less graphics memory, see [PlayOptions.graphicsConfig]. */
+    LESS_MEMORY,
+    LEAST_MEMORY,
+
+    /** The game uses buffers that the chip cannot reach in its usual way, see [LargeBuffers]: typed ones, and all others. */
+    LARGE_LISTS,
+    LARGE_BUFFERS,
+
     /** Only after a crash: the ready-made graphics driver, see [PlayOptions.olderDriver]. It costs memory, but no speed. See [Recovery]. */
     OTHER_DRIVER,
 
@@ -79,8 +87,9 @@ enum class AutoSetting(val steps: Int = 0) {
         HEAVY_GAME, SMALL_CHIP, FEWER_PIXELS, FEWEST_PIXELS, MORE_PIXELS, MOST_PIXELS -> options.rows == 0
         STEADY, LIGHTER, LIGHTEST, FULL_SHADING -> options.steady
         SMALLER_TEXTURES, SMALLEST_TEXTURES -> options.largestTexture == 0
+        LESS_MEMORY, LEAST_MEMORY -> options.videoMemory == 0
         OTHER_DRIVER -> !options.olderDriver
-        FEW_SIZES, OTHER_TRANSLATOR, OTHER_LAYER -> true
+        FEW_SIZES, LARGE_LISTS, LARGE_BUFFERS, OTHER_TRANSLATOR, OTHER_LAYER -> true
     }
 
     companion object {
@@ -96,11 +105,18 @@ enum class AutoSetting(val steps: Int = 0) {
         private val corrected = learnedPictures + setOf(STEADY, LIGHTER, LIGHTEST)
 
         /** Those that outlive an update of the app. Nobody should lose a fight again to find out about the phone's memory. */
-        val lasting = corrected + setOf(SMALLER_TEXTURES, SMALLEST_TEXTURES)
+        val lasting = corrected + setOf(SMALLER_TEXTURES, SMALLEST_TEXTURES, LESS_MEMORY, LEAST_MEMORY, LARGE_LISTS, LARGE_BUFFERS)
 
-        /** Whether our DirectX layer can leave out parts of this game's textures. It is the one for 64-bit games up to DirectX 11. */
-        fun canShrinkTextures(scan: GameScan) =
-            scan.arch == CpuArch.X86_64 && (scan.apis.isEmpty() || GraphicsApi.D3D11 in scan.apis || GraphicsApi.D3D10 in scan.apis)
+        /**
+         * What can make this game take less memory, each as a first and a second step. Our DirectX layer for 64-bit games up
+         * to DirectX 11 can leave out parts of textures. With DirectX 12 a game puts textures into memory by itself, and only
+         * decides by what it is told. A game with both may use either.
+         */
+        fun savingMemory(scan: GameScan): List<Pair<AutoSetting, AutoSetting>> = buildList {
+            if (scan.arch != CpuArch.X86_64) return@buildList
+            if (scan.apis.isEmpty() || GraphicsApi.D3D11 in scan.apis || GraphicsApi.D3D10 in scan.apis) add(SMALLER_TEXTURES to SMALLEST_TEXTURES)
+            if (GraphicsApi.D3D12 in scan.apis) add(LESS_MEMORY to LEAST_MEMORY)
+        }
 
         /** Files of this size, in bytes, are mostly pictures and models in a detail that costs the graphics chip time. */
         private const val HEAVY_BYTES = 20_000_000_000

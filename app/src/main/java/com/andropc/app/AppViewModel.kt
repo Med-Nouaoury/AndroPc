@@ -105,8 +105,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** When Android closes a game, it closes the app with it. So the app finds out at its next start. */
-    private fun learnFromClosing(games: List<Game>) = games.filter { AutoSetting.canShrinkTextures(it.scan) }.forEach { game ->
-        SessionReport.closedForMemory(getApplication(), game.id)?.let { learnedStore.closed(game.id, it) }
+    private fun learnFromClosing(games: List<Game>) = games.forEach { game ->
+        val ways = AutoSetting.savingMemory(game.scan)
+        if (ways.isNotEmpty()) SessionReport.closedForMemory(getApplication(), game.id)?.let { learnedStore.closed(game.id, it, ways) }
     }
 
     /** For games from before 0.8.0, which did not count them. */

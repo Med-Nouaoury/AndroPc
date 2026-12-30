@@ -34,6 +34,7 @@ import com.andropc.app.plan.LibraryCheck
 import com.andropc.app.plan.Redistributable
 import com.andropc.app.ui.PlayScreen
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -193,6 +194,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         gameId = game
         GraphicsMemory.forget()
         SleepingMemory.forget()
+        Complaints.forget()
+        LargeBuffers.forget()
         this.auto = auto
         val options = store.forGame(game, auto)
         mutableOptions.value = if (setup) options.forSetup() else options
@@ -220,6 +223,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             }
             Log.i("AndroPC", "ended: ${end.passed}\n${end.log}")
             saveTime()
+            recorder.finish(gameId, if (state.value is PlayState.Stopping) "by the player" else "${end.findings?.problem ?: "without a known reason"}")
             mutableState.value = end
         }
     }
@@ -236,10 +240,13 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             conductor = Conductor(if (options.value.steady) attempt.auto else emptySet(), options.value.shading) { Log.i("AndroPC", "conductor: $it") }
             val started = attempt
             learn = { if (speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS) learn(started) }
+            val restarts = AtomicBoolean()
+            val watching = watchBuffers(started, secondsBefore, restarts)
             val end = try {
                 conduct(conductor)
                 windows.play(folder, program, attempt.libraries, show)
             } finally {
+                watching.cancel()
                 synchronized(conductor) {
                     conducting?.cancel()
                     Live.orders = Orders()
@@ -249,12 +256,13 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             learn()
             learn = {}
             val works = speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS
-            if (works || state.value is PlayState.Stopping) return result
+            if ((works && !restarts.get()) || state.value is PlayState.Stopping) return result
             val crashed = (end.findings?.problem as? Problem.Crash)?.let { it.program ?: program.substringAfterLast('/') }
             // The game may have been started by a small program of another kind.
             val is64Bit = crashed != null && folder.walkTopDown().maxDepth(4).find { it.name.equals(crashed, ignoreCase = true) }
                 ?.let(LibraryCheck::read)?.arch == CpuArch.X86_64
-            val next = Recovery.next(end.findings?.problem, attempt, options.value, is64Bit) { names ->
+            val needs = LargeBuffers.needs - attempt.auto
+            val next = if (needs.isNotEmpty()) attempt.copy(auto = attempt.auto + needs) else Recovery.next(end.findings?.problem, attempt, options.value, is64Bit) { names ->
                 val arch = LibraryCheck.read(File(folder, program))?.arch
                 arch != null && Redistributable.find(folder, names, arch).isNotEmpty()
             }
@@ -263,7 +271,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 if (end.findings?.problem != null) gameId?.let(learned::forget)
                 return result
             }
-            earlier.append(end.log).append("== it ended too early: ${end.findings?.problem}. Next try: $next\n")
+            earlier.append(end.log).append("== it ended too early: ${end.findings?.problem ?: needs}. Next try: $next\n")
             attempt = next
             windows = Windows(getApplication(), options.value, auto + attempt.auto)
             // From here on, [stop] reaches the new one.
@@ -281,7 +289,23 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         val picture = Recovery.pictureAfter(speed, options.value, auto, before, conductor)
         // What was found out with one size of the picture says little about another.
         val conducted = if (picture == before) conductor.learned else emptySet()
-        gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures - AutoSetting.conducted + setOfNotNull(picture) + conducted) }
+        gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures - AutoSetting.conducted + setOfNotNull(picture) + conducted + LargeBuffers.needs) }
+    }
+
+    /**
+     * Starts the game again as soon as it uses a buffer that is too large for the chip's usual way, because parts of its
+     * pictures would be missing. Games do that while they start. One that is already being played goes on, and only its next
+     * start is another.
+     */
+    private fun watchBuffers(attempt: Attempt, secondsBefore: Int, restarts: AtomicBoolean) = viewModelScope.launch(Dispatchers.IO) {
+        while (speed.seconds - secondsBefore < Recovery.WORKS_SECONDS) {
+            val needs = LargeBuffers.needs - attempt.auto
+            if (needs.isNotEmpty()) {
+                restarts.set(true)
+                return@launch windows.stopForRestart("it needs $needs")
+            }
+            delay(500)
+        }
     }
 
     private var conducting: Job? = null
@@ -319,6 +343,13 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         store.saveFor(gameId, options, auto)
     }
 
+    /** Called once every second until the game shows its first picture. */
+    fun wait(numbers: Numbers) {
+        if (state.value !is PlayState.Starting || recorder.driver.isEmpty()) return
+        recorder.waiting(numbers)
+        gameId?.let { viewModelScope.launch(Dispatchers.IO) { recorder.save(it) } }
+    }
+
     /** Called once every second while the game shows pictures. */
     fun count(numbers: Numbers) {
         speed.add(numbers.pictures, numbers.gpu)
@@ -345,7 +376,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
     /** Lets the player send how this session went. Null when there is nothing to tell. */
     fun sharing(title: String?): ((Context) -> Unit)? {
         val id = gameId ?: return null
-        if (title == null || speed.seconds == 0) return null
+        if (title == null || !recorder.written) return null
         return { SessionReport.share(it, id, title) }
     }
 

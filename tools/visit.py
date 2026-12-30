@@ -97,7 +97,11 @@ FACTS = {
     "learned.xml": f"run-as {APP} cat shared_prefs/learned.xml",
     # Which graphics driver the app chose after its test, and how our own programs crashed.
     "driver.txt": f"run-as {APP} cat files/windows/playcrest-driver",
-    "crashes.txt": f"logcat -d -b crash -v time --uid=$(pm list packages -U {APP} | sed -n 's/.*uid://p' | head -1) | tail -n 700",
+    # The first line shows that the phone was asked at all: up to 0.9.3 this held only an error, because a phone with a second
+    # user (Samsung's Secure Folder) does not list packages to a computer.
+    "crashes.txt": f"u=$(run-as {APP} id -u); case $u in ''|*[!0-9]*) ;; *) echo \"crashes of user $u:\"; logcat -d -b crash -v time --uid=$u -t 700;; esac",
+    # What the last two games printed, also when Android closed them (KeptLog.kt).
+    "games.txt": f"run-as {APP} sh -c 'cat files/logs/earlier-*.txt; echo; echo ==== the last game; cat files/logs/last-*.txt'",
     "phone.txt": "getprop ro.build.version.release; cat /proc/meminfo; df /data; dumpsys battery; dumpsys thermalservice;"
                  " for f in gpu_available_frequencies thermal_pwrlevel num_pwrlevels gpuclk; do echo $f; cat /sys/class/kgsl/kgsl-3d0/$f; done",
     # How full the graphics driver's own store of prepared shaders is (it forgets some when it is full), and for which games.

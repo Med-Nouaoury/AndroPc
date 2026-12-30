@@ -80,4 +80,24 @@ class SessionReportTest {
         assertFalse("it crashed", SleepingMemory.works(ProgramRun(5, 5000, moved)))
         assertFalse("it hung", SleepingMemory.works(ProgramRun(null, 40000, moved)))
     }
+
+    /** What happens before the first picture, or without any, and what the log complained about. */
+    @Test
+    fun tellsAboutAGameThatShowedNothing() {
+        val waiting = (1..9).map { "# no picture yet after ${it * 10} s: processor 63% own ${it * 100}" }
+        val messages = (1..40).map { "# message after $it s: err: number $it" }
+        val report = sessionTable(listOf("# a", names) + waiting + messages).lines()
+        assertEquals("a", report.first())
+        assertEquals("nothing recorded", report.last())
+        assertEquals(listOf(10, 70, 80, 90), report.filter { it.startsWith("no picture yet") }.map { it.substringAfter("after ").substringBefore(' ').toInt() })
+        assertEquals((1..6) + (23..40), report.filter { it.startsWith("message") }.map { it.substringAfterLast(' ').toInt() })
+    }
+
+    @Test
+    fun countsTheTimeWithoutPictures() {
+        // One second is missing now and then because the clock runs on. Longer gaps are real.
+        val seconds = (0..30) + (32..60) + (71..80) + (84..90)
+        val report = sessionTable(listOf(names) + seconds.map { "$it,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10,2900,900,512" })
+        assertTrue(report, report.contains("\nno picture in 13 s more, the longest time 10 s\n"))
+    }
 }

@@ -53,13 +53,13 @@ class ConductorTest {
         /** Of every second: its pictures, how busy the chip was, and what was ordered. */
         val seconds = mutableListOf<Triple<Int, Int, Orders>>()
 
-        fun play(length: Int, conducted: Boolean = true) = apply {
+        fun play(length: Int, conducted: Boolean = true, tells: Boolean = true) = apply {
             repeat(length) {
                 var shown = 0
                 var busy = 0
                 repeat(4) {
                     val (pictures, chip) = phone.run(0.25, if (conducted) conductor.orders else Orders())
-                    conductor.step(0.25, pictures, chip, canShade = true)
+                    conductor.step(0.25, pictures, if (tells) chip else null, canShade = true)
                     shown += pictures
                     busy += chip
                 }
@@ -106,6 +106,25 @@ class ConductorTest {
         assertEquals(40, after(60, 446))
         assertEquals(30, after(600, null))
         assertEquals(30, after(600, 637))
+    }
+
+    /** Not every phone tells how busy its graphics chip is. A heavy scene must not hold the whole game back there, today and every day after. */
+    @Test
+    fun triesAgainWhereThePhoneTellsNothing() {
+        val light = (1L..20).map { Session(Phone(7.0, seed = it), Conductor(setOf(AutoSetting.STEADY))).play(600, tells = false) }
+        assertTrue("${light.map { it.conductor.hold }}", light.all { it.conductor.hold == 0 })
+        // Too much for this phone. The tries become rare, and cost about nothing compared with a phone that tells.
+        for (work in listOf(20.0, 25.0)) {
+            val (told, untold) = listOf(true, false).map { tells -> (1L..20).map { Session(Phone(work, seed = it), Conductor()).play(1800, tells = tells) } }
+            val (known, unknown) = listOf(told, untold).map { all -> all.map { it.slow() }.average() }
+            println("work $work: slow %.0f%% with a known load, %.0f%% with an unknown one, changes ${untold.map { it.changes }}".format(known * 100, unknown * 100))
+            assertTrue("$known $unknown", unknown < known + 0.03)
+            assertTrue("${untold.map { it.changes }}", untold.all { it.changes <= 14 })
+        }
+        // The processor holds this one back. Nothing that is done for the chip may make it slower for long.
+        val slowed = (1L..20).map { Session(Phone(5.0, seed = it, processor = 36.0), Conductor()).play(900, tells = false) }
+        println("unknown load, processor at 36: ${slowed.map { s -> s.seconds.map { it.first }.average().toInt() }} pictures")
+        assertTrue(slowed.all { it.conductor.learned.none { learned -> learned == AutoSetting.LIGHTER || learned == AutoSetting.LIGHTEST } })
     }
 
     /** What the user of a heavy game gets out of it in the first ten minutes, compared with a phone that is left to itself. */

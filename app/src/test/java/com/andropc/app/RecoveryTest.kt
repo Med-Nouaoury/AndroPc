@@ -129,11 +129,16 @@ class RecoveryTest {
     /** An update of the app does not make the game run out of memory again to learn it. */
     @Test
     fun takesLessMemoryEachTimeAndroidClosesTheGame() {
-        val once = Recovery.afterClosing(setOf(AutoSetting.STEADY))
+        val ways = listOf(AutoSetting.SMALLER_TEXTURES to AutoSetting.SMALLEST_TEXTURES)
+        val once = Recovery.afterClosing(setOf(AutoSetting.STEADY), ways)
         assertEquals(setOf(AutoSetting.STEADY, AutoSetting.SMALLER_TEXTURES), once)
-        val twice = Recovery.afterClosing(once)
+        val twice = Recovery.afterClosing(once, ways)
         assertEquals(setOf(AutoSetting.STEADY, AutoSetting.SMALLEST_TEXTURES), twice)
-        assertEquals(twice, Recovery.afterClosing(twice))
+        assertEquals(twice, Recovery.afterClosing(twice, ways))
         assertEquals(setOf(AutoSetting.SMALLER_TEXTURES), LearnedStore.read("23 CAREFUL SMALLER_TEXTURES", "24"))
+        val both = ways + (AutoSetting.LESS_MEMORY to AutoSetting.LEAST_MEMORY)
+        assertEquals(setOf(AutoSetting.SMALLEST_TEXTURES, AutoSetting.LESS_MEMORY), Recovery.afterClosing(setOf(AutoSetting.SMALLER_TEXTURES), both))
+        val lasting = "35 LESS_MEMORY LEAST_MEMORY LARGE_LISTS LARGE_BUFFERS"
+        assertEquals(4, LearnedStore.read(lasting, "36").size)
     }
 }

@@ -41,6 +41,9 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
     private var chipTime = 0.0
     private var workTime = 0.0
 
+    /** How much of [seconds] the phone told how busy the chip was. */
+    private var known = 0.0
+
     /** The clock in MHz that the chip can keep up while it has no pause: from the last such second, or the fastest so far. */
     private var fullClock = 0
     private var hadNoPause = false
@@ -68,7 +71,8 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
 
     /**
      * Called several times in a second, with the time since the last call in [elapsed], the [shown] pictures of the game in it, and
-     * how busy the graphics chip was in percent and its [clock] in MHz, or null when the phone does not tell.
+     * how busy the graphics chip was in percent and its [clock] in MHz, or null when the phone does not tell. A game that is too
+     * slow then counts as one that waits for its chip, as heavy games do. Whether there is time left can only be tried.
      */
     fun step(elapsed: Double, shown: Int, chip: Int?, canShade: Boolean, clock: Int? = null): Orders {
         trial?.let { now ->
@@ -81,9 +85,11 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
         pictures += shown
         chipTime += elapsed * (chip ?: 100)
         workTime += elapsed * workOf(chip ?: 100, clock)
+        if (chip != null) known += elapsed
         if (seconds >= 1) {
-            if (pictures > 0) judge((pictures / seconds + 0.5).toInt(), chipTime / seconds, workTime / seconds, canShade)
+            if (pictures > 0) judge((pictures / seconds + 0.5).toInt(), chipTime / seconds, (workTime / seconds).takeIf { known >= seconds / 2 }, canShade)
             seconds = 0.0
+            known = 0.0
             pictures = 0
             chipTime = 0.0
             workTime = 0.0
@@ -104,7 +110,8 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
         return if (fullClock == 0) busy.toDouble() else busy * minOf(1.0, clock.toDouble() / fullClock)
     }
 
-    private fun judge(speed: Int, busy: Double, work: Double, canShade: Boolean) {
+    /** [work] as in [workOf], or null when nothing is known about it. */
+    private fun judge(speed: Int, busy: Double, work: Double?, canShade: Boolean) {
         fun below(goal: Int) = busy >= SessionSpeed.BUSY && speed < goal - SessionSpeed.UNEVEN
         // Held at GOOD, a game that comes close to it is better off than at STEADY.
         val slow = below(if (hold == 0) GOOD else STEADY)
@@ -114,7 +121,10 @@ class Conductor(learned: Set<AutoSetting> = emptySet(), private val least: Shadi
         if (recent.size >= ENOUGH && recent.count { it.slow } >= recent.size / 4.0) return worsen(recent.map { it.speed }.average(), canShade)
         if (recent.size == WINDOW) recent.removeFirst()
         val calmAt = if (shading > least) CALM else if (hold == STEADY) CALM_FOR_GOOD else CALM_FOR_ALL
-        calm = if (slow) 0 else if (work < calmAt) calm + 1 else maxOf(calm - 1, 0)
+        // Without knowing, a game that keeps the speed it is held at gets the next one for a try. If that is too much, [patience]
+        // makes the time until the next try longer and longer.
+        val timeLeft = if (work == null) hold == 0 || speed >= hold - SessionSpeed.UNEVEN else work < calmAt
+        calm = if (slow) 0 else if (timeLeft) calm + 1 else maxOf(calm - 1, 0)
         if (calm >= patience && eased) relax()
     }
 

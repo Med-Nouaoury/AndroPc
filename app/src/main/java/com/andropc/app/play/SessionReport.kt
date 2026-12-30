@@ -73,7 +73,7 @@ internal fun sessionTable(lines: List<String>): String {
     val table = lines.filterNot { it.startsWith("#") || it.isBlank() }
     val names = table.firstOrNull()?.split(',').orEmpty()
     val rows = table.drop(1).map { line -> names.zip(line.split(',').map(String::toDoubleOrNull)).toMap() }.filter { it["second"] != null && it["pictures"] != null }
-    if (rows.isEmpty()) return (about + "nothing recorded").joinToString("\n")
+    if (rows.isEmpty()) return (notes(about) + "nothing recorded").joinToString("\n")
 
     fun shown(value: Double?) = value?.let { "%.0f".format(Locale.ROOT, it) } ?: "-"
     fun List<Map<String, Double?>>.all(name: String) = mapNotNull { it[name] }
@@ -82,11 +82,12 @@ internal fun sessionTable(lines: List<String>): String {
 
     val step = (rows.last()["second"]!!.toInt() / 60 / MOST_ROWS + 1) * 60
     val out = StringBuilder()
-    // These are written every half minute. Their start and their end tell enough.
-    val (graphics, others) = about.partition { it.startsWith("graphics memory") }
-    val (sleeping, rest) = others.partition { it.startsWith("sleeping memory") }
-    (rest + listOf(graphics, sleeping).flatMap { it.take(1) + it.drop(1).takeLast(3) }).forEach { out.append(it).append('\n') }
+    notes(about).forEach { out.append(it).append('\n') }
     out.append("${rows.size} s of play, ${shown(rows.all("pictures").mean())} pictures, ${shown(rows.slow())}% of it below ${SessionSpeed.ALMOST_STEADY}, ${shown(rows.slow(SessionSpeed.ALMOST_GOOD))}% below ${SessionSpeed.ALMOST_GOOD}\n")
+    // Seconds without any picture have no row: the game stood still, or the player was in the menu or in another app. A single
+    // one says nothing, because rows are a little more than a second apart.
+    val still = rows.zipWithNext { a, b -> (b["second"]!! - a["second"]!!).toInt() - 1 }.filter { it > 1 }
+    if (still.isNotEmpty()) out.append("no picture in ${still.sum()} s more, the longest time ${still.max()} s\n")
     out.append("min pictures lowest slow% cpu chip mhz heat battery watts limit shading free swap graphics fetched own packed reserved\n")
     rows.groupBy { it["second"]!!.toInt() / step }.forEach { (part, some) ->
         val pictures = some.all("pictures")
@@ -105,6 +106,16 @@ internal fun sessionTable(lines: List<String>): String {
         out.append(listOf("pictures", "free", "swap", "graphics", "fetched", "own", "packed").joinToString(" ", "${shown(row["second"])}: ") { shown(row[it]) }).append('\n')
     }
     return out.toString().trimEnd()
+}
+
+/** Some of these come again and again. Their start and their end tell enough. */
+private fun notes(about: List<String>): List<String> {
+    val kinds = listOf("no picture yet" to 1, "message" to 6, "graphics memory" to 1, "sleeping memory" to 1)
+    val rest = about.filterNot { line -> kinds.any { (name, _) -> line.startsWith(name) } }
+    return rest + kinds.flatMap { (name, first) ->
+        val all = about.filter { it.startsWith(name) }
+        all.take(first) + all.drop(first).takeLast(3 * first)
+    }
 }
 
 private const val MOST_ROWS = 25

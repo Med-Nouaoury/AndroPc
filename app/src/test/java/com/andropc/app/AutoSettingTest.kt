@@ -28,6 +28,17 @@ class AutoSettingTest {
     }
 
     @Test
+    fun knowsWhatCanSaveMemory() {
+        fun ways(vararg apis: GraphicsApi, arch: CpuArch = CpuArch.X86_64) = AutoSetting.savingMemory(scan(null, arch, apis.toSet())).map { it.first }
+        assertEquals(listOf(AutoSetting.SMALLER_TEXTURES), ways())
+        assertEquals(listOf(AutoSetting.SMALLER_TEXTURES), ways(GraphicsApi.D3D11))
+        assertEquals(listOf(AutoSetting.LESS_MEMORY), ways(GraphicsApi.D3D12))
+        assertEquals(listOf(AutoSetting.SMALLER_TEXTURES, AutoSetting.LESS_MEMORY), ways(GraphicsApi.D3D11, GraphicsApi.D3D12))
+        assertEquals(emptyList<AutoSetting>(), ways(GraphicsApi.VULKAN))
+        assertEquals(emptyList<AutoSetting>(), ways(GraphicsApi.D3D11, arch = CpuArch.X86))
+    }
+
+    @Test
     fun suitsThePictureToThePhone() {
         fun rows(name: String, bytes: Long? = null): Int {
             val gpu = GpuInfo.parse("name=$name\nvendor=20803\ntype=1\napi=1.3.128\ndriver=Qualcomm\nbc=1\ngeometry=1\nclipDistance=1\ntransformFeedback=1\nrobustness2=1\n")
