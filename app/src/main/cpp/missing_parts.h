@@ -16,6 +16,9 @@
 #include <vulkan/vulkan_core.h>
 
 #include <algorithm>
+#include <deque>
+#include <initializer_list>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -163,16 +166,70 @@ inline size_t switchesOf(VkStructureType type) {
         KIND(VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT, VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT),
         KIND(VkPhysicalDeviceShaderSubgroupUniformControlFlowFeaturesKHR, SHADER_SUBGROUP_UNIFORM_CONTROL_FLOW_FEATURES_KHR),
         KIND(VkPhysicalDeviceFragmentShadingRateFeaturesKHR, FRAGMENT_SHADING_RATE_FEATURES_KHR),
+        KIND(VkPhysicalDeviceInlineUniformBlockFeatures, INLINE_UNIFORM_BLOCK_FEATURES),
+        KIND(VkPhysicalDeviceSubgroupSizeControlFeatures, SUBGROUP_SIZE_CONTROL_FEATURES),
     };
 #undef KIND
     for (auto& one : all) if (one.first == type) return one.second;
     return 0;
 }
 
+// The switches of Vulkan 1.3 one by one, as they were before that version collected them. Qualcomm's driver 512.762 refuses some
+// requests with the collection although it has everything in it, see github.com/KhronosGroup/Vulkan-ValidationLayers/issues/13564.
+class Apart {
+public:
+    explicit Apart(const VkPhysicalDeviceVulkan13Features& all) {
+#define ONE(name, type, ...) add(name##_, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_##type##_FEATURES, {__VA_ARGS__})
+        ONE(robust, IMAGE_ROBUSTNESS, all.robustImageAccess);
+        ONE(block, INLINE_UNIFORM_BLOCK, all.inlineUniformBlock, all.descriptorBindingInlineUniformBlockUpdateAfterBind);
+        ONE(cache, PIPELINE_CREATION_CACHE_CONTROL, all.pipelineCreationCacheControl);
+        ONE(data, PRIVATE_DATA, all.privateData);
+        ONE(demote, SHADER_DEMOTE_TO_HELPER_INVOCATION, all.shaderDemoteToHelperInvocation);
+        ONE(terminate, SHADER_TERMINATE_INVOCATION, all.shaderTerminateInvocation);
+        ONE(subgroups, SUBGROUP_SIZE_CONTROL, all.subgroupSizeControl, all.computeFullSubgroups);
+        ONE(synchronization, SYNCHRONIZATION_2, all.synchronization2);
+        ONE(astc, TEXTURE_COMPRESSION_ASTC_HDR, all.textureCompressionASTC_HDR);
+        ONE(zero, ZERO_INITIALIZE_WORKGROUP_MEMORY, all.shaderZeroInitializeWorkgroupMemory);
+        ONE(rendering, DYNAMIC_RENDERING, all.dynamicRendering);
+        ONE(dot, SHADER_INTEGER_DOT_PRODUCT, all.shaderIntegerDotProduct);
+        ONE(maintenance, MAINTENANCE_4, all.maintenance4);
+#undef ONE
+    }
+    Apart(const Apart&) = delete;
+    Apart& operator=(const Apart&) = delete;
+
+    // Those with something switched on.
+    std::vector<VkBaseOutStructure*> parts;
+
+private:
+    template <typename T>
+    void add(T& one, VkStructureType type, std::initializer_list<VkBool32> switches) {
+        static_assert(sizeof(T) >= sizeof(VkBaseOutStructure) + sizeof(VkBool32));
+        one = {type};
+        std::copy(switches.begin(), switches.end(), reinterpret_cast<VkBool32*>(reinterpret_cast<VkBaseOutStructure*>(&one) + 1));
+        if (std::count(switches.begin(), switches.end(), VK_TRUE)) parts.push_back(reinterpret_cast<VkBaseOutStructure*>(&one));
+    }
+
+    VkPhysicalDeviceImageRobustnessFeatures robust_;
+    VkPhysicalDeviceInlineUniformBlockFeatures block_;
+    VkPhysicalDevicePipelineCreationCacheControlFeatures cache_;
+    VkPhysicalDevicePrivateDataFeatures data_;
+    VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures demote_;
+    VkPhysicalDeviceShaderTerminateInvocationFeatures terminate_;
+    VkPhysicalDeviceSubgroupSizeControlFeatures subgroups_;
+    VkPhysicalDeviceSynchronization2Features synchronization_;
+    VkPhysicalDeviceTextureCompressionASTCHDRFeatures astc_;
+    VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeatures zero_;
+    VkPhysicalDeviceDynamicRenderingFeatures rendering_;
+    VkPhysicalDeviceShaderIntegerDotProductFeatures dot_;
+    VkPhysicalDeviceMaintenance4Features maintenance_;
+};
+
 // Makes a device for a driver that refused to, although it had said that it can do all that was asked for. It does not tell what
 // it did not like, so each structure and, where one is refused, each of its switches is tried after the other. What remains is
 // the most that it takes. [make] tries to make a device, [end] takes one down again. [told] gets what was left out: the number of
-// the structure's type, and of the switch in it from 0 on. A program does not learn of it, so this is for measuring only.
+// the structure's type, and of the switch in it from 0 on; or "53 in parts", which leaves nothing out. A program does not learn
+// of it, so this is for measuring only.
 template <typename Make, typename End>
 VkResult makeWithLess(const VkDeviceCreateInfo& info, Make make, End end, VkDevice* out, std::string& told) {
     std::vector<VkBaseOutStructure*> chain;
@@ -201,7 +258,8 @@ VkResult makeWithLess(const VkDeviceCreateInfo& info, Make make, End end, VkDevi
         return result == VK_SUCCESS;
     };
     struct alignas(8) Words { VkBool32 word[64 + 4]; };
-    std::vector<Words> copies(chain.size());
+    std::deque<Words> copies;  // which stay where they are
+    std::unique_ptr<Apart> apart;
     if (!works()) told += " everything";
     VkBaseOutStructure* last = nullptr;
     auto add = [&](VkBaseOutStructure* one) {
@@ -216,10 +274,17 @@ VkResult makeWithLess(const VkDeviceCreateInfo& info, Make make, End end, VkDevi
             continue;
         }
         const std::string type = " " + std::to_string(chain[i]->sType);
+        if (chain[i]->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES && !apart) {
+            told += type + " in parts";
+            apart = std::make_unique<Apart>(*reinterpret_cast<VkPhysicalDeviceVulkan13Features*>(chain[i]));
+            add(nullptr);
+            chain.insert(chain.begin() + std::ptrdiff_t(i) + 1, apart->parts.begin(), apart->parts.end());
+            continue;
+        }
         const size_t count = switchesOf(chain[i]->sType), head = sizeof(VkBaseOutStructure) / sizeof(VkBool32);
-        copies[i] = {};
-        memcpy(copies[i].word, chain[i], sizeof(VkBaseOutStructure));
-        auto* copy = reinterpret_cast<VkBaseOutStructure*>(copies[i].word);
+        VkBool32* const word = copies.emplace_back().word;
+        memcpy(word, chain[i], sizeof(VkBaseOutStructure));
+        auto* copy = reinterpret_cast<VkBaseOutStructure*>(word);
         add(copy);
         if (!count || !works()) {
             told += type;
@@ -229,9 +294,9 @@ VkResult makeWithLess(const VkDeviceCreateInfo& info, Make make, End end, VkDevi
         const auto* wanted = reinterpret_cast<const VkBool32*>(chain[i]);
         for (size_t k = head; k < head + count; k++) {
             if (wanted[k] != VK_TRUE) continue;
-            copies[i].word[k] = VK_TRUE;
+            word[k] = VK_TRUE;
             if (works()) continue;
-            copies[i].word[k] = VK_FALSE;
+            word[k] = VK_FALSE;
             told += type + "." + std::to_string(k - head);
         }
         last = copy;

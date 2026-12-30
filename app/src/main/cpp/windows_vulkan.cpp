@@ -8,6 +8,7 @@
 // ANDROPC_LENT  see missing_parts.h
 #define VK_NO_PROTOTYPES
 #include <dlfcn.h>
+#include <malloc.h>
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
@@ -207,7 +208,8 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
     // connection, for the size of the video memory, then crashed and the game waited for it forever.
     VkApplicationInfo about{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     if (info->pApplicationInfo) about = *info->pApplicationInfo;
-    about.apiVersion = std::max(about.apiVersion, VK_API_VERSION_1_1);
+    // Qualcomm's driver may not like two versions in one program, see lent::Apart.
+    about.apiVersion = std::max(about.apiVersion, lent::wanted() ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1);
     changed.pApplicationInfo = &about;
     if (about.pEngineName && !strncmp(about.pEngineName, "vkd3d", 5)) tellsWhenShown = true;
     std::lock_guard<std::mutex> guard(instancesLock);
@@ -300,6 +302,14 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
     changed.enabledExtensionCount = static_cast<uint32_t>(names.size());
     changed.ppEnabledExtensionNames = names.data();
     VkResult result = driver.vkCreateDevice(physical, &changed, allocator, out);
+    if (lent::wanted() && result == VK_ERROR_FEATURE_NOT_PRESENT) {
+        // Its answers may depend on what it did before, or on memory that it did not clear.
+        const VkResult again = driver.vkCreateDevice(physical, &changed, allocator, out);
+        if (again != VK_SUCCESS) mallopt(M_BIONIC_ZERO_INIT, 1);
+        const VkResult cleared = again == VK_SUCCESS ? again : driver.vkCreateDevice(physical, &changed, allocator, out);
+        say("the driver refused, again %d, with cleared memory %d", again, cleared);
+        result = cleared;
+    }
     if (lent::wanted() && result == VK_ERROR_FEATURE_NOT_PRESENT) {
         std::string refused;
         result = lent::makeWithLess(changed, [&](auto& less, VkDevice* made) { return driver.vkCreateDevice(physical, &less, allocator, made); },

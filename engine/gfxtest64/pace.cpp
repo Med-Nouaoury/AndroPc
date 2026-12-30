@@ -597,6 +597,12 @@ int testAlone(IDXGIAdapter1* adapter, const char* without) {
     side->context->Flush();
     while ((result = side->context->GetData(side->whole.Get(), &clock, sizeof(clock), 0)) == S_FALSE) Sleep(1);
     need(result, "time");
+    // On the phone the first three parts were once measured at the slowest of the chip's clocks. It only rises after a while of work.
+    const Part heavy = wanted(TEXTURES) ? TEXTURES : wanted(ROOMS) ? ROOMS : WHOLE;
+    for (const ULONGLONG until = GetTickCount64() + 1500; wanted(heavy) && GetTickCount64() < until;) {
+        for (int i = 0; i < 2; i++) side->work(heavy);
+        finish(side->times[0].Get());
+    }
     for (int part = 0; part < PARTS; part++) {
         if (!wanted(part)) continue;
         // A whole line, because one without an end does not arrive when the driver stops here.

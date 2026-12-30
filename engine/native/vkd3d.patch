@@ -1,3 +1,16 @@
+diff --git a/libs/d3d12core/main.c b/libs/d3d12core/main.c
+index fa299e3..60f6a68 100644
+--- a/libs/d3d12core/main.c
++++ b/libs/d3d12core/main.c
+@@ -724,6 +724,8 @@ static HRESULT STDMETHODCALLTYPE d3d12core_CreateDeviceFromFactory(
+ #endif
+ 
+     hr = vkd3d_create_device(&device_create_info, iid, device);
++    /* Playcrest: some games refuse to start after this and do not say why. */
++    INFO("Playcrest asked: a device of level %#x, %s, result %#x.\n", minimum_feature_level, device ? "to use" : "only whether", (int)hr);
+     vkd3d_instance_decref(instance);
+ 
+ #ifdef _WIN32
 diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
 index 53da50d..7a7a2d8 100644
 --- a/libs/vkd3d/device.c
