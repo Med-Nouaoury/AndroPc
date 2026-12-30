@@ -40,6 +40,10 @@ object LogReader {
     /** Many games catch their own crash and tell the player about it. */
     private val crashWords = Regex("""access.violation|exited unexpectedly|crash|fatal error|unhandled exception|stopped working""", RegexOption.IGNORE_CASE)
 
+    /** The text of a message box that a program opens, if [line] is about one. Wine cuts it after about 300 letters. */
+    fun messageOf(line: String): String? =
+        if (!line.contains("MSGBOX_OnInit")) null else messageBox.find(line)?.let { plain(it.groupValues[1]) }?.takeIf(String::isNotEmpty)
+
     fun read(log: String): LogFindings {
         val programs = mutableMapOf<String, String>()
         val processes = mutableMapOf<String, String>()

@@ -30,7 +30,9 @@ int connectScreen() {
     strcpy(address.sun_path, path);
     int fd = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (fd >= 0 && connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address))) {
-        say("cannot reach the app's screen, error %d", errno);
+        // Some callers try it again and again.
+        static std::atomic<int> told{0};
+        if (int error = errno; told.exchange(error) != error) say("cannot reach the app's screen, error %d", error);
         close(fd);
         return -1;
     }

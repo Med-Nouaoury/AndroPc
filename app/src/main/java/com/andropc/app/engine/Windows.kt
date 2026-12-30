@@ -19,6 +19,7 @@ import com.andropc.app.plan.Redistributable
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Gamepad
 import com.andropc.app.play.Complaints
+import com.andropc.app.play.GameMessage
 import com.andropc.app.play.GraphicsMemory
 import com.andropc.app.play.ChipStops
 import com.andropc.app.play.LargeBuffers
@@ -85,7 +86,8 @@ class Windows(
     private val home = File(context.filesDir, "home")
     private val unix = File(wine, "lib/wine/aarch64-unix")
     private val programs = File(context.applicationInfo.nativeLibraryDir)
-    private val screen = File(temp, "screen")
+    // Not in the cache, which Android empties when the phone is full.
+    private val screen = File(context.filesDir, "screen")
     private val live = File(temp, "live")
 
     /** Runs a small Windows program, for 32 and for 64 bits, that checks its own results. Blocks for up to minutes the first time. */
@@ -348,6 +350,7 @@ class Windows(
                 onProgress(PlayState.Starting)
                 // What the app's own checks have written says nothing about the game.
                 Complaints.forget()
+                GameMessage.forget()
                 LargeBuffers.forget(canHelp = ownDriver() != null)
                 ChipStops.forget()
                 val before = Screen.frames()
@@ -430,6 +433,13 @@ class Windows(
         }
         onProgress(PlayState.MakingWindows)
         libraries.delete()
+        AddedFiles(File(drive, "drive_c/windows"), File(drive, "playcrest-added")) { name ->
+            File(wine, "lib/wine/${if (name.startsWith("system32")) "aarch64" else "i386"}-windows/${name.substringAfter('/')}")
+        }.update(
+            listOf("x64" to "system32", "x86" to "syswow64").flatMapTo(mutableSetOf()) { (bits, folder) ->
+                (context.assets.list("layers/$bits").orEmpty().toList() + GAMEPAD_LIBRARIES.map { "$it.dll" }).map { "$folder/$it" }
+            },
+        )
         for ((bits, folder, gamepad) in listOf(Triple("x64", "system32", "xinput64.dll"), Triple("x86", "syswow64", "xinput.dll"))) {
             val target = File(drive, "drive_c/windows/$folder")
             for (name in context.assets.list("layers/$bits").orEmpty()) context.unpackAsset("layers/$bits/$name", File(target, name))

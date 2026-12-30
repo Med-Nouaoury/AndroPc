@@ -8,6 +8,7 @@
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <deque>
@@ -212,6 +213,7 @@ private:
         std::unique_ptr<side::PixelPictures> pictures;
         std::unique_lock<std::mutex> guard(lock_);
         int refused = -1;                 // a picture that the app did not take, to be offered again at [retry]
+        bool unreachable = false;         // the app's screen, to be tried again at [retry]: a window that waits for an answer never changes
         Clock::time_point retry{}, next{};
         // The app's answers wake this thread through a call that needs the lock.
         auto close = [&] {
@@ -222,19 +224,26 @@ private:
             guard.lock();
         };
         while (true) {
-            if (refused >= 0) {
+            if (std::exchange(unreachable, false)) {
+                wake_.wait_until(guard, retry, [] { return false; });
+            } else if (refused >= 0) {
                 wake_.wait_until(guard, retry, [&] { return toFront_ || answered_; });
             } else {
                 wake_.wait(guard, [&] { return dirty_ || answered_; });
             }
             if (std::exchange(answered_, false) && pictures) {
-                if (!pictures->works()) close();
-                if (int index = pictures ? pictures->refused() : -1; index >= 0) {
+                if (!pictures->works()) {
+                    close();
+                    unreachable = dirty_ = true;
+                    retry = Clock::now() + kRetry;
+                    continue;
+                }
+                if (int index = pictures->refused(); index >= 0) {
                     if (refused >= 0) pictures->drop(refused);
                     refused = index;
                     retry = Clock::now() + kRetry;
                 }
-                if (pictures && pictures->again()) {
+                if (pictures->again()) {
                     dirty_ = true;
                     retry = {};
                 }
@@ -267,7 +276,8 @@ private:
                 guard.lock();
                 if (!pictures->works()) {
                     close();
-                    dirty_ = toFront_ = false;  // the next change tries it again
+                    unreachable = dirty_ = true;
+                    retry = Clock::now() + kRetry;
                 }
                 continue;
             }
@@ -328,13 +338,18 @@ int inputFile() {
 
 std::mutex pointerLock;
 int pointerSocket = -1;
-bool pointerLost = false;
+Clock::time_point pointerRetry{};
 
 void tellPointer(const Message& message, int fd = -1) {
     std::lock_guard<std::mutex> guard(pointerLock);
-    if (pointerLost) return;
-    if (pointerSocket < 0) pointerSocket = side::connectScreen();
-    if (pointerSocket < 0 || !screen::send(pointerSocket, message, fd)) pointerLost = true;
+    if (pointerSocket < 0) {
+        if (Clock::now() < pointerRetry) return;
+        pointerSocket = side::connectScreen();
+    }
+    if (pointerSocket >= 0 && screen::send(pointerSocket, message, fd)) return;
+    if (pointerSocket >= 0) close(pointerSocket);
+    pointerSocket = -1;
+    pointerRetry = Clock::now() + kRetry;
 }
 
 }  // namespace

@@ -3,6 +3,7 @@ package com.andropc.app
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.ChipStops
 import com.andropc.app.play.Complaints
+import com.andropc.app.play.GameMessage
 import com.andropc.app.play.LargeBuffers
 import com.andropc.app.play.PlayOptions
 import org.junit.Assert.assertEquals
@@ -43,6 +44,23 @@ class GameNotesTest {
             said,
         )
         assertEquals(emptyList<String>(), Complaints.take())
+        Complaints.forget()
+    }
+
+    /** Wine cuts long texts. The report has to say what a game waits for, also when nobody saw its window. */
+    @Test
+    fun tellsWhatAGameSays() {
+        Complaints.forget()
+        GameMessage.forget()
+        val line = """256122.098:0020:0024:trace:msgbox:MSGBOX_OnInit L"No graphics card was found.\n\nSee G:\\Game\\readme.txt"..."""
+        for (read in listOf(Complaints::read, GameMessage::read)) {
+            read("256120.302:0020:0024:trace:loaddll:build_module Loaded L\"G:\\\\Game\\\\libxess.dll\" at 000000730B670000: native")
+            read(line)
+        }
+        assertEquals("No graphics card was found. See G:\\Game\\readme.txt", GameMessage.text.value)
+        assertEquals(listOf("the game says: No graphics card was found. See (file)"), Complaints.take())
+        GameMessage.forget()
+        assertEquals(null, GameMessage.text.value)
         Complaints.forget()
     }
 

@@ -2,6 +2,7 @@ package com.andropc.app.engine
 
 import com.andropc.app.play.ChipStops
 import com.andropc.app.play.Complaints
+import com.andropc.app.play.GameMessage
 import com.andropc.app.play.GraphicsMemory
 import com.andropc.app.play.LargeBuffers
 import com.andropc.app.play.SleepingMemory
@@ -159,6 +160,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
                         SleepingMemory.read(it)
                         LargeBuffers.read(it)
                         Complaints.read(it)
+                        GameMessage.read(it)
                         ChipStops.read(it)
                         kept?.add(it)
                         whole?.appendLine(it)

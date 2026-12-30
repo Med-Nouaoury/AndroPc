@@ -1,5 +1,9 @@
 package com.andropc.app.play
 
+import com.andropc.app.plan.LogReader
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /**
  * What the graphics layers and Windows complained about while a game ran, for the report of its session. Each complaint once,
  * without the time and without names of files.
@@ -8,6 +12,7 @@ object Complaints {
     private const val MOST = 100
     private const val LATE = 10
     private const val LONGEST = 160
+    private const val LONGEST_MESSAGE = 400
 
     private val said = hashSetOf<String>()
     private val waiting = ArrayDeque<String>()
@@ -25,10 +30,18 @@ object Complaints {
 
     /** Looks at a [line] of the game's log. */
     fun read(line: String) {
+        LogReader.messageOf(line)?.let {
+            note("the game says: " + it.replace(file, "(file)").take(LONGEST_MESSAGE))
+            return
+        }
         // Most lines are something else, and a search is much cheaper than the expression.
         if (!line.contains("err:") && !line.contains("fixme:vkd3d") && !line.contains("wine: ") && !line.contains("Playcrest: ")) return
         val found = matters.find(line) ?: return
         val text = found.groupValues.drop(1).first { it.isNotEmpty() }.replace(file, "(file)").replace(address, "(address)").replace(Regex("\\s+"), " ").trim().take(LONGEST)
+        note(text)
+    }
+
+    private fun note(text: String) {
         // The same complaint with another size or another time is the same one.
         val kind = text.replace(number, "0")
         synchronized(this) {
@@ -57,6 +70,23 @@ object Complaints {
         said.clear()
         waiting.clear()
         late.clear()
+    }
+}
+
+/**
+ * The last message box that the game opened. While no picture comes, the starting page shows it, because a game that asks
+ * something before its first picture waits for ever if the player cannot see the question.
+ */
+object GameMessage {
+    private val mutableText = MutableStateFlow<String?>(null)
+    val text = mutableText.asStateFlow()
+
+    fun read(line: String) {
+        LogReader.messageOf(line)?.let { mutableText.value = it }
+    }
+
+    fun forget() {
+        mutableText.value = null
     }
 }
 

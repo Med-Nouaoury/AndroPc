@@ -30,6 +30,7 @@
 
 #include "pace.h"
 #include "pads.h"
+#include "screen_door.h"
 #include "screen_protocol.h"
 #include "sharp_scaler.h"
 
@@ -113,7 +114,6 @@ struct Display {
     std::vector<std::weak_ptr<Client>> windows;  // those with ordinary windows
     ARect place{};  // of the picture on the phone's screen
     Pointer pointer;
-    int listener = -1;
     std::atomic<uint32_t> frames{0}, between{0};  // the game's own pictures, and those made between them
     std::atomic<bool> sharp{false};  // draw small pictures larger with clear edges
     // How many quarters to the right Android turns pictures for the phone's panel. The display hardware puts pictures
@@ -596,35 +596,12 @@ void sendInput(InputKind kind, uint32_t b, uint32_t c, uint32_t d) {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_andropc_app_play_Screen_listen(JNIEnv* env, jobject, jstring path) {
-    sockaddr_un address{};
-    address.sun_family = AF_UNIX;
+    // Never destroyed: its thread runs until the app ends.
+    static auto& door = *new screen::Door([](int socket) { std::thread(serve, std::make_shared<Client>(socket)).detach(); });
     const char* text = env->GetStringUTFChars(path, nullptr);
     std::string name = text;
     env->ReleaseStringUTFChars(path, text);
-    if (name.size() >= sizeof(address.sun_path)) return JNI_FALSE;
-    std::memcpy(address.sun_path, name.c_str(), name.size() + 1);
-    std::lock_guard<std::mutex> guard(display.lock);
-    if (display.listener >= 0) return JNI_TRUE;
-    unlink(name.c_str());
-    int listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
-    if (listener < 0) return JNI_FALSE;
-    if (bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) || listen(listener, 4)) {
-        close(listener);
-        return JNI_FALSE;
-    }
-    display.listener = listener;
-    std::thread([listener] {
-        while (true) {
-            int socket = TEMP_FAILURE_RETRY(accept4(listener, nullptr, nullptr, SOCK_CLOEXEC));
-            if (socket < 0) {
-                LOG("screen: cannot accept, error %d", errno);
-                usleep(100'000);
-                continue;
-            }
-            std::thread(serve, std::make_shared<Client>(socket)).detach();
-        }
-    }).detach();
-    return JNI_TRUE;
+    return door.open(name) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -64,6 +64,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -74,6 +75,7 @@ import com.andropc.app.engine.PlayState
 import com.andropc.app.library.Cover
 import com.andropc.app.play.Bar
 import com.andropc.app.play.Controls
+import com.andropc.app.play.GameMessage
 import com.andropc.app.play.Meters
 import com.andropc.app.play.Numbers
 import com.andropc.app.play.PlayOptions
@@ -278,6 +280,13 @@ private fun Loading(state: PlayState, title: String?, cover: Cover?) = Box(Modif
         if (title != null) GameIcon(cover, title, 96.dp) else Image(painterResource(R.drawable.ic_logo), null, Modifier.size(130.dp))
         Text(name, style = MaterialTheme.typography.headlineMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(startText(state), color = Color(0xCCFFFFFF))
+        val message by GameMessage.text.collectAsStateWithLifecycle()
+        message?.let {
+            Text(
+                stringResource(R.string.last_message, "\u2068$it\u2069"), Modifier.widthIn(max = 560.dp), Color.White,
+                textAlign = TextAlign.Center, maxLines = 6, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         if (state is PlayState.Installing) {
             LinearProgressIndicator({ state.percent / 100f }, Modifier.padding(top = 6.dp).width(260.dp))
         } else {
