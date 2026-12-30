@@ -20,6 +20,7 @@ import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Gamepad
 import com.andropc.app.play.Complaints
 import com.andropc.app.play.GraphicsMemory
+import com.andropc.app.play.ChipStops
 import com.andropc.app.play.LargeBuffers
 import com.andropc.app.play.Live
 import com.andropc.app.play.PlayOptions
@@ -304,6 +305,7 @@ class Windows(
                 // What the app's own checks have written says nothing about the game.
                 Complaints.forget()
                 LargeBuffers.forget(canHelp = ownDriver() != null)
+                ChipStops.forget()
                 val before = Screen.frames()
                 last = program(log)
                 log.append("pictures shown: ${Screen.frames() - before}\n")
@@ -368,7 +370,13 @@ class Windows(
      */
     private fun addLibraries(log: StringBuilder, onProgress: (PlayState) -> Unit) {
         val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
-        if (libraries.exists() && libraries.readText() == version) return
+        if (libraries.exists() && libraries.readText() == version) {
+            // The driver's test may have failed only because the phone was hot or busy just then, so it gets a second one.
+            val tests = if (driver.exists()) DriverChoice.read(driver.readText()).takeIf { it.rows == OLDER_DRIVER }?.reading else null
+            if (tests != "1") return
+            onProgress(PlayState.MakingWindows)
+            return chooseDriver(log, 2)
+        }
         onProgress(PlayState.MakingWindows)
         libraries.delete()
         for ((bits, folder, gamepad) in listOf(Triple("x64", "system32", "xinput64.dll"), Triple("x86", "syswow64", "xinput.dll"))) {
@@ -430,50 +438,65 @@ class Windows(
      * the rows of small textures may be: a test compares many textures with ones that are kept the usual way. Then each new way
      * against the old one: they do the same work in turns, and the new one is only used if it is faster and draws the same.
      * After that the driver has to draw with DirectX 11 and 12. If it cannot, it goes on with the old ways, and if that does
-     * not help either, the ready-made driver does it, as before.
+     * not help either, the ready-made driver does it, as before. The report of every session then says why.
      */
-    private fun chooseDriver(log: StringBuilder) {
+    private fun chooseDriver(log: StringBuilder, tests: Int = 1) {
         val program = context.unpackAsset("engine/gfxtest64.exe", File(home, "gfxtest64.exe"))
         fun test(name: String, vararg words: String, extra: Map<String, String> = emptyMap()) =
             run(Step("the app's graphics driver, $name", 40, program.path, *words, graphics = true, debug = GAME_DEBUG, extra = extra, check = true), log)
-        fun passes(run: ProgramRun) = run.judge() is EngineTest.Passed
+        val failed = linkedSetOf<String>()
+        fun passes(name: String, run: ProgramRun) = (run.judge() is EngineTest.Passed).also { if (!it) failed += DriverChoice.failure(name, run) }
         for (rows in listOf("64", "256")) {
             var choice = DriverChoice(rows, old = DriverChoice.WAYS)
             driver.writeText(choice.write())
             val textures = test("rows of $rows bytes", "textures")
             if (stopReport != null) return
-            if (!passes(textures)) continue
+            if (!passes("rows of $rows", textures)) continue
             Regex("time to read small textures=([0-9.]+)").find(textures.output)?.let { choice = choice.copy(reading = it.groupValues[1]) }
             for (tried in DriverChoice.QUESTIONS) {
                 val others = choice.old.filterNot { it in tried }
-                val output = test("new ways $tried", "pace", extra = mapOf(OLD_WAYS to others, TRY_WAYS to tried)).output
+                val output = test("new ways $tried", "pace", tried, extra = mapOf(OLD_WAYS to others, TRY_WAYS to tried)).output
                 if (stopReport != null) return
                 choice = choice.copy(old = others + DriverChoice.compare(output, tried), measured = "${choice.measured} $tried: ${DriverChoice.summary(output)}".trim())
             }
             // The same work with the driver that came with the phone, as far as that one can run it. Only for the report: it shows
             // what this chip is able to do, and so what is still to be gained here.
-            val phones = run(Step("the phone's own graphics driver", 15, program.path, "pace", graphics = true, extra = mapOf("ANDROPC_VULKAN" to PHONES_DRIVER), check = true), log)
+            val phones = run(Step("the phone's own graphics driver", 15, program.path, "pace", "wh", graphics = true, extra = mapOf("ANDROPC_VULKAN" to PHONES_DRIVER), check = true), log)
             if (stopReport != null) return
             choice = choice.copy(measured = "${choice.measured} phone: ${DriverChoice.summary(phones.output)}")
             for (old in listOf(choice.old, DriverChoice.WAYS).distinct()) {
                 choice = choice.copy(old = old)
                 driver.writeText(choice.write())
-                val works = listOf("11", "12").all { passes(test("old ways ${old.ifEmpty { "none" }}, DirectX $it", it, "2")) }
+                val works = listOf("11", "12").all { passes("DirectX $it, old ways ${old.ifEmpty { "none" }}", test("old ways ${old.ifEmpty { "none" }}, DirectX $it", it, "2")) }
                 // What the tests drew says nothing about the game.
                 GraphicsMemory.forget()
                 if (works || stopReport != null) return
+                choice = choice.copy(measured = "${choice.measured} failed: ${failed.last()}")
             }
         }
-        driver.writeText(OLDER_DRIVER)
-        log.append("the app's own graphics driver does not work here, so the older one is used\n")
+        driver.writeText(DriverChoice(OLDER_DRIVER, "$tests", measured = failed.joinToString("; ")).write())
+        log.append("the app's own graphics driver does not work here, so the older one is used: $failed\n")
     }
 
     /** What the driver was found to be good at here, or null for the ready-made one. A [check] is about this one, whatever the game uses. */
-    private fun ownDriver(check: Boolean = false): DriverChoice? =
-        if ((!check && (options.olderDriver || AutoSetting.OTHER_DRIVER in auto)) || !driver.exists()) null else DriverChoice.read(driver.readText()).takeIf { it.rows != OLDER_DRIVER }
+    private fun ownDriver(check: Boolean = false): DriverChoice? {
+        if ((!check && (options.olderDriver || AutoSetting.OTHER_DRIVER in auto)) || !driver.exists()) return null
+        val choice = DriverChoice.read(driver.readText()).takeIf { it.rows != OLDER_DRIVER }
+        return if (!check && AutoSetting.KNOWN_WAYS in auto) choice?.copy(old = DriverChoice.WAYS) else choice
+    }
+
+    /** What to change when a game crashes with the graphics driver that it has now, or null when there is no other one. */
+    val otherDriver: AutoSetting?
+        get() = ownDriver()?.let { if (it.hasNewWays) AutoSetting.KNOWN_WAYS else AutoSetting.OTHER_DRIVER }
 
     /** For the report of a session. */
-    val driverName get() = ownDriver()?.describe() ?: "older"
+    val driverName: String
+        get() = ownDriver()?.describe() ?: ("older, " + when {
+            options.olderDriver -> "chosen by the player"
+            AutoSetting.OTHER_DRIVER in auto -> "because the game crashed with the own one"
+            !driver.exists() -> "because the own one was not tested"
+            else -> "because of a test of the own one: ${DriverChoice.read(driver.readText()).measured.ifEmpty { "?" }}"
+        })
 
     /** Unpacks Wine and makes the Windows folder when needed. Returns the step that failed, or null. */
     private fun prepare(log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {

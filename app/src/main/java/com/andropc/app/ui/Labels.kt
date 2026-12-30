@@ -68,6 +68,7 @@ val AutoSetting.label: Int
         AutoSetting.SMALLER_TEXTURES, AutoSetting.SMALLEST_TEXTURES -> R.string.auto_textures
         AutoSetting.LESS_MEMORY, AutoSetting.LEAST_MEMORY -> R.string.auto_memory
         AutoSetting.LARGE_LISTS, AutoSetting.LARGE_BUFFERS -> R.string.auto_buffers
+        AutoSetting.KNOWN_WAYS -> R.string.auto_known
         AutoSetting.OTHER_DRIVER -> R.string.auto_driver
         AutoSetting.CAREFUL -> R.string.auto_careful
         AutoSetting.OTHER_TRANSLATOR -> R.string.auto_translator

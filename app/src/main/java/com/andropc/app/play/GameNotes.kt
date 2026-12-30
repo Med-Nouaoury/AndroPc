@@ -61,6 +61,29 @@ object Complaints {
 }
 
 /**
+ * Whether the graphics chip stopped working for the game: then no more pictures come, and most games end. The phone's own
+ * tests of our driver are small, so a game may be the first to show that one of the new ways is not good there. Its next
+ * start does without them, see [Recovery].
+ */
+object ChipStops {
+    /** Of windows_vulkan.cpp, and of DXVK, which stops by itself when it has waited for too long. */
+    private val marks = listOf("Playcrest: the graphics chip stopped", "VK_ERROR_DEVICE_LOST", "GPU likely hung")
+
+    @Volatile
+    var seen = false
+        private set
+
+    /** Looks at a [line] of the game's log. */
+    fun read(line: String) {
+        if (!seen && marks.any { it in line }) seen = true
+    }
+
+    fun forget() {
+        seen = false
+    }
+}
+
+/**
  * A chip reaches only so much of a buffer through one view, and some DirectX 12 games have larger ones. Our DirectX 12 layer
  * says so when that happens (engine/native/vkd3d.patch), and [needs] has the settings that such a game has to run with.
  *

@@ -14,6 +14,9 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
     fun describe() = "own, rows of $rows bytes, reading them takes $reading, old ways: ${old.ifEmpty { "none" }}" +
         if (measured.isEmpty()) "" else ", $measured"
 
+    /** Whether it does anything in another way than the original driver, besides how it keeps small textures. */
+    val hasNewWays get() = WAYS.any { it !in old }
+
     fun write() = listOf(rows, reading, old, measured).joinToString("\n") { it.replace('\n', ' ') }
 
     companion object {
@@ -38,6 +41,13 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
             'w' to listOf("textures", "rooms", "steps", "whole"),
             'h' to listOf("hidden"),
         )
+
+        /** Why a test called [name] did not pass, in a few words for the report. */
+        fun failure(name: String, run: ProgramRun): String {
+            val end = if (run.exitCode == null) "stopped after ${run.milliseconds / 1000} s" else "exit code ${run.exitCode}"
+            val last = run.output.lineSequence().lastOrNull { ("=failed" in it || " differ" in it || "different=" in it) && it.trim() != "result=failed" }
+            return listOfNotNull("$name: $end", last?.trim()?.take(80)).joinToString(", ")
+        }
 
         fun read(text: String): DriverChoice {
             val lines = text.split('\n') + listOf("", "", "", "")

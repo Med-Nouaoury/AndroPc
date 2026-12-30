@@ -65,7 +65,13 @@ enum class AutoSetting(val steps: Int = 0) {
     LARGE_LISTS,
     LARGE_BUFFERS,
 
-    /** Only after a crash: the ready-made graphics driver, see [PlayOptions.olderDriver]. It costs memory, but no speed. See [Recovery]. */
+    /**
+     * Only after a crash, or when the graphics chip stopped: the app's own graphics driver, but with none of the new ways that
+     * the test on this phone had chosen. It keeps what saves memory. See [com.andropc.app.engine.DriverChoice] and [Recovery].
+     */
+    KNOWN_WAYS,
+
+    /** Only when that did not help: the ready-made graphics driver, see [PlayOptions.olderDriver]. It costs memory. See [Recovery]. */
     OTHER_DRIVER,
 
     /** Only after a crash that [OTHER_DRIVER] did not end: like [Translation.SAFE]. See [Recovery]. */
@@ -88,7 +94,7 @@ enum class AutoSetting(val steps: Int = 0) {
         STEADY, LIGHTER, LIGHTEST, FULL_SHADING -> options.steady
         SMALLER_TEXTURES, SMALLEST_TEXTURES -> options.largestTexture == 0
         LESS_MEMORY, LEAST_MEMORY -> options.videoMemory == 0
-        OTHER_DRIVER -> !options.olderDriver
+        KNOWN_WAYS, OTHER_DRIVER -> !options.olderDriver
         FEW_SIZES, LARGE_LISTS, LARGE_BUFFERS, OTHER_TRANSLATOR, OTHER_LAYER -> true
     }
 

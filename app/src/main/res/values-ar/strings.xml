@@ -156,6 +156,7 @@
     <string name="textures_whole">كاملة</string>
     <string name="textures_up_to">حتى %1$d بكسل</string>
     <string name="auto_layer">طبقة DirectX أخرى، لأن المعتادة لم تستطع الرسم.</string>
+    <string name="auto_known">مشغّل الرسوميات دون أحدث طرقه، لأن اللعبة توقفت معها.</string>
     <string name="auto_driver">مشغّل الرسوميات الأقدم، لأن اللعبة انهارت مع الأحدث.</string>
     <string name="auto_translator">مترجم 64 بت الأقدم، لأن اللعبة انهارت مع الأحدث.</string>
     <string name="auto_pixels">صورة أصغر تُكبَّر بحواف واضحة، لأن معالج الرسوميات لم يلحق باللعبة. اختر دقة أخرى إذا أردت تغيير ذلك.</string>

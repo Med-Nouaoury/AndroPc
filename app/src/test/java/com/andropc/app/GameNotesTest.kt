@@ -1,10 +1,12 @@
 package com.andropc.app
 
 import com.andropc.app.play.AutoSetting
+import com.andropc.app.play.ChipStops
 import com.andropc.app.play.Complaints
 import com.andropc.app.play.LargeBuffers
 import com.andropc.app.play.PlayOptions
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,6 +40,24 @@ class GameNotesTest {
         )
         assertEquals(emptyList<String>(), Complaints.take())
         Complaints.forget()
+    }
+
+    /** The line of windows_vulkan.cpp, and those of DXVK 3.2.1. */
+    @Test
+    fun noticesThatTheChipStopped() {
+        for (line in listOf(
+            "Playcrest: the graphics chip stopped",
+            "err:   DxvkSubmissionQueue: Command submission failed: VK_ERROR_DEVICE_LOST",
+            "err:   DxvkSubmissionQueue: Timeout occured, GPU likely hung.",
+        )) {
+            ChipStops.forget()
+            ChipStops.read("info:  Found device: Turnip Adreno (TM) 750 (turnip Mesa driver 26.3.3)")
+            assertFalse(ChipStops.seen)
+            ChipStops.read(line)
+            ChipStops.read("info:  something else")
+            assertTrue(line, ChipStops.seen)
+        }
+        ChipStops.forget()
     }
 
     /** What repeats with other numbers counts once, and the reason for the end is told whatever came before. */

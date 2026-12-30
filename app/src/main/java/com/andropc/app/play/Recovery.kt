@@ -17,8 +17,8 @@ object Recovery {
     /** A game that has shown pictures for this long works. If it ends then, the player or the game wanted that. */
     const val WORKS_SECONDS = 20
 
-    /** Null when nothing is left. [is64Bit]: what crashed was a 64-bit program, for which there are two translators. [canInstall] tells whether the game's folder has an installer for one of the libraries. */
-    fun next(problem: Problem?, last: Attempt, options: PlayOptions, is64Bit: Boolean, canInstall: (Set<String>) -> Boolean): Attempt? = when (problem) {
+    /** Null when nothing is left. [is64Bit]: what crashed was a 64-bit program, for which there are two translators. [otherDriver] is the graphics driver to try after that of [last], see [com.andropc.app.engine.Windows.otherDriver]. [canInstall] tells whether the game's folder has an installer for one of the libraries. */
+    fun next(problem: Problem?, last: Attempt, options: PlayOptions, is64Bit: Boolean, otherDriver: AutoSetting?, canInstall: (Set<String>) -> Boolean): Attempt? = when (problem) {
         is Problem.MissingLibraries -> {
             val new = problem.names - last.libraries
             if (new.isNotEmpty() && canInstall(new)) last.copy(libraries = last.libraries + new) else null
@@ -28,7 +28,7 @@ object Recovery {
         // Some games crash at one start in five or so, when two of their threads come in an order that is rare on a PC. The
         // slower ways would seem to help then, and the game would keep them for nothing.
         is Problem.Crash -> if (!last.repeated) last.copy(repeated = true) else
-            last.with(AutoSetting.OTHER_DRIVER, options) ?: last.with(AutoSetting.CAREFUL, options) ?: if (is64Bit) last.with(AutoSetting.OTHER_TRANSLATOR, options) else null
+            otherDriver?.let { last.with(it, options) } ?: last.with(AutoSetting.CAREFUL, options) ?: if (is64Bit) last.with(AutoSetting.OTHER_TRANSLATOR, options) else null
         is Problem.MissingFunction, null -> null
     }
 

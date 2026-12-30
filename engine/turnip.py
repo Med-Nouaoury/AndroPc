@@ -189,6 +189,9 @@ kgsl_large_pages(struct tu_device *dev, struct vk_object_base *base, struct tu_b
 {
    static uint32_t taken, refused; /* in MB */
    const int chip = dev->physical_device->local_fd;
+   /* A phone that has only refused so far would empty and give back every piece for nothing. */
+   if (!p_atomic_read(&taken) && p_atomic_read(&refused) > 64)
+      return false;
    struct dma_heap_allocation_data heap = {
       .len = size,
       .fd_flags = O_RDWR | O_CLOEXEC,
@@ -209,6 +212,7 @@ kgsl_large_pages(struct tu_device *dev, struct vk_object_base *base, struct tu_b
       /* As the usual way does it for this memory: without, an Adreno 750 took a quarter longer to draw a picture */
       .flags = dev->physical_device->has_cached_coherent_memory ? KGSL_MEMFLAGS_IOCOHERENT : 0,
    };
+   const uint32_t wanted = map.flags;
    struct kgsl_gpumem_get_info info = {};
    bool good = !safe_ioctl(chip, IOCTL_KGSL_MAP_USER_MEM, &map);
    if (good) {
@@ -217,7 +221,7 @@ kgsl_large_pages(struct tu_device *dev, struct vk_object_base *base, struct tu_b
       if (!good) {
          struct kgsl_sharedmem_free free_req = { .gpuaddr = map.gpuaddr };
          safe_ioctl(chip, IOCTL_KGSL_SHAREDMEM_FREE, &free_req);
-      } else if (map.gpuaddr % LARGE_PAGE) {
+      } else if (map.gpuaddr % LARGE_PAGE || (info.flags & wanted) != wanted) { /* the kernel leaves out what it cannot do */
          struct kgsl_gpumem_free_id free_req = { .id = info.id };
          safe_ioctl(chip, IOCTL_KGSL_GPUMEM_FREE_ID, &free_req);
          good = false;
@@ -317,13 +321,15 @@ CHANGES = [
     ("src/freedreno/vulkan/tu_knl_kgsl.cc", "#include <linux/dma-heap.h>\n", "#include <linux/dma-buf.h>\n#include <linux/dma-heap.h>\n"),
     ("src/freedreno/vulkan/tu_knl_kgsl.cc", "static VkResult\nkgsl_bo_init(struct tu_device *dev,", PAGES + "static VkResult\nkgsl_bo_init(struct tu_device *dev,"),
     ("src/freedreno/vulkan/tu_knl_kgsl.cc", "   struct kgsl_gpumem_alloc_id req = {\n      .size = size,\n   };\n\n   if (mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {",
-     "   if (!dev->old_pages && !align && !client_iova && !lazy_vma && !(flags & ~(TU_BO_ALLOC_ALLOW_DUMP | TU_BO_ALLOC_IMPLICIT_SYNC))) {\n"
-     "      if (mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && size >= LARGE_PAGE && kgsl_large_pages(dev, base, out_bo, size, name))\n"
+     "   if (!dev->old_pages && !client_iova && !lazy_vma && !(flags & ~(TU_BO_ALLOC_ALLOW_DUMP | TU_BO_ALLOC_IMPLICIT_SYNC))) {\n"
+     "      if (mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && size >= LARGE_PAGE && align <= LARGE_PAGE &&\n"
+     "          kgsl_large_pages(dev, base, out_bo, size, name))\n"
      "         return VK_SUCCESS;\n"
-     "      /* tu_knl.cc leaves this to here, for memory that could have had large pages. */\n"
-     "      if (mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && dev->physical_device->preferred_uncached_as_cached_index >= 0)\n"
-     "         mem_property = dev->physical_device->memory.types[dev->physical_device->preferred_uncached_as_cached_index];\n"
-     "      align = size >= (1 << 20) ? 1 << 20 : size >= (1 << 16) ? 1 << 16 : 0;\n   }\n\n"
+     "      if (!align)\n"
+     "         align = size >= (1 << 20) ? 1 << 20 : size >= (1 << 16) ? 1 << 16 : 0;\n   }\n"
+     "   /* tu_knl.cc leaves this to here, for memory that could have had large pages. */\n"
+     "   if (!dev->old_pages && mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && dev->physical_device->preferred_uncached_as_cached_index >= 0)\n"
+     "      mem_property = dev->physical_device->memory.types[dev->physical_device->preferred_uncached_as_cached_index];\n\n"
      "   struct kgsl_gpumem_alloc_id req = {\n      .size = size,\n   };\n\n   if (mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {"),
     # Programs announce what they wrote, also in coherent memory, where there is nothing to do. The driver walked through all of it.
     ("src/freedreno/vulkan/tu_device.cc", "      tu_bo_sync_cache(device, mem->bo, ranges[i].offset, ranges[i].size, op);",
@@ -386,6 +392,24 @@ CHANGES = [
      "      if (cmd->state.lrz.prev_direction != TU_LRZ_UNKNOWN || !cmd->state.lrz.gpu_dir_tracking ||\n"
      "          (!cmd->device->old_hidden && /* Playcrest */\n"
      "           (!z_write_enable || (cmd->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY && !cmd->state.suspending && !cmd->state.resuming)))) {\n"),
+    # A draw that wrote depth without the coarse picture, before the chip had learned a way: within this pass the driver knows the
+    # way itself, but what a later pass finds could be from before that draw. And a recorded list that is played in the same pass
+    # knows nothing of it.
+    ("src/freedreno/vulkan/tu_lrz.cc", "         perf_debug(cmd->device, \"Skipping LRZ due to FS\");\n         temporary_disable_lrz = true;\n",
+     "         perf_debug(cmd->device, \"Skipping LRZ due to FS\");\n         temporary_disable_lrz = true;\n"
+     "         if (cmd->state.lrz.prev_direction == TU_LRZ_UNKNOWN && cmd->state.lrz.gpu_dir_tracking && z_write_enable)\n"
+     "            cmd->state.rp.lrz_disable_for_next_rp = true; /* Playcrest */\n"),
+    ("src/freedreno/vulkan/tu_lrz.cc", "   const bool lrz_blending_skipped_color_writes =\n      cmd->state.lrz.color_written_with_z_test &&\n",
+     "   if (!cmd->device->old_hidden && cmd->state.lrz.valid && !cmd->state.lrz.gpu_dir_set && cmd->state.lrz.prev_direction != TU_LRZ_UNKNOWN)\n"
+     "      tu_lrz_invalidate(cmd, \"Depth was written in a way that the chip does not know\"); /* Playcrest */\n\n"
+     "   const bool lrz_blending_skipped_color_writes =\n      cmd->state.lrz.color_written_with_z_test &&\n"),
+    # A program may let the processor write into these pictures, and the driver has to reach their memory for it. It cannot do that
+    # with large pages, so they do not get the memory for the chip alone.
+    ("src/freedreno/vulkan/tu_image.cc", "      .memoryTypeBits = (1 << type_count) - 1,\n   };\n\n   vk_foreach_struct(sType, ext, pMemoryRequirements->pNext) {\n",
+     "      .memoryTypeBits = (1u << type_count) - 1,\n   };\n"
+     "   if (image->vk.usage & (VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT | VK_IMAGE_USAGE_FRAGMENT_DENSITY_MAP_BIT_EXT))\n"
+     "      pMemoryRequirements->memoryRequirements.memoryTypeBits &= ~1u; /* Playcrest */\n\n"
+     "   vk_foreach_struct(sType, ext, pMemoryRequirements->pNext) {\n"),
     # See shaders() below.
     ("src/freedreno/vulkan/tu_device.cc", "#include \"tu_wsi.h\"\n", "#include \"tu_wsi.h\"\n#include \"playcrest.h\"\n"),
     # Each of these has its own old way, for the test on the phone (engine/gfxtest64/pace.cpp) and for phones where it is faster.

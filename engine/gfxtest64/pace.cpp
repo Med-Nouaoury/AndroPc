@@ -57,14 +57,24 @@ namespace {
 // STEPS writes 128 times into the same buffer, so DirectX lets each wait for the one before. The next ones show what that costs
 // and what can be saved: WHOLE is the same work in one step. FREE is STEPS without the waits. SAME is FREE with nothing told to
 // the chip in between. GATHER is what a driver could make of FREE: one step in which every group finds its own constants.
-// HIDDEN draws the depth first and then much that lies behind it, after a small draw whose pixels write into a buffer.
+// HIDDEN draws the depth first and then much that lies behind it, after a small draw whose pixels write into a buffer. Then
+// depth goes the other way, and such a draw is the first to write it. A last pass finds what was left there.
 // PLAIN and TOLD are 1024 draws of two triangles, with nothing told in between and with new constants for each.
+// A phone draws all this for half a minute before its first game, so only what a way can change is timed: see timed().
 enum Part { PICTURES, SHADOWS, ATLAS, TEXTURES, ROOMS, STEPS, WHOLE, FREE, SAME, GATHER, PLAIN, TOLD, HIDDEN, NEAR_BY, SCATTERED, PARTS };
 const char* const NAMES[] = {"pictures", "shadows", "atlas", "textures", "rooms", "steps", "whole", "free", "same", "gather", "plain", "told", "hidden", "near", "scattered"};
 // How often the work of a part is done, for the time of one of them.
 constexpr UINT STEPS_IN = 128, DRAWS = 1024, COUNTS[] = {12, 100, 32, 4, 4, STEPS_IN, 1, STEPS_IN, STEPS_IN, STEPS_IN, DRAWS, DRAWS, 24, 1, 1};
 constexpr UINT ROUNDS = 10, WIDTH = 1066, HEIGHT = 600, SHADOW = 512, BIG = 2048, SIDE = 64, FOUND = STEPS_IN * 10240, SETS = 4;
 constexpr UINT ATLAS_WIDTH = 8192, ATLAS_HEIGHT = 4096, VALUES = 32 << 20;
+
+// [ways] are the letters of engine/turnip.py that this run is about, or null for everything. Reading memory all over takes most
+// of the time by far and says something only about pages.
+bool timed(int part, const char* ways) {
+    if (!ways) return true;
+    const bool memory = part == ATLAS || part == NEAR_BY || part == SCATTERED;
+    return strchr(ways, 'p') ? memory || part <= ROOMS : !memory;
+}
 
 struct Constants { float turn[6][16], move[8][4]; UINT which[4]; };
 struct Corner { float at[3], where[2]; };
@@ -103,7 +113,7 @@ struct Side {
     ComPtr<ID3D11ComputeShader> step, gather, prepare, picture, room, fill, nearby, scattered;
     ComPtr<ID3D11VertexShader> mesh;
     ComPtr<ID3D11PixelShader> layers, mark;
-    ComPtr<ID3D11DepthStencilState> asItIs;
+    ComPtr<ID3D11DepthStencilState> asItIs, reversed, reversedAsItIs;
     ComPtr<ID3D11InputLayout> input;
     ComPtr<ID3D11SamplerState> reader;
     ComPtr<ID3D11Buffer> constants, everyones, ready, vertices, indices, values, found[PARTS];
@@ -152,6 +162,10 @@ void Side::make(IDXGIAdapter1* adapter) {
     compares.DepthEnable = TRUE;
     compares.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
     need(device->CreateDepthStencilState(&compares, &asItIs), "state");
+    compares.DepthFunc = D3D11_COMPARISON_GREATER_EQUAL;
+    need(device->CreateDepthStencilState(&compares, &reversedAsItIs), "state");
+    compares.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    need(device->CreateDepthStencilState(&compares, &reversed), "state");
     const D3D11_INPUT_ELEMENT_DESC parts[] = {{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
                                               {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0}};
     need(device->CreateInputLayout(parts, 2, mesh::g_main, sizeof(mesh::g_main), &input), "layout");
@@ -325,6 +339,29 @@ void Side::work(Part part) {
         for (UINT i = 0; i < COUNTS[part]; i++) context->DrawIndexed(SIDE * SIDE * 6, 0, 0);
         from(0, 0.4f);
         context->DrawIndexed(SIDE * SIDE * 6, 0, 0);
+        // The other way round: near is 1, and what writes into the buffer is also the first to write depth.
+        context->ClearDepthStencilView(depthView.Get(), D3D11_CLEAR_DEPTH, 0, 0);
+        context->OMSetDepthStencilState(reversed.Get(), 0);
+        context->PSSetShader(mark.Get(), nullptr, 0);
+        from(0.7f, 1);
+        context->DrawIndexed(SIDE * SIDE * 3, 0, 0);
+        context->PSSetShader(layers.Get(), nullptr, 0);
+        from(0.2f, 0.6f);
+        context->DrawIndexed(SIDE * SIDE * 6, 0, 0);
+        // After another picture's depth, a new pass goes on with this one, asks it both ways and writes none.
+        context->OMSetRenderTargets(0, nullptr, tinyView.Get());
+        context->ClearDepthStencilView(tinyView.Get(), D3D11_CLEAR_DEPTH, 1, 0);
+        context->OMSetDepthStencilState(nullptr, 0);
+        context->PSSetShader(nullptr, nullptr, 0);
+        context->DrawIndexed(6, 0, 0);
+        context->PSSetShader(layers.Get(), nullptr, 0);
+        context->OMSetRenderTargets(1, seenView.GetAddressOf(), depthView.Get());
+        context->OMSetDepthStencilState(asItIs.Get(), 0);
+        from(0.3f, 0.65f);
+        context->DrawIndexed(SIDE * SIDE * 3, 0, 0);
+        context->OMSetDepthStencilState(reversedAsItIs.Get(), 0);
+        from(0.65f, 0.8f);
+        context->DrawIndexed(SIDE * SIDE * 6, 0, 0);
         context->OMSetDepthStencilState(nullptr, 0);
         context->OMSetRenderTargets(0, nullptr, nullptr);
     } else if (part == TEXTURES) {
@@ -431,10 +468,10 @@ struct Pair {
     std::vector<double> taken[2][PARTS], processor[2][PARTS];
     int failures = 0;
 
-    void measure(IDXGIAdapter1* adapter);
+    void measure(IDXGIAdapter1* adapter, const char* ways);
 };
 
-void Pair::measure(IDXGIAdapter1* adapter) {
+void Pair::measure(IDXGIAdapter1* adapter, const char* ways) {
     const std::unique_ptr<Side> sides[] = {std::make_unique<Side>(), std::make_unique<Side>()};
     for (auto& side : sides) side->make(adapter);
     // Shaders are finished in the background, and a slower one is used until then.
@@ -449,7 +486,7 @@ void Pair::measure(IDXGIAdapter1* adapter) {
     LARGE_INTEGER second, before, after;
     QueryPerformanceFrequency(&second);
     for (auto& side : sides) side->context->Begin(side->whole.Get());
-    for (UINT round = 0; round < ROUNDS; round++) for (int part = 0; part < PARTS; part++) for (int turn = 0; turn < 2; turn++) {
+    for (UINT round = 0; round < ROUNDS; round++) for (int part = 0; part < PARTS; part++) for (int turn = 0; turn < 2 && timed(part, ways); turn++) {
         // Who comes first changes, so that neither always works on a chip the other one woke up.
         Side& side = *sides[(turn + round) % 2];
         side.context->End(side.times[(round * PARTS + part) * 2].Get());
@@ -472,6 +509,7 @@ void Pair::measure(IDXGIAdapter1* adapter) {
         while ((result = side.context->GetData(side.whole.Get(), &clock, sizeof(clock), 0)) == S_FALSE) Sleep(1);
         need(result, "time");
         for (UINT round = 0; round < ROUNDS; round++) for (int part = 0; part < PARTS; part++) {
+            if (!timed(part, ways)) continue;
             UINT64 at[2];
             for (int n = 0; n < 2; n++) {
                 while ((result = side.context->GetData(side.times[(round * PARTS + part) * 2 + n].Get(), &at[n], sizeof(at[n]), 0)) == S_FALSE) Sleep(1);
@@ -501,19 +539,20 @@ void Pair::measure(IDXGIAdapter1* adapter) {
 
 }  // namespace
 
-int testPace(IDXGIAdapter1* adapter) {
+int testPace(IDXGIAdapter1* adapter, const char* ways) {
     // The driver counts devices: the first and the fourth have the new way, the second and the third the old one.
     Pair pairs[2];
-    for (auto& pair : pairs) pair.measure(adapter);
+    for (auto& pair : pairs) pair.measure(adapter, ways);
     printf("pace, millionths of a second:");
-    for (int part = 0; part < PARTS; part++)
+    for (int part = 0; part < PARTS; part++) if (timed(part, ways))
         printf(" %s %.2f %.2f", NAMES[part], (middle(pairs[0].taken[0][part]) + middle(pairs[1].taken[1][part])) / 2, (middle(pairs[0].taken[1][part]) + middle(pairs[1].taken[0][part])) / 2);
     printf("\npace, processor:");
-    for (int part = 0; part < PARTS; part++)
+    for (int part = 0; part < PARTS; part++) if (timed(part, ways))
         printf(" %s %.2f %.2f", NAMES[part], (middle(pairs[0].processor[0][part]) + middle(pairs[1].processor[1][part])) / 2, (middle(pairs[0].processor[1][part]) + middle(pairs[1].processor[0][part])) / 2);
     // Each round for itself, because the clock is the same only within one. Two numbers: of the first pair and of the second.
     printf("\npace, new to old:");
     for (int part = 0; part < PARTS; part++) {
+        if (!timed(part, ways)) continue;
         printf(" %s", NAMES[part]);
         for (int i = 0; i < 2; i++) {
             const auto &made = pairs[i].taken[i][part], &old = pairs[i].taken[1 - i][part];

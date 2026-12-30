@@ -17,8 +17,27 @@ import org.junit.Test
 class RecoveryTest {
     private val usual = Attempt()
     private val again = Attempt(repeated = true)
-    private fun next(problem: Problem?, last: Attempt = usual, options: PlayOptions = PlayOptions(), is64Bit: Boolean = false, canInstall: Boolean = true) =
-        Recovery.next(problem, last, options, is64Bit) { canInstall }
+    private fun next(problem: Problem?, last: Attempt = usual, options: PlayOptions = PlayOptions(), is64Bit: Boolean = false, canInstall: Boolean = true, newWays: Boolean = false) =
+        Recovery.next(problem, last, options, is64Bit, otherDriver(last, options, newWays)) { canInstall }
+
+    /** As Windows.otherDriver. */
+    private fun otherDriver(last: Attempt, options: PlayOptions, newWays: Boolean) = when {
+        options.olderDriver || AutoSetting.OTHER_DRIVER in last.auto -> null
+        newWays && AutoSetting.KNOWN_WAYS !in last.auto -> AutoSetting.KNOWN_WAYS
+        else -> AutoSetting.OTHER_DRIVER
+    }
+
+    /** What the phone's small test did not notice may only be one of the new ways, so the driver itself stays at first. */
+    @Test
+    fun leavesOutTheNewWaysBeforeTheDriver() {
+        val known = next(Problem.Crash("a.exe"), again, newWays = true)!!
+        assertEquals(setOf(AutoSetting.KNOWN_WAYS), known.auto)
+        val other = next(Problem.Crash("a.exe"), known, newWays = true)!!
+        assertEquals(setOf(AutoSetting.KNOWN_WAYS, AutoSetting.OTHER_DRIVER), other.auto)
+        assertEquals(other.auto + AutoSetting.CAREFUL, next(Problem.Crash("a.exe"), other, newWays = true)!!.auto)
+        // Where the ready-made driver runs already, there is no other one to try.
+        assertEquals(setOf(AutoSetting.CAREFUL), Recovery.next(Problem.Crash("a.exe"), again, PlayOptions(), false, null) { true }!!.auto)
+    }
 
     @Test
     fun hasOneAnswerForEachReason() {
@@ -52,10 +71,10 @@ class RecoveryTest {
             var attempt: Attempt? = usual
             val seen = mutableSetOf<Attempt>()
             for (i in 0..9) {
-                attempt = next(listOf(first, second, third)[i % 3], attempt!!) ?: break
+                attempt = next(listOf(first, second, third)[i % 3], attempt!!, newWays = true) ?: break
                 assertTrue(seen.add(attempt))
             }
-            assertTrue(seen.size <= 5)
+            assertTrue(seen.size <= 6)
         }
         assertNull(next(Problem.Crash(null), again.copy(auto = setOf(AutoSetting.OTHER_DRIVER, AutoSetting.CAREFUL))))
     }

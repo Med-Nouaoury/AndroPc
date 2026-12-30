@@ -315,19 +315,26 @@ void VKAPI_CALL destroyDevice(VkDevice device, const VkAllocationCallbacks* allo
     driver.vkDestroyDevice(device, allocator);
 }
 
+// The graphics chip refused work or got stuck, and this program will not get another picture. Read by ChipStops in GameNotes.kt.
+VkResult reported(VkResult result) {
+    static std::atomic_flag said = ATOMIC_FLAG_INIT;
+    if (result == VK_ERROR_DEVICE_LOST && !said.test_and_set()) fprintf(stderr, "Playcrest: the graphics chip stopped\n");
+    return result;
+}
+
 VkResult VKAPI_CALL queueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo* work, VkFence fence) {
     std::lock_guard<std::mutex> guard(queueLock);
-    return driver.vkQueueSubmit(queue, count, work, fence);
+    return reported(driver.vkQueueSubmit(queue, count, work, fence));
 }
 
 VkResult VKAPI_CALL queueSubmit2(VkQueue queue, uint32_t count, const VkSubmitInfo2* work, VkFence fence) {
     std::lock_guard<std::mutex> guard(queueLock);
-    return (driver.vkQueueSubmit2 ? driver.vkQueueSubmit2 : driver.vkQueueSubmit2KHR)(queue, count, work, fence);
+    return reported((driver.vkQueueSubmit2 ? driver.vkQueueSubmit2 : driver.vkQueueSubmit2KHR)(queue, count, work, fence));
 }
 
 VkResult VKAPI_CALL queueBindSparse(VkQueue queue, uint32_t count, const VkBindSparseInfo* work, VkFence fence) {
     std::lock_guard<std::mutex> guard(queueLock);
-    return driver.vkQueueBindSparse(queue, count, work, fence);
+    return reported(driver.vkQueueBindSparse(queue, count, work, fence));
 }
 
 VkResult VKAPI_CALL queueWaitIdle(VkQueue queue) {

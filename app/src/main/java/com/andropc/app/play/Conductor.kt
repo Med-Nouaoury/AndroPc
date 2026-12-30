@@ -234,6 +234,9 @@ class Trial(val from: Shading, val to: Shading) {
     private var chipTime = 0.0
     private var spent = 0.0
 
+    /** How many turns in a row said nothing, because the game waited for something else than the chip, mostly for memory. */
+    private var wasted = 0
+
     val shading get() = if (turn == 1 || turn == 2) to else from
 
     fun step(elapsed: Double, shown: Int, chip: Int?): Result? {
@@ -249,6 +252,7 @@ class Trial(val from: Shading, val to: Shading) {
         // Only while the chip is what the game waits for does the time for a picture say something about its work.
         val valid = pictures >= 5 && chipTime / measured >= SessionSpeed.BUSY
         if (valid) times[turn] = measured / pictures
+        wasted = if (valid) 0 else wasted + 1
         turn = if (valid) turn + 1 else 0
         time = 0.0
         measured = 0.0
@@ -259,7 +263,7 @@ class Trial(val from: Shading, val to: Shading) {
             savings += ln(times[1] * times[2] / (times[0] * times[3])) / 2
             decide()?.let { return it }
         }
-        return if (spent > LONGEST) Result(null, 0.0, savings.size) else null
+        return if (spent > LONGEST || wasted == MOST_WASTED) Result(null, 0.0, savings.size) else null
     }
 
     private fun decide(): Result? {
@@ -283,6 +287,9 @@ class Trial(val from: Shading, val to: Shading) {
         const val SETTLE = 0.5
         const val MEASURE = 1.0
         const val LONGEST = 150.0
+
+        /** The game is not held back during a trial, so one that cannot find anything out only heats the phone. */
+        const val MOST_WASTED = 6
         const val FEWEST_ROUNDS = 4
 
         /** Less than this is not worth a coarser picture. */

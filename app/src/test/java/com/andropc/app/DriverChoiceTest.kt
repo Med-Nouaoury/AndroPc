@@ -1,7 +1,10 @@
 package com.andropc.app
 
 import com.andropc.app.engine.DriverChoice
+import com.andropc.app.engine.ProgramRun
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DriverChoiceTest {
@@ -49,6 +52,18 @@ class DriverChoiceTest {
         assertEquals("p", DriverChoice.compare("screen=1920x1080\ndirectx11=failed 80004005\n", "p"))
         assertEquals("p", DriverChoice.compare("", "p"))
         assertEquals("p", DriverChoice.compare(output("steps 0.500 near 0.500"), "p"))
+    }
+
+    /** A driver that is not used says in every report why. */
+    @Test
+    fun tellsWhatFailed() {
+        assertEquals("rows of 64: stopped after 40 s", DriverChoice.failure("rows of 64", ProgramRun(null, 40_010, "window=ok\n")))
+        assertEquals("DirectX 11: exit code 1, device=failed 887a0005", DriverChoice.failure("DirectX 11", ProgramRun(1, 900, "window=ok\ndevice=failed 887a0005\nresult=failed\n")))
+        val older = DriverChoice("older", "1", measured = "rows of 64: exit code 1; rows of 256: exit code 1")
+        assertEquals(older, DriverChoice.read(older.write()))
+        assertTrue(DriverChoice("64", old = "p").hasNewWays)
+        assertTrue(DriverChoice("64").hasNewWays)
+        assertFalse(DriverChoice("64", old = "hwp").hasNewWays)
     }
 
     @Test

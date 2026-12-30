@@ -242,7 +242,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             val started = attempt
             learn = { if (speed.seconds - secondsBefore >= Recovery.WORKS_SECONDS) learn(started) }
             val restarts = AtomicBoolean()
-            val watching = watchBuffers(started, secondsBefore, restarts)
+            val watching = watchGame(started, secondsBefore, restarts)
             val end = try {
                 conduct(conductor)
                 windows.play(folder, program, attempt.libraries, kept, show)
@@ -262,8 +262,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
             // The game may have been started by a small program of another kind.
             val is64Bit = crashed != null && folder.walkTopDown().maxDepth(4).find { it.name.equals(crashed, ignoreCase = true) }
                 ?.let(LibraryCheck::read)?.arch == CpuArch.X86_64
-            val needs = LargeBuffers.needs - attempt.auto
-            val next = if (needs.isNotEmpty()) attempt.copy(auto = attempt.auto + needs) else Recovery.next(end.findings?.problem, attempt, options.value, is64Bit) { names ->
+            val needs = LargeBuffers.needs + chipNeeds() - attempt.auto
+            val next = if (needs.isNotEmpty()) attempt.copy(auto = attempt.auto + needs) else Recovery.next(end.findings?.problem, attempt, options.value, is64Bit, windows.otherDriver) { names ->
                 val arch = LibraryCheck.read(File(folder, program))?.arch
                 arch != null && Redistributable.find(folder, names, arch).isNotEmpty()
             }
@@ -293,22 +293,27 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         val picture = Recovery.pictureAfter(speed, options.value, auto, before, conductor)
         // What was found out with one size of the picture says little about another.
         val conducted = if (picture == before) conductor.learned else emptySet()
-        gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures - AutoSetting.conducted + setOfNotNull(picture) + conducted + LargeBuffers.needs) }
+        gameId?.let { learned.save(it, attempt.auto - AutoSetting.learnedPictures - AutoSetting.conducted + setOfNotNull(picture) + conducted + LargeBuffers.needs + chipNeeds()) }
     }
+
+    /** What the next start has to change because the graphics chip stopped in this one. */
+    private fun chipNeeds() = setOfNotNull(if (ChipStops.seen) windows.otherDriver else null)
 
     /**
      * Starts the game again as soon as it uses a buffer that is too large for the chip's usual way, because parts of its
      * pictures would be missing. Games do that while they start. One that is already being played goes on, and only its next
-     * start is another.
+     * start is another. The same when the graphics chip stopped: the game would only stand still.
      */
-    private fun watchBuffers(attempt: Attempt, secondsBefore: Int, restarts: AtomicBoolean) = viewModelScope.launch(Dispatchers.IO) {
-        while (speed.seconds - secondsBefore < Recovery.WORKS_SECONDS) {
-            val needs = LargeBuffers.needs - attempt.auto
+    private fun watchGame(attempt: Attempt, secondsBefore: Int, restarts: AtomicBoolean) = viewModelScope.launch(Dispatchers.IO) {
+        while (true) {
+            val loads = speed.seconds - secondsBefore < Recovery.WORKS_SECONDS
+            val needs = chipNeeds() + (if (loads) LargeBuffers.needs else emptySet()) - attempt.auto
             if (needs.isNotEmpty()) {
-                restarts.set(true)
-                // At once, because it is a fact, and Android may close the app while the game loads again.
+                if (loads) restarts.set(true)
+                // At once, because it is a fact, and Android or the player may close the app before the game has ended.
                 gameId?.let { learned.save(it, learned.of(it) + needs) }
-                return@launch windows.stopForRestart("it needs $needs")
+                if (loads) windows.stopForRestart("it needs $needs")
+                return@launch
             }
             delay(500)
         }

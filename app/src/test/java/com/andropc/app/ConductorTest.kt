@@ -7,12 +7,14 @@ import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Recovery
 import com.andropc.app.play.SessionSpeed
 import com.andropc.app.play.Shading
+import com.andropc.app.play.Trial
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -211,5 +213,19 @@ class ConductorTest {
             }
             assertTrue("$known $work $rows", rows.drop(5).zipWithNext().count { (a, b) -> a != b } <= 1)
         }
+    }
+
+    /** A game that waits for memory gives no answer about shading, and must not run without its limit for minutes. */
+    @Test
+    fun givesUpATrialThatCannotMeasure() {
+        fun end(chip: (Int) -> Int): Pair<Trial.Result, Double> {
+            val trial = Trial(Shading.FULL, Shading.HALF)
+            return (1..4000).firstNotNullOf { i -> trial.step(0.1, 2, chip(i))?.let { it to i * 0.1 } }
+        }
+        val (nothing, seconds) = end { 56 }
+        assertNull(nothing.helps)
+        assertEquals(9.0, seconds, 1.0)
+        // A bad moment now and then is not the end.
+        assertEquals(false, end { if (it % 75 < 15) 56 else 99 }.first.helps)
     }
 }
