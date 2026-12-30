@@ -563,13 +563,22 @@ int testAlone(IDXGIAdapter1* adapter, const char* without) {
         const std::string all = std::string(",") + (without ? without : "") + ",";
         return all.find(std::string(",") + NAMES[part] + ",") == std::string::npos;
     };
+    // The clock is read as long as the chip works, because it falls as soon as there is nothing more to do.
+    int slowest = 0, fastest = 0;
+    const auto look = [&] {
+        const int now = clockNow();
+        slowest = slowest ? std::min(slowest, now) : now;
+        fastest = std::max(fastest, now);
+    };
     const auto finish = [&](ID3D11Query* last) {
         UINT64 at = 0;
         HRESULT result;
         side->context->End(last);
         side->context->Flush();
-        while ((result = side->context->GetData(last, &at, sizeof(at), 0)) == S_FALSE) Sleep(0);
+        slowest = fastest = 0;
+        while ((result = side->context->GetData(last, &at, sizeof(at), 0)) == S_FALSE) look();
         need(result, "time");
+        if (!fastest) look();
         return at;
     };
     for (int part = 0; part < PARTS; part++) {
@@ -590,18 +599,29 @@ int testAlone(IDXGIAdapter1* adapter, const char* without) {
     need(result, "time");
     for (int part = 0; part < PARTS; part++) {
         if (!wanted(part)) continue;
-        printf("alone, %s:", NAMES[part]);
+        // A whole line, because one without an end does not arrive when the driver stops here.
+        printf("alone, now %s\n", NAMES[part]);
         fflush(stdout);
-        // The first one only wakes the chip up.
+        std::string line;
+        // The first one only wakes the chip up, and shows how often the work has to be done for a time and a clock that can be
+        // trusted. Many small draws are left at once: the processor takes longer for them than the chip, which would then wait.
+        int often = 1;
         for (int round = 0; round < 6; round++) {
             side->context->End(side->times[0].Get());
-            side->work(Part(part));
+            for (int i = 0; i < often; i++) side->work(Part(part));
             const UINT64 end = finish(side->times[1].Get());
-            const int now = clockNow();
             UINT64 start = 0;
             need(side->context->GetData(side->times[0].Get(), &start, sizeof(start), 0), "time");
-            if (round) printf(" %.2f@%d", double(end - start) * 1e6 / double(clock.Frequency) / COUNTS[part], now);
+            const double took = double(end - start) * 1e6 / double(clock.Frequency);
+            if (round) {
+                char text[80];
+                sprintf(text, slowest == fastest ? " %.2f@%d" : " %.2f@%d-%d", took / often / COUNTS[part], slowest, fastest);
+                line += text;
+            } else if (part != PLAIN && part != TOLD) {
+                often = std::clamp(int(15000 / std::max(took, 1.0)) + 1, 1, 40);
+            }
         }
+        printf("alone, %s:%s", NAMES[part], line.c_str());
         ID3D11Resource* const drew = part == PICTURES ? side->targets[0].Get() : part == SHADOWS ? side->shadow.Get() : part == HIDDEN ? side->seen.Get()
             : part == TOLD || part == PLAIN ? side->tiny.Get() : part == ROOMS ? static_cast<ID3D11Resource*>(side->rooms[0].Get()) : side->found[part].Get();
         if (drew) {
@@ -613,6 +633,10 @@ int testAlone(IDXGIAdapter1* adapter, const char* without) {
         printf("\n");
         fflush(stdout);
     }
+    // Everything is measured. What a driver does while it is taken down must not cost the result, so nothing of that is done.
+    printf("result=ok\n");
+    fflush(stdout);
+    TerminateProcess(GetCurrentProcess(), 0);
     return 0;
 }
 

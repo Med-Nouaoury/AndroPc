@@ -27,7 +27,8 @@ inline bool wanted() {
 }
 
 // What the driver does not have. One graphics chip is all that a phone has, so this is the same for every device.
-struct Missing { bool loadNone = false, five = false, six = false; };
+// Only the oldest of the three has another name that does the same, and then nothing has to stand in for it.
+struct Missing { bool loadNone = false, five = false, six = false, noneAtAll = false; };
 inline Missing missing;
 
 constexpr const char* kLoadNone = "VK_KHR_load_store_op_none";
@@ -45,9 +46,11 @@ inline struct {
 #undef F
     PFN_vkGetPhysicalDeviceFeatures2 features;
     PFN_vkGetPhysicalDeviceProperties2 properties;
+    PFN_vkGetPhysicalDeviceFormatProperties2 formats;
 } driver;
 
-// Takes structures that the driver does not know out of chains, and puts them back at the end of the block.
+// Takes structures that the driver does not know out of chains, and puts them back at the end of the block. It has to be made
+// after everything that the chains run through, so that this is still there then.
 class Cut {
 public:
     Cut() = default;
@@ -78,7 +81,8 @@ private:
 // Notes what is missing, and adds it to the list.
 inline void offer(std::vector<VkExtensionProperties>& all) {
     auto has = [&](const char* name) { return std::any_of(all.begin(), all.end(), [&](auto& e) { return !strcmp(e.extensionName, name); }); };
-    missing = {!has(kLoadNone), !has(VK_KHR_MAINTENANCE_5_EXTENSION_NAME), !has(VK_KHR_MAINTENANCE_6_EXTENSION_NAME)};
+    missing = {!has(kLoadNone), !has(VK_KHR_MAINTENANCE_5_EXTENSION_NAME), !has(VK_KHR_MAINTENANCE_6_EXTENSION_NAME),
+               !has(kLoadNone) && !has(VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME)};
     auto add = [&](bool lacks, const char* name) {
         if (!lacks) return;
         VkExtensionProperties& own = all.emplace_back();
@@ -113,8 +117,19 @@ inline void VKAPI_CALL properties(VkPhysicalDevice device, VkPhysicalDevicePrope
     driver.properties(device, out);
 }
 
+// Two kinds of picture came with maintenance5. A driver without it need not even know their numbers.
+inline void VKAPI_CALL formats(VkPhysicalDevice device, VkFormat format, VkFormatProperties2* out) {
+    if (!missing.five || (format != VK_FORMAT_A8_UNORM_KHR && format != VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR)) return driver.formats(device, format, out);
+    out->formatProperties = {};
+    for (auto* at = static_cast<VkBaseOutStructure*>(out->pNext); at; at = at->pNext) {
+        if (at->sType != VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3) continue;
+        auto* more = reinterpret_cast<VkFormatProperties3*>(at);
+        more->linearTilingFeatures = more->optimalTilingFeatures = more->bufferFeatures = 0;
+    }
+}
+
 // Leaves out of a request for a device what the driver would not understand. [names] are the wanted extensions.
-inline void request(const VkDeviceCreateInfo& info, std::vector<const char*>& names, const std::vector<VkExtensionProperties>& offered, Cut& cut) {
+inline void request(const VkDeviceCreateInfo& info, std::vector<const char*>& names, Cut& cut) {
     auto drop = [&](bool lacks, const char* name) {
         if (lacks) names.erase(std::remove_if(names.begin(), names.end(), [&](auto other) { return !strcmp(name, other); }), names.end());
     };
@@ -124,12 +139,9 @@ inline void request(const VkDeviceCreateInfo& info, std::vector<const char*>& na
     if (missing.five) cut.from<void>(&info, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR);
     if (missing.six) cut.from<void>(&info, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES_KHR);
     // The same thing under its first name, with the same numbers.
-    const bool older = std::any_of(offered.begin(), offered.end(), [](auto& e) { return !strcmp(e.extensionName, VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME); });
-    if (missing.loadNone && older) {
-        missing.loadNone = false;
-        if (std::none_of(names.begin(), names.end(), [](auto name) { return !strcmp(name, VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME); }))
-            names.push_back(VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME);
-    }
+    if (missing.loadNone && !missing.noneAtAll &&
+        std::none_of(names.begin(), names.end(), [](auto name) { return !strcmp(name, VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME); }))
+        names.push_back(VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME);
 }
 
 // ---- Pipelines and buffers
@@ -144,20 +156,28 @@ public:
         for (VkShaderModule module : made_) driver.vkDestroyShaderModule(device_, module, nullptr);
     }
 
-    void give(VkPipelineShaderStageCreateInfo& stage, Cut& cut) {
-        if (stage.module) return;
+    VkResult give(VkPipelineShaderStageCreateInfo& stage, Cut& cut) {
+        if (stage.module) return VK_SUCCESS;
         auto* code = cut.from<VkShaderModuleCreateInfo>(&stage, VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-        if (!code) return;
+        if (!code) return VK_SUCCESS;
         // What comes behind it belongs to the stage.
         VkShaderModuleCreateInfo alone = *code;
         alone.pNext = nullptr;
-        if (driver.vkCreateShaderModule(device_, &alone, nullptr, &stage.module) == VK_SUCCESS) made_.push_back(stage.module);
+        const VkResult result = driver.vkCreateShaderModule(device_, &alone, nullptr, &stage.module);
+        if (result == VK_SUCCESS) made_.push_back(stage.module);
+        return result;
     }
 
 private:
     VkDevice device_;
     std::vector<VkShaderModule> made_;
 };
+
+// Nothing was made, and the program has to see that.
+inline VkResult without(VkResult result, uint32_t count, VkPipeline* out) {
+    std::fill(out, out + count, VkPipeline{});
+    return result;
+}
 
 // The upper half has only things that this library does not offer.
 template <typename Info>
@@ -168,15 +188,17 @@ void shorten(Info& info, Cut& cut) {
 
 inline VkResult VKAPI_CALL createGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t count, const VkGraphicsPipelineCreateInfo* infos,
                                                    const VkAllocationCallbacks* allocator, VkPipeline* out) {
-    Cut cut;
-    Modules modules(device);
     std::vector<VkGraphicsPipelineCreateInfo> changed(infos, infos + count);
     std::vector<std::vector<VkPipelineShaderStageCreateInfo>> stages(count);
+    Modules modules(device);
+    Cut cut;
     for (uint32_t i = 0; i < count; i++) {
         shorten(changed[i], cut);
         if (!changed[i].stageCount) continue;
         stages[i].assign(infos[i].pStages, infos[i].pStages + infos[i].stageCount);
-        for (auto& stage : stages[i]) modules.give(stage, cut);
+        for (auto& stage : stages[i]) {
+            if (const VkResult result = modules.give(stage, cut); result != VK_SUCCESS) return without(result, count, out);
+        }
         changed[i].pStages = stages[i].data();
     }
     return driver.vkCreateGraphicsPipelines(device, cache, count, changed.data(), allocator, out);
@@ -184,20 +206,20 @@ inline VkResult VKAPI_CALL createGraphicsPipelines(VkDevice device, VkPipelineCa
 
 inline VkResult VKAPI_CALL createComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t count, const VkComputePipelineCreateInfo* infos,
                                                   const VkAllocationCallbacks* allocator, VkPipeline* out) {
-    Cut cut;
-    Modules modules(device);
     std::vector<VkComputePipelineCreateInfo> changed(infos, infos + count);
+    Modules modules(device);
+    Cut cut;
     for (auto& info : changed) {
         shorten(info, cut);
-        modules.give(info.stage, cut);
+        if (const VkResult result = modules.give(info.stage, cut); result != VK_SUCCESS) return without(result, count, out);
     }
     return driver.vkCreateComputePipelines(device, cache, count, changed.data(), allocator, out);
 }
 
 // Without the flags a view may be used for all that its buffer is for.
 inline VkResult VKAPI_CALL createBufferView(VkDevice device, const VkBufferViewCreateInfo* info, const VkAllocationCallbacks* allocator, VkBufferView* out) {
-    Cut cut;
     VkBufferViewCreateInfo changed = *info;
+    Cut cut;
     cut.from<void>(&changed, VK_STRUCTURE_TYPE_BUFFER_USAGE_FLAGS_2_CREATE_INFO_KHR);
     return driver.vkCreateBufferView(device, &changed, allocator, out);
 }
@@ -260,6 +282,7 @@ inline PFN_vkVoidFunction ofInstance(const char* name) {
     // Always, because Wine asks before anybody has looked at what is missing.
     if (!strcmp(name, "vkGetPhysicalDeviceFeatures2") || !strcmp(name, "vkGetPhysicalDeviceFeatures2KHR")) return reinterpret_cast<PFN_vkVoidFunction>(features);
     if (!strcmp(name, "vkGetPhysicalDeviceProperties2") || !strcmp(name, "vkGetPhysicalDeviceProperties2KHR")) return reinterpret_cast<PFN_vkVoidFunction>(properties);
+    if (!strcmp(name, "vkGetPhysicalDeviceFormatProperties2") || !strcmp(name, "vkGetPhysicalDeviceFormatProperties2KHR")) return reinterpret_cast<PFN_vkVoidFunction>(formats);
     return nullptr;
 }
 
@@ -274,7 +297,7 @@ inline PFN_vkVoidFunction ofDevice(const char* name) {
         {missing.six, "vkCmdBindDescriptorSets2", reinterpret_cast<PFN_vkVoidFunction>(bindDescriptorSets)},
         {missing.six, "vkCmdSetDescriptorBufferOffsets2", reinterpret_cast<PFN_vkVoidFunction>(setDescriptorBufferOffsets)},
         {missing.six, "vkCmdPushConstants2", reinterpret_cast<PFN_vkVoidFunction>(pushConstants)},
-        {missing.loadNone, "vkCmdBeginRendering", reinterpret_cast<PFN_vkVoidFunction>(beginRendering)},
+        {missing.noneAtAll, "vkCmdBeginRendering", reinterpret_cast<PFN_vkVoidFunction>(beginRendering)},
     };
     for (auto& one : all) {
         const size_t length = strlen(one.name);

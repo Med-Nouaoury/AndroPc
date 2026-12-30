@@ -81,7 +81,7 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
         }
 
         /** In which part "gfxtest64.exe pace alone" stopped when it did not reach its end, or null when it did not get to the first. */
-        fun lastPart(output: String) = Regex("""^alone, (?:first )?(\w+)""", RegexOption.MULTILINE).findAll(output).lastOrNull()?.groupValues?.get(1)
+        fun lastPart(output: String) = Regex("""^alone, (?:(?:first|now) )?(\w+)""", RegexOption.MULTILINE).findAll(output).lastOrNull()?.groupValues?.get(1)
 
         /** Reads "pace, TITLE: name 1.0 2.0 other 3.0 4.0". */
         private fun numbers(output: String, title: String): Map<String, List<Double>> {

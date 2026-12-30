@@ -92,6 +92,7 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
     auto get = [&](const char* name) { return find(*out, name); };
     lent::driver.features = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(get("vkGetPhysicalDeviceFeatures2"));
     lent::driver.properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(get("vkGetPhysicalDeviceProperties2"));
+    lent::driver.formats = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties2>(get("vkGetPhysicalDeviceFormatProperties2"));
     extensions = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(get("vkEnumerateDeviceExtensionProperties"));
     createRealDevice = reinterpret_cast<PFN_vkCreateDevice>(get("vkCreateDevice"));
     findInDevice = reinterpret_cast<PFN_vkGetDeviceProcAddr>(get("vkGetDeviceProcAddr"));
@@ -123,13 +124,13 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
     std::vector<const char*> names(info->ppEnabledExtensionNames, info->ppEnabledExtensionNames + info->enabledExtensionCount);
     VkDeviceCreateInfo changed = *info;
     lent::Cut cut;
-    lent::request(changed, names, offered(physical), cut);
+    lent::request(changed, names, cut);
     understood(changed.pNext);
     changed.enabledExtensionCount = static_cast<uint32_t>(names.size());
     changed.ppEnabledExtensionNames = names.data();
     const VkResult result = createRealDevice(physical, &changed, allocator, out);
     fprintf(stderr, "missing: device made with %zu extensions, result %d, load none %d, maintenance5 %d, maintenance6 %d\n", names.size(), result,
-           lent::missing.loadNone, lent::missing.five, lent::missing.six);
+           lent::missing.noneAtAll, lent::missing.five, lent::missing.six);
 #define F(name)                                                                                                       \
     Counted<N_##name, PFN_##name>::real = reinterpret_cast<PFN_##name>(findInDevice(*out, #name));                    \
     lent::driver.name = Counted<N_##name, PFN_##name>::call;

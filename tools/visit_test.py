@@ -14,6 +14,8 @@ if line == "devices": print("List of devices attached" + os.environ.get("PHONES"
 elif "ps -A" in line: print("ARGS\\nC:\\\\windows\\\\system32\\\\services.exe\\n" + os.environ.get("GAME", ""))
 elif "ls files/sessions" in line: print("one.csv\\ntwo.csv")
 elif " du " in line: print("4 .")
+elif "cat files/ways-so-far.txt" in line: print("half of it")
+elif "cat files/ways.txt files/ways-so-far.txt" in line: print("late")
 elif "cat files/ways.txt" in line: print(os.environ.get("WAYS", "Playcrest 1\\nchosen: own, old ways: m"))
 elif " cat " in line: print("time,pictures")
 elif " tar " in line: print("x" * 5000)
@@ -47,7 +49,7 @@ assert calls.index(" tar ") < calls.index("rm -f") < calls.index("install -r"), 
 starts = [x for x in calls.splitlines() if "am start" in x]
 assert len(starts) == 2 and all("/.MainActivity" in x for x in starts) and "find-ways" in starts[1], calls
 assert "ways: chosen: own, old ways: m" in out and calls.index("install -r") < calls.index("find-ways") < calls.index("notification"), out + calls
-assert "facts: 10 of 10" in out and "is open" in out, out
+assert "facts: 11 of 11" in out and "is open" in out, out
 out, calls, took, code = visit(f)
 assert "less than half a day ago" in out and not calls and code, out + calls
 out, calls, took, code = visit(f, "--again", "--look")
@@ -62,11 +64,25 @@ assert "without a copy" in out and "rm -f" not in calls and "install" not in cal
 out, calls, took, code = visit(fresh(), "--limit", "6", SLOW="install -r")
 assert "time for this visit is over" in out and took < 9 and code, f"{out} {took}"
 out, calls, took, code = visit(fresh(), "--limit", "24", WAYS="")
-assert "not finished yet" in out and "notification" in calls and took < 24, f"{out} {took}"
+assert "not finished yet, what there is was copied" in out and "notification" in calls and took < 24, f"{out} {took}"
+
+# The table of the two graphics drivers: the clock counts, and so does what was drawn.
+sys.path.insert(0, str(HERE))
+import drivers
+made = drivers.table("""== own driver alone: exit code 0, 4000 ms
+alone, now rooms
+alone, rooms: 200.00@600 210.00@500-700 200.00@600 average 82.250
+alone, plain: 1.00@600 average 62.309
+== phone's driver alone: exit code 0, 4000 ms
+alone, rooms: 160.00@600 160.00@600 average 82.260
+alone, plain: 0.50@600 average 11.000
+alone, now near
+== something else: exit code 0, 1 ms
+alone, plain: 9.00@600""")
+assert "200.00us 600MHz 1.00" in made and "160.00us 600MHz 0.80\n" in made and made.count("WRONG") == 1 and "0.50us 600MHz 0.50 WRONG" in made, made
 
 # The line for crashes, in a real shell with pretended programs: only a number may reach logcat, and the newest lines of our
 # own programs are kept. logcat counts with -t before it looks at whose lines they are.
-sys.path.insert(0, str(HERE))
 import visit as real
 shell = shutil.which("sh")
 if shell:

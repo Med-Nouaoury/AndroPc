@@ -44,6 +44,7 @@ namespace {
     F(vkGetDeviceProcAddr) F(vkCreateDevice) F(vkDestroyDevice) F(vkEnumerateDeviceExtensionProperties)              \
     F(vkGetPhysicalDeviceProperties) F(vkGetPhysicalDeviceMemoryProperties) F(vkGetDeviceQueue)                      \
     F(vkEnumeratePhysicalDevices) F(vkGetPhysicalDeviceFeatures2) F(vkGetPhysicalDeviceProperties2)                  \
+    F(vkGetPhysicalDeviceFormatProperties2)                                                                          \
     F(vkQueueSubmit) F(vkQueueSubmit2) F(vkQueueSubmit2KHR) F(vkQueueBindSparse) F(vkQueueWaitIdle)                  \
     F(vkDeviceWaitIdle) F(vkCreateImage) F(vkDestroyImage) F(vkGetImageMemoryRequirements) F(vkBindImageMemory)      \
     F(vkCreateBuffer) F(vkDestroyBuffer) F(vkGetBufferMemoryRequirements) F(vkBindBufferMemory) F(vkAllocateMemory)  \
@@ -228,6 +229,7 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
 #undef F
     lent::driver.features = driver.vkGetPhysicalDeviceFeatures2;
     lent::driver.properties = driver.vkGetPhysicalDeviceProperties2;
+    lent::driver.formats = driver.vkGetPhysicalDeviceFormatProperties2;
     const bool dxvk = about.pEngineName && !strcmp(about.pEngineName, "DXVK");
     if (dxvk || (about.pEngineName && !strncmp(about.pEngineName, "vkd3d", 5))) {
         auto& known = dxvk ? dxvkDevices : vkd3dDevices;
@@ -282,7 +284,7 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
     }
     VkDeviceCreateInfo changed = *info;
     lent::Cut cut;
-    if (lent::wanted()) lent::request(changed, names, offered, cut);
+    if (lent::wanted()) lent::request(changed, names, cut);
     VkPhysicalDeviceFragmentShadingRateFeaturesKHR rates{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
     if (lighter::wanted() && contains(offered, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
         VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &rates};
@@ -327,7 +329,7 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
 #define F(name) lent::driver.name = reinterpret_cast<PFN_##name>(find(*out, #name));
         LENT_FUNCTIONS(F)
 #undef F
-        say("parts lent to the driver: load none %d, maintenance5 %d, maintenance6 %d", lent::missing.loadNone, lent::missing.five, lent::missing.six);
+        say("parts lent to the driver: load none %d, maintenance5 %d, maintenance6 %d", lent::missing.noneAtAll, lent::missing.five, lent::missing.six);
     }
     return VK_SUCCESS;
 }

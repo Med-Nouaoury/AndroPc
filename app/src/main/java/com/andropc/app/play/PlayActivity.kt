@@ -51,6 +51,9 @@ import kotlinx.coroutines.runInterruptible
 /** What [Windows.chooseWays] found out, for tools/visit.py. */
 private const val WAYS_LOG = "ways.txt"
 
+/** The same while it is still being written, for a visit that ends too early. */
+private const val WAYS_SO_FAR = "ways-so-far.txt"
+
 /** Shows a running Windows program, or one of the app's own tests when no program is given. */
 class PlayActivity : ComponentActivity() {
     private val model: PlayViewModel by viewModels()
@@ -222,7 +225,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
                 when {
                     setup -> windows.install(File(folder!!), program!!, show).also { installedStore(getApplication()).add(it.installed.orEmpty()) }
                     folder != null && program != null -> KeptLog(File(app.filesDir, KeptLog.FOLDER)).use { play(File(folder), program, it, show) }
-                    ways -> windows.chooseWays(show).also { File(app.filesDir, WAYS_LOG).writeText(it.log) }
+                    ways -> windows.chooseWays(show) { File(app.filesDir, WAYS_SO_FAR).writeText(it) }.also { File(app.filesDir, WAYS_LOG).writeText(it.log) }
                     measures -> windows.speedTest(show)
                     else -> windows.needsTest(show, NeedsStore(getApplication())::write)
                 }

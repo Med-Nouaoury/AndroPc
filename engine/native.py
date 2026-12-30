@@ -12,7 +12,7 @@ python -I engine/native.py test               (tests our own changes to DXVK on 
 python -I engine/native.py test missing       (only app/src/main/cpp/missing_parts.h)
 Needs git, the Android NDK and its CMake package for ninja.
 """
-import hashlib, os, pathlib, re, shutil, struct, subprocess, sys, urllib.request, zipfile
+import concurrent.futures, hashlib, os, pathlib, re, shutil, struct, subprocess, sys, urllib.request, zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 BUILD = HERE / "build/native"
@@ -223,16 +223,20 @@ def missing(folder):
     phone = ("VK_EXT_descriptor_buffer,VK_EXT_graphics_pipeline_library,VK_KHR_pipeline_library,VK_EXT_extended_dynamic_state3,"
              "VK_KHR_dynamic_rendering_local_read,VK_KHR_map_memory2,VK_EXT_map_memory_placed,VK_EXT_mutable_descriptor_type,"
              "VK_KHR_vertex_attribute_divisor,VK_KHR_shader_untyped_pointers")
+    def draw(hidden, words):
+        done = subprocess.run([str(where / "gfxtest64.exe"), *words], cwd=where, capture_output=True, text=True, timeout=90,
+                              env={**os.environ, "PLAYCREST_HIDE": hidden, "DXVK_LOG_PATH": "none", "__GL_SHADER_DISK_CACHE": "0"})
+        works = done.returncode == 0 and "result=ok" in done.stdout and "maintenance5 1, maintenance6 1" in done.stderr
+        return works, f"== {len(hidden.split(',')) if hidden else 0} more parts hidden, {' '.join(words)}: {'ok' if works else 'FAILED'}" + ("" if works else "\n" + (done.stdout + done.stderr)[-1500:])
+
+    # Three at once, because only what they draw counts here and not how fast.
+    runs = [(hidden, words) for hidden in (phone, phone + ",VK_EXT_load_store_op_none", "", "VK_EXT_load_store_op_none")
+            for words in (["11", "1"], ["textures"], ["pace", "wh"], ["pace", "alone", "scattered"])]
     good = True
-    for hidden in (phone, phone + ",VK_EXT_load_store_op_none", "", "VK_EXT_load_store_op_none"):
-        for words in (["11", "1"], ["textures"], ["pace", "wh"]):
-            done = subprocess.run([str(where / "gfxtest64.exe"), *words], cwd=where, capture_output=True, text=True, timeout=60,
-                                  env={**os.environ, "PLAYCREST_HIDE": hidden, "DXVK_LOG_PATH": "none", "__GL_SHADER_DISK_CACHE": "0"})
-            works = done.returncode == 0 and "result=ok" in done.stdout and "maintenance5 1, maintenance6 1" in done.stderr
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        for works, text in pool.map(lambda run: draw(*run), runs):
             good &= works
-            print(f"== {len(hidden.split(',')) if hidden else 0} more parts hidden, {' '.join(words)}: {'ok' if works else 'FAILED'}", flush=True)
-            if not works:
-                print((done.stdout + done.stderr)[-1500:])
+            print(text, flush=True)
     print("PASSED" if good else "FAILED", flush=True)
     return good
 

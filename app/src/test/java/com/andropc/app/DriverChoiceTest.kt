@@ -84,7 +84,7 @@ class DriverChoiceTest {
     @Test
     fun knowsWhereADriverStopped() {
         assertEquals("rooms", DriverChoice.lastPart("screen=1950x900\nalone, first pictures\nalone, first rooms\n"))
-        assertEquals("hidden", DriverChoice.lastPart("alone, first told\nalone, pictures: 1152.05@680 1150.10@680 average 82.545\nalone, hidden: 52.10@"))
+        assertEquals("hidden", DriverChoice.lastPart("alone, first told\nalone, now pictures\nalone, pictures: 1152.05@680 1150.10@629-680 average 82.545\nalone, now hidden\n"))
         assertEquals(null, DriverChoice.lastPart("directx11=failed 80004005\nresult=failed"))
     }
 }

@@ -104,6 +104,8 @@ FACTS = {
     "games.txt": f"run-as {APP} sh -c 'cat files/logs/earlier-*.txt; echo; echo ==== the last game; cat files/logs/last-*.txt'",
     "phone.txt": "getprop ro.build.version.release; cat /proc/meminfo; df /data; dumpsys battery; dumpsys thermalservice;"
                  " for f in gpu_available_frequencies thermal_pwrlevel num_pwrlevels gpuclk; do echo $f; cat /sys/class/kgsl/kgsl-3d0/$f; done",
+    # What an earlier visit measured and was over too soon to bring along. The next measurement writes over it.
+    "ways-late.txt": f"run-as {APP} sh -c 'cat files/ways.txt files/ways-so-far.txt'",
     # What the phone's own graphics driver says about itself.
     "vulkan.txt": "cmd gpu vkjson",
     # How full the graphics driver's own store of prepared shaders is (it forgets some when it is full), and for which games.
@@ -171,7 +173,7 @@ def ways(phone, folder):
     The owner's first game then starts at once, and what was measured is known without a game."""
     if phone.playing():
         return "not tried, a game started"
-    phone.shell(f"run-as {APP} sh -c 'rm -f files/ways.txt; touch files/find-ways'; am start -S -n {APP}/.MainActivity >/dev/null", most=12)
+    phone.shell(f"run-as {APP} sh -c 'rm -f files/ways.txt files/ways-so-far.txt; touch files/find-ways'; am start -S -n {APP}/.MainActivity >/dev/null", most=12)
     while phone.left() > 12:
         time.sleep(3)
         text = phone.shell(f"run-as {APP} cat files/ways.txt 2>/dev/null; true", most=8)
@@ -179,7 +181,10 @@ def ways(phone, folder):
             (folder / "ways.txt").write_text(text, encoding="utf-8")
             chosen = [x for x in text.splitlines() if x.startswith("chosen: ")]
             return chosen[0] if chosen else "failed, see ways.txt"
-    return "not finished yet. The app goes on by itself, and the next recording has the result"
+    text = phone.shell(f"run-as {APP} cat files/ways-so-far.txt 2>/dev/null; true", most=8)
+    if text:
+        (folder / "ways-so-far.txt").write_text(text, encoding="utf-8")
+    return "not finished yet" + (", what there is was copied" if text else "") + ". The app goes on by itself, and the next visit brings the rest"
 
 
 def main():
