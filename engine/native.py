@@ -9,6 +9,7 @@ The 32-bit files stay as released, because Windows has no such mix for 32-bit pr
 
 python -I engine/native.py [dxvk] [vkd3d]     (after wine.py, which unpacks the released files)
 python -I engine/native.py test               (tests our own changes to DXVK on this PC's graphics card)
+python -I engine/native.py test missing       (only app/src/main/cpp/missing_parts.h)
 Needs git, the Android NDK and its CMake package for ninja.
 """
 import hashlib, os, pathlib, re, shutil, struct, subprocess, sys, urllib.request, zipfile
@@ -208,6 +209,34 @@ def shaders(folder):
     return good
 
 
+def missing(folder):
+    """Draws with a driver that lacks what a phone's own one lacks, see app/src/main/cpp/missing_parts.h."""
+    where = folder / "missing"
+    where.mkdir(exist_ok=True)
+    run(BUILD / COMPILER / "bin/x86_64-w64-mingw32-g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
+        "-static", "-shared", f"-I{HERE.parent / 'app/src/main/cpp'}", f"-I{BUILD / 'dxvk/include/vulkan/include'}",
+        HERE / "native/missing_test.cpp", "-o", where / "winevulkan.dll")
+    for dll in ("src/d3d11/d3d11.dll", "src/dxgi/dxgi.dll"):
+        shutil.copy(BUILD / "dxvk-pc" / dll, where)
+    shutil.copy(HERE.parent / "app/src/main/assets/engine/gfxtest64.exe", where)
+    # What the driver 512.762 of an Adreno 750 does not have, and then a driver that also lacks the older name of LOAD_OP_NONE.
+    phone = ("VK_EXT_descriptor_buffer,VK_EXT_graphics_pipeline_library,VK_KHR_pipeline_library,VK_EXT_extended_dynamic_state3,"
+             "VK_KHR_dynamic_rendering_local_read,VK_KHR_map_memory2,VK_EXT_map_memory_placed,VK_EXT_mutable_descriptor_type,"
+             "VK_KHR_vertex_attribute_divisor,VK_KHR_shader_untyped_pointers")
+    good = True
+    for hidden in (phone, phone + ",VK_EXT_load_store_op_none", "", "VK_EXT_load_store_op_none"):
+        for words in (["11", "1"], ["textures"], ["pace", "wh"]):
+            done = subprocess.run([str(where / "gfxtest64.exe"), *words], cwd=where, capture_output=True, text=True, timeout=60,
+                                  env={**os.environ, "PLAYCREST_HIDE": hidden, "DXVK_LOG_PATH": "none", "__GL_SHADER_DISK_CACHE": "0"})
+            works = done.returncode == 0 and "result=ok" in done.stdout and "maintenance5 1, maintenance6 1" in done.stderr
+            good &= works
+            print(f"== {len(hidden.split(',')) if hidden else 0} more parts hidden, {' '.join(words)}: {'ok' if works else 'FAILED'}", flush=True)
+            if not works:
+                print((done.stdout + done.stderr)[-1500:])
+    print("PASSED" if good else "FAILED", flush=True)
+    return good
+
+
 def test():
     """Draws the same with and without our options, and with the DirectX of this PC."""
     objects, folder = build("dxvk", pc=True), BUILD / "test"
@@ -218,6 +247,8 @@ def test():
         (folder / "layer").mkdir(exist_ok=True)
         shutil.copy(objects / dll, folder / "layer")
         shutil.copy(folder / "textures_test.exe", folder / "layer")
+    if sys.argv[2:] == ["missing"]:
+        sys.exit(0 if missing(folder) else 1)
     if sys.argv[2:] == ["shaders"]:
         sys.exit(0 if shaders(folder) else 1)
     # How much memory the layer takes that no texture is in, with the pieces of 0.8.3 and earlier and those of a phone now.

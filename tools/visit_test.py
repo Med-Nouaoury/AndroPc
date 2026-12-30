@@ -18,6 +18,7 @@ elif "cat files/ways.txt" in line: print(os.environ.get("WAYS", "Playcrest 1\\nc
 elif " cat " in line: print("time,pictures")
 elif " tar " in line: print("x" * 5000)
 elif "logcat" in line: print("Numbers")
+elif "vkjson" in line: print("{}")
 elif "pidof" in line: print("77")
 elif "rm -f" in line: print("done")
 elif "sha256sum" in line: print("0" * 64)
@@ -46,7 +47,7 @@ assert calls.index(" tar ") < calls.index("rm -f") < calls.index("install -r"), 
 starts = [x for x in calls.splitlines() if "am start" in x]
 assert len(starts) == 2 and all("/.MainActivity" in x for x in starts) and "find-ways" in starts[1], calls
 assert "ways: chosen: own, old ways: m" in out and calls.index("install -r") < calls.index("find-ways") < calls.index("notification"), out + calls
-assert "facts: 9 of 9" in out and "is open" in out, out
+assert "facts: 10 of 10" in out and "is open" in out, out
 out, calls, took, code = visit(f)
 assert "less than half a day ago" in out and not calls and code, out + calls
 out, calls, took, code = visit(f, "--again", "--look")

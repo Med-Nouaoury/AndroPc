@@ -5,6 +5,7 @@
 // ANDROPC_VULKAN  the driver to use
 // ANDROPC_SCREEN  the app's socket
 // ANDROPC_SHADING  see lighter_shading.h
+// ANDROPC_LENT  see missing_parts.h
 #define VK_NO_PROTOTYPES
 #include <dlfcn.h>
 #include <stdlib.h>
@@ -25,6 +26,7 @@
 #include <vector>
 
 #include "lighter_shading.h"
+#include "missing_parts.h"
 #include "speed_limit.h"
 #include "windows_side.h"
 
@@ -41,7 +43,7 @@ namespace {
 #define DRIVER_FUNCTIONS(F)                                                                                          \
     F(vkGetDeviceProcAddr) F(vkCreateDevice) F(vkDestroyDevice) F(vkEnumerateDeviceExtensionProperties)              \
     F(vkGetPhysicalDeviceProperties) F(vkGetPhysicalDeviceMemoryProperties) F(vkGetDeviceQueue)                      \
-    F(vkEnumeratePhysicalDevices) F(vkGetPhysicalDeviceFeatures2)                                                    \
+    F(vkEnumeratePhysicalDevices) F(vkGetPhysicalDeviceFeatures2) F(vkGetPhysicalDeviceProperties2)                  \
     F(vkQueueSubmit) F(vkQueueSubmit2) F(vkQueueSubmit2KHR) F(vkQueueBindSparse) F(vkQueueWaitIdle)                  \
     F(vkDeviceWaitIdle) F(vkCreateImage) F(vkDestroyImage) F(vkGetImageMemoryRequirements) F(vkBindImageMemory)      \
     F(vkCreateBuffer) F(vkDestroyBuffer) F(vkGetBufferMemoryRequirements) F(vkBindBufferMemory) F(vkAllocateMemory)  \
@@ -151,6 +153,15 @@ VkResult VKAPI_CALL enumerateDeviceExtensions(VkPhysicalDevice device, const cha
     if (layer) return driver.vkEnumerateDeviceExtensionProperties(device, layer, count, out);
     auto all = list(driver.vkEnumerateDeviceExtensionProperties, device, layer);
     all.erase(std::remove_if(all.begin(), all.end(), hidden), all.end());
+    if (lent::wanted()) {
+        static std::atomic_flag told = ATOMIC_FLAG_INIT;
+        if (!told.test_and_set()) {
+            std::string names;
+            for (auto& one : all) names += std::string(" ") + one.extensionName;
+            fprintf(stderr, "Playcrest: the driver has%s\n", names.c_str());
+        }
+        lent::offer(all);
+    }
     // One side decides how fine to draw, and with this option it is ours.
     auto rates = [](auto& e) { return !strcmp(e.extensionName, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME); };
     if (lighter::wanted()) all.erase(std::remove_if(all.begin(), all.end(), rates), all.end());
@@ -215,6 +226,8 @@ VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAll
 #define F(name) driver.name = reinterpret_cast<PFN_##name>(driver.find(*out, #name));
     DRIVER_FUNCTIONS(F)
 #undef F
+    lent::driver.features = driver.vkGetPhysicalDeviceFeatures2;
+    lent::driver.properties = driver.vkGetPhysicalDeviceProperties2;
     const bool dxvk = about.pEngineName && !strcmp(about.pEngineName, "DXVK");
     if (dxvk || (about.pEngineName && !strncmp(about.pEngineName, "vkd3d", 5))) {
         auto& known = dxvk ? dxvkDevices : vkd3dDevices;
@@ -235,6 +248,8 @@ void VKAPI_CALL destroyInstance(VkInstance instance, const VkAllocationCallbacks
 }
 
 // ---- Devices
+
+PFN_vkVoidFunction find(VkDevice device, const char* name);
 
 struct Device {
     VkDevice handle;
@@ -266,6 +281,8 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
         }
     }
     VkDeviceCreateInfo changed = *info;
+    lent::Cut cut;
+    if (lent::wanted()) lent::request(changed, names, offered, cut);
     VkPhysicalDeviceFragmentShadingRateFeaturesKHR rates{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
     if (lighter::wanted() && contains(offered, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
         VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &rates};
@@ -302,8 +319,16 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
         device.perDraw = isOneOf(dxvkDevices);
         device.limitsItself = device.perDraw || isOneOf(vkd3dDevices);
     }
-    std::lock_guard<std::mutex> guard(devicesLock);
-    devices[*out] = device;
+    {
+        std::lock_guard<std::mutex> guard(devicesLock);
+        devices[*out] = device;
+    }
+    if (lent::wanted()) {
+#define F(name) lent::driver.name = reinterpret_cast<PFN_##name>(find(*out, #name));
+        LENT_FUNCTIONS(F)
+#undef F
+        say("parts lent to the driver: load none %d, maintenance5 %d, maintenance6 %d", lent::missing.loadNone, lent::missing.five, lent::missing.six);
+    }
     return VK_SUCCESS;
 }
 
@@ -893,12 +918,8 @@ bool isMissing(const char* name) {
     return std::any_of(std::begin(names), std::end(names), [&](auto other) { return !strcmp(name, other); });
 }
 
-}  // namespace
-
-EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, const char* name) {
-    if (!strcmp(name, "vkGetDeviceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(vkGetDeviceProcAddr);
-    auto own = ours().find(name);
-    if (own != ours().end()) return own->second;
+// Of the driver, or of what stands in front of it here.
+PFN_vkVoidFunction find(VkDevice device, const char* name) {
     if (lighter::wanted()) {
         std::lock_guard<std::mutex> guard(devicesLock);
         auto known = devices.find(device);
@@ -909,10 +930,25 @@ EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, const 
     return driver.vkGetDeviceProcAddr && !isMissing(name) ? driver.vkGetDeviceProcAddr(device, name) : nullptr;
 }
 
+}  // namespace
+
+EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, const char* name) {
+    if (!strcmp(name, "vkGetDeviceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(vkGetDeviceProcAddr);
+    auto own = ours().find(name);
+    if (own != ours().end()) return own->second;
+    if (lent::wanted()) {
+        if (auto function = lent::ofDevice(name)) return function;
+    }
+    return find(device, name);
+}
+
 EXPORT PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char* name) {
     if (!strcmp(name, "vkGetInstanceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(vkGetInstanceProcAddr);
     if (!strcmp(name, "vkGetDeviceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(vkGetDeviceProcAddr);
     auto own = ours().find(name);
     if (own != ours().end()) return own->second;
+    if (lent::wanted()) {
+        if (auto function = lent::ofInstance(name)) return function;
+    }
     return loadDriver() && !isMissing(name) ? driver.find(instance, name) : nullptr;
 }

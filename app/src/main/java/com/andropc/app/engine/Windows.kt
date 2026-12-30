@@ -162,9 +162,39 @@ class Windows(
      * ways are right for this phone. For tools/visit.py, so that this does not need a game nor its player's time.
      */
     fun chooseWays(onProgress: (PlayState) -> Unit) = play(onProgress) { log ->
+        measurePhonesDriver(log)
         val text = if (driver.exists()) driver.readText() else OLDER_DRIVER
         log.append("chosen: ${DriverChoice.read(text).describe()}\n")
         ProgramRun(0, 0, "result=ok")
+    }
+
+    /**
+     * How fast the driver that came with the phone does the same work as the app's own one. No game uses it: it only shows what
+     * this chip is able to do, and so what is still to be gained. What it lacks for DXVK is lent to it, see missing_parts.h.
+     * The two take turns, because the chip gets slower while it gets hot.
+     */
+    private fun measurePhonesDriver(log: StringBuilder) {
+        val program = context.unpackAsset("engine/gfxtest64.exe", File(home, "gfxtest64.exe")).path
+        val phones = mapOf("ANDROPC_VULKAN" to PHONES_DRIVER, "ANDROPC_LENT" to "1")
+        fun test(name: String, extra: Map<String, String>, vararg words: String) =
+            run(Step(name, 15, program, *words, graphics = true, extra = extra, check = true), log).also { if (it.exitCode == null) stopAll() }
+        // Reading memory all over takes most of the time and says more about where the memory lies than about the driver.
+        val without = linkedSetOf("scattered")
+        var failures = 0
+        for (turn in 1..3) {
+            if (stopReport != null) return
+            test("own driver alone, $turn", emptyMap(), "pace", "alone", without.joinToString(","))
+            while (stopReport == null && failures < 3) {
+                val output = test("phone's driver alone, $turn", phones, "pace", "alone", without.joinToString(",")).output
+                if ("result=ok" in output) break
+                failures++
+                // It stopped in the part that was named last. The others can still be measured.
+                without += DriverChoice.lastPart(output) ?: return
+            }
+        }
+        if (stopReport == null) test("phone's driver, DirectX 11", phones, "11", "2")
+        // What the tests drew says nothing about a game.
+        GraphicsMemory.forget()
     }
 
     private fun graphics(need: Need, log: StringBuilder, program: String, vararg arguments: String): ProgramRun {
@@ -478,11 +508,6 @@ class Windows(
                 if (stopReport != null) return
                 choice = choice.copy(old = others + DriverChoice.compare(output, tried), measured = "${choice.measured} $tried: ${DriverChoice.summary(output)}".trim())
             }
-            // The same work with the driver that came with the phone, as far as that one can run it. Only for the report: it shows
-            // what this chip is able to do, and so what is still to be gained here.
-            val phones = run(Step("the phone's own graphics driver", 15, program.path, "pace", "wh", graphics = true, extra = mapOf("ANDROPC_VULKAN" to PHONES_DRIVER), check = true), log)
-            if (stopReport != null) return
-            choice = choice.copy(measured = "${choice.measured} phone: ${DriverChoice.summary(phones.output)}")
             for (old in listOf(choice.old, DriverChoice.WAYS).distinct()) {
                 choice = choice.copy(old = old)
                 driver.writeText(choice.write())

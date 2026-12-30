@@ -381,6 +381,16 @@ So the chip does overlap small steps when it may, and `w` already makes those 29
 
 The phone's own test now draws this half too: a second pass with depth the other way round, begun by a draw that writes depth and a buffer, and a third one that goes on with what is left. The names of prepared shaders stay the same, so nothing has to be prepared again.
 
+**The first session with 0.9.4.** On 2026-12-30 it started at the first try, without the crashes of the evening before, and drew 24 pictures on average in 312 s. The same six minutes of 0.9.1 had about 26, at another place in the game. The chip was 99% busy at 629 MHz, with headroom 0.92 to 0.95 from the third minute. `kept 0` again: the session with the older driver had replaced the list of prepared shaders. So nothing was gained, as expected, and nothing was lost that can be told from chance.
+
+**What the phone's own driver could show.** All numbers so far compare our driver with itself. Nobody has published a measurement of Qualcomm's driver against Turnip in DirectX games on this chip, and the two tests on the chip before it, in other programs, disagree. A developer of Turnip who compared recordings of games draw by draw says it is sometimes faster and sometimes noticeably slower, without numbers. So this phone has to answer.
+
+DXVK 3.2.1 refuses the phone's driver (512.762.1, Vulkan 1.3). It names only the first missing thing, but it asks in a fixed order, so everything before it is there. A [public report of the same driver](https://vulkan.gpuinfo.org/displayreport.php?id=53683) shows the rest: three extensions, `VK_KHR_load_store_op_none` (there under its older name), `VK_KHR_maintenance5` and `VK_KHR_maintenance6`. What DXVK uses of them can be made from older commands, and `app/src/main/cpp/missing_parts.h` does that. On a PC, with these parts and everything else that the phone's driver lacks hidden from DXVK, all pictures are the same as without (`engine/native.py test missing`).
+
+This is for a measurement only. A visit with the cable lets `gfxtest64.exe pace alone` run three times with each driver, in turns, and writes down the chip's clock with every number. No game can choose this driver, for good reasons: DXVK's makers do not support it, and there are reports of [missing buildings](https://github.com/doitsujin/dxvk/issues/6077) and [frozen animations](https://github.com/doitsujin/dxvk/issues/4619) with it. What the numbers decide:
+- The phone's driver needs clearly less time for some kind of work, 15% or more at the same clock: that kind is where our driver can still learn, and only there is it worth looking at what the other one does.
+- About the same everywhere: the chip is used as well as its maker does it. What is left is heat and the game's own work.
+
 **What it means for 40.** Neither the heat nor the work alone is enough. Clock at 900 MHz gives about 31 pictures; with 10 to 15% less work on top 34 to 36. The rest has no known source yet.
 
 So nothing measured so far brings 40 pictures into reach. The second and third session with 0.9.0 confirmed one thing: `kept 7573 lost 0` and `kept 7624 lost 0`, so prepared shaders now stay.

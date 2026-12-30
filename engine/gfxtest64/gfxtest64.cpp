@@ -27,7 +27,8 @@ namespace dxc {
 
 using Microsoft::WRL::ComPtr;
 
-int testPace(IDXGIAdapter1* adapter, const char* ways);  // pace.cpp
+int testPace(IDXGIAdapter1* adapter, const char* ways);
+int testAlone(IDXGIAdapter1* adapter, const char* without);  // pace.cpp
 int testTextures(IDXGIAdapter1* adapter);
 
 namespace {
@@ -520,6 +521,7 @@ int main(int count, char** words) {
         printf("adapter name: %ls, video memory: %llu MB\n", card.Description, static_cast<unsigned long long>(card.DedicatedVideoMemory >> 20));
         fflush(stdout);
         if (textures) failures += testTextures(adapter.Get());
+        else if (pace && count > 2 && !strcmp(words[2], "alone")) failures += testAlone(adapter.Get(), count > 3 ? words[3] : nullptr);
         else if (pace) failures += testPace(adapter.Get(), count > 2 ? words[2] : nullptr);
         else if (twelve) Test12().go(window, factory.Get(), adapter.Get());
         else test11(window, factory.Get(), adapter.Get());

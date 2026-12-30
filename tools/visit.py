@@ -104,6 +104,8 @@ FACTS = {
     "games.txt": f"run-as {APP} sh -c 'cat files/logs/earlier-*.txt; echo; echo ==== the last game; cat files/logs/last-*.txt'",
     "phone.txt": "getprop ro.build.version.release; cat /proc/meminfo; df /data; dumpsys battery; dumpsys thermalservice;"
                  " for f in gpu_available_frequencies thermal_pwrlevel num_pwrlevels gpuclk; do echo $f; cat /sys/class/kgsl/kgsl-3d0/$f; done",
+    # What the phone's own graphics driver says about itself.
+    "vulkan.txt": "cmd gpu vkjson",
     # How full the graphics driver's own store of prepared shaders is (it forgets some when it is full), and for which games.
     "shaders.txt": f"run-as {APP} sh -c 'cd no_backup/shaders && du -sk . && find . -type f | wc -l && ls -la . *' | head -n 60;"
                    f" run-as {APP} ls -la files/windows/drive_c/users/player/AppData/Local/dxvk; grep ' /data ' /proc/mounts",

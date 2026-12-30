@@ -3,14 +3,17 @@
 // of a program the old way. So this makes two, lets them do the same work in turns, and compares the chip's time. Because they
 // take turns, it does not matter that the chip's clock changes with the heat. Both have to draw exactly the same. Then it
 // makes two more, of which the first has the old way: two devices are never quite as fast as each other, and only what is
-// faster both times is faster because of its way.
+// faster both times is faster because of its way. "gfxtest64.exe pace alone" is for drivers that cannot be in one program: see
+// testAlone.
 #define NOMINMAX
+#define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
 #include <d3d11_1.h>
 #include <dxgi1_4.h>
 #include <algorithm>
 #include <memory>
 #include <stdio.h>
+#include <string>
 #include <string.h>
 #include <vector>
 #include <wrl/client.h>
@@ -537,7 +540,81 @@ void Pair::measure(IDXGIAdapter1* adapter, const char* ways) {
     for (int part : {TEXTURES, STEPS, WHOLE, FREE, GATHER, NEAR_BY, SCATTERED}) compare(NAMES[part], sides[0]->found[part].Get(), sides[1]->found[part].Get());
 }
 
+// In MHz, or 0 where nobody tells, as on a PC. Only Adreno chips do.
+int clockNow() {
+    int now = 0;
+    if (FILE* file = fopen("Z:\\sys\\class\\kgsl\\kgsl-3d0\\clock_mhz", "r")) {
+        if (fscanf(file, "%d", &now) != 1) now = 0;
+        fclose(file);
+    }
+    return now;
+}
+
 }  // namespace
+
+// The same work on one device, for a driver that is alone in its program. Another program does it with the other driver, and as
+// the chip's clock is then not the same, it is written down too. Each line is written at once: a driver that stops in one part
+// has still answered for those before it, and the last line names the part. [without] has the parts to leave out. Two drivers
+// round in their own ways, so the results are not compared byte by byte: their average shows whether the same was drawn.
+int testAlone(IDXGIAdapter1* adapter, const char* without) {
+    const auto side = std::make_unique<Side>();
+    side->make(adapter);
+    const auto wanted = [&](int part) {
+        const std::string all = std::string(",") + (without ? without : "") + ",";
+        return all.find(std::string(",") + NAMES[part] + ",") == std::string::npos;
+    };
+    const auto finish = [&](ID3D11Query* last) {
+        UINT64 at = 0;
+        HRESULT result;
+        side->context->End(last);
+        side->context->Flush();
+        while ((result = side->context->GetData(last, &at, sizeof(at), 0)) == S_FALSE) Sleep(0);
+        need(result, "time");
+        return at;
+    };
+    for (int part = 0; part < PARTS; part++) {
+        if (!wanted(part)) continue;
+        printf("alone, first %s\n", NAMES[part]);
+        fflush(stdout);
+        side->work(Part(part));
+        finish(side->times[0].Get());
+    }
+    // Shaders are finished in the background, and a slower one is used until then.
+    Sleep(1000);
+    side->context->Begin(side->whole.Get());
+    side->context->End(side->whole.Get());
+    HRESULT result;
+    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};
+    side->context->Flush();
+    while ((result = side->context->GetData(side->whole.Get(), &clock, sizeof(clock), 0)) == S_FALSE) Sleep(1);
+    need(result, "time");
+    for (int part = 0; part < PARTS; part++) {
+        if (!wanted(part)) continue;
+        printf("alone, %s:", NAMES[part]);
+        fflush(stdout);
+        // The first one only wakes the chip up.
+        for (int round = 0; round < 6; round++) {
+            side->context->End(side->times[0].Get());
+            side->work(Part(part));
+            const UINT64 end = finish(side->times[1].Get());
+            const int now = clockNow();
+            UINT64 start = 0;
+            need(side->context->GetData(side->times[0].Get(), &start, sizeof(start), 0), "time");
+            if (round) printf(" %.2f@%d", double(end - start) * 1e6 / double(clock.Frequency) / COUNTS[part], now);
+        }
+        ID3D11Resource* const drew = part == PICTURES ? side->targets[0].Get() : part == SHADOWS ? side->shadow.Get() : part == HIDDEN ? side->seen.Get()
+            : part == TOLD || part == PLAIN ? side->tiny.Get() : part == ROOMS ? static_cast<ID3D11Resource*>(side->rooms[0].Get()) : side->found[part].Get();
+        if (drew) {
+            double sum = 0;
+            const std::vector<BYTE> all = side->read(drew);
+            for (BYTE one : all) sum += one;
+            printf(" average %.3f", sum / double(all.size()));
+        }
+        printf("\n");
+        fflush(stdout);
+    }
+    return 0;
+}
 
 int testPace(IDXGIAdapter1* adapter, const char* ways) {
     // The driver counts devices: the first and the fourth have the new way, the second and the third the old one.

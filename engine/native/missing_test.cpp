@@ -1,0 +1,160 @@
+// Tries app/src/main/cpp/missing_parts.h on a PC, see "native.py test missing". This becomes a winevulkan.dll beside DXVK, which
+// looks for that name first. It passes everything on to the PC's own driver, but hides what a phone's driver may lack, so that
+// DXVK gets it from missing_parts.h. PLAYCREST_HIDE names more extensions to hide. At the end it says how often each part was
+// needed, and it stops the program when something gets through that such a driver would not understand.
+#define NOMINMAX
+#include <windows.h>
+#include <atomic>
+#include <stdio.h>
+#include <string>
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+
+#include "missing_parts.h"
+
+namespace {
+
+PFN_vkGetInstanceProcAddr find;
+PFN_vkGetDeviceProcAddr findInDevice;
+PFN_vkCreateInstance createReal;
+PFN_vkEnumerateDeviceExtensionProperties extensions;
+PFN_vkCreateDevice createRealDevice;
+
+void refuse(const char* what) {
+    fprintf(stderr, "missing: %s reached the driver\nresult=failed\n", what);
+    fflush(stderr);
+    TerminateProcess(GetCurrentProcess(), 3);
+}
+
+void understood(const void* chain) {
+    for (auto* at = static_cast<const VkBaseInStructure*>(chain); at; at = at->pNext) {
+        switch (static_cast<int>(at->sType)) {
+            case VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR: return refuse("pipeline flags of 64 bits");
+            case VK_STRUCTURE_TYPE_BUFFER_USAGE_FLAGS_2_CREATE_INFO_KHR: return refuse("buffer flags of 64 bits");
+            case VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO: return refuse("shader code without a module");
+            case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR: return refuse("maintenance5");
+            case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES_KHR: return refuse("maintenance6");
+        }
+    }
+}
+
+// ---- The driver's functions as missing_parts.h calls them, with a count for each
+
+enum Which {
+#define F(name) N_##name,
+    LENT_FUNCTIONS(F)
+#undef F
+    ALL
+};
+const char* const kNames[] = {
+#define F(name) #name,
+    LENT_FUNCTIONS(F)
+#undef F
+};
+std::atomic<int> used[ALL];
+
+template <int N, typename Function> struct Counted;
+template <int N, typename Result, typename... Arguments>
+struct Counted<N, Result(VKAPI_PTR*)(Arguments...)> {
+    static inline Result(VKAPI_PTR* real)(Arguments...);
+    static Result VKAPI_CALL call(Arguments... arguments) {
+        used[N]++;
+        (check(arguments), ...);
+        return real(arguments...);
+    }
+    template <typename Argument> static void check(const Argument&) {}
+    static void check(const VkGraphicsPipelineCreateInfo* const& info) {
+        understood(info->pNext);
+        for (uint32_t i = 0; i < info->stageCount; i++) understood(info->pStages[i].pNext);
+    }
+    static void check(const VkComputePipelineCreateInfo* const& info) { understood(info->pNext), understood(info->stage.pNext); }
+    static void check(const VkBufferViewCreateInfo* const& info) { understood(info->pNext); }
+    static void check(const VkRenderingInfo* const& info) {
+        for (uint32_t i = 0; i < info->colorAttachmentCount; i++) if (info->pColorAttachments[i].loadOp == VK_ATTACHMENT_LOAD_OP_NONE_EXT) refuse("LOAD_OP_NONE");
+        for (auto* one : {info->pDepthAttachment, info->pStencilAttachment}) if (one && one->loadOp == VK_ATTACHMENT_LOAD_OP_NONE_EXT) refuse("LOAD_OP_NONE");
+    }
+};
+
+struct Report {
+    ~Report() {
+        fprintf(stderr, "missing parts:");
+        for (int i = 0; i < ALL; i++) fprintf(stderr, " %s %d", kNames[i], used[i].load());
+        fprintf(stderr, "\n");
+        fflush(stderr);
+    }
+} report;
+
+// ---- What DXVK calls
+
+VkResult VKAPI_CALL createInstance(const VkInstanceCreateInfo* info, const VkAllocationCallbacks* allocator, VkInstance* out) {
+    const VkResult result = createReal(info, allocator, out);
+    if (result != VK_SUCCESS) return result;
+    auto get = [&](const char* name) { return find(*out, name); };
+    lent::driver.features = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(get("vkGetPhysicalDeviceFeatures2"));
+    lent::driver.properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(get("vkGetPhysicalDeviceProperties2"));
+    extensions = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(get("vkEnumerateDeviceExtensionProperties"));
+    createRealDevice = reinterpret_cast<PFN_vkCreateDevice>(get("vkCreateDevice"));
+    findInDevice = reinterpret_cast<PFN_vkGetDeviceProcAddr>(get("vkGetDeviceProcAddr"));
+    return result;
+}
+
+std::vector<VkExtensionProperties> offered(VkPhysicalDevice device) {
+    uint32_t count = 0;
+    extensions(device, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> all(count);
+    extensions(device, nullptr, &count, all.data());
+    const char* more = getenv("PLAYCREST_HIDE");
+    const std::string hidden = std::string(",VK_KHR_load_store_op_none,VK_KHR_maintenance5,VK_KHR_maintenance6,VK_KHR_maintenance7,VK_KHR_maintenance8,"
+                                           "VK_KHR_maintenance9,VK_KHR_maintenance10,VK_KHR_maintenance11,VK_EXT_descriptor_heap,") + (more ? more : "") + ",";  // later ones build on these
+    all.erase(std::remove_if(all.begin(), all.end(), [&](auto& e) { return hidden.find(std::string(",") + e.extensionName + ",") != std::string::npos; }), all.end());
+    return all;
+}
+
+VkResult VKAPI_CALL enumerate(VkPhysicalDevice device, const char* layer, uint32_t* count, VkExtensionProperties* out) {
+    if (layer) return extensions(device, layer, count, out);
+    auto all = offered(device);
+    lent::offer(all);
+    if (out) std::copy_n(all.begin(), std::min<size_t>(*count, all.size()), out);
+    *count = static_cast<uint32_t>(all.size());
+    return VK_SUCCESS;
+}
+
+VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreateInfo* info, const VkAllocationCallbacks* allocator, VkDevice* out) {
+    std::vector<const char*> names(info->ppEnabledExtensionNames, info->ppEnabledExtensionNames + info->enabledExtensionCount);
+    VkDeviceCreateInfo changed = *info;
+    lent::Cut cut;
+    lent::request(changed, names, offered(physical), cut);
+    understood(changed.pNext);
+    changed.enabledExtensionCount = static_cast<uint32_t>(names.size());
+    changed.ppEnabledExtensionNames = names.data();
+    const VkResult result = createRealDevice(physical, &changed, allocator, out);
+    fprintf(stderr, "missing: device made with %zu extensions, result %d, load none %d, maintenance5 %d, maintenance6 %d\n", names.size(), result,
+           lent::missing.loadNone, lent::missing.five, lent::missing.six);
+#define F(name)                                                                                                       \
+    Counted<N_##name, PFN_##name>::real = reinterpret_cast<PFN_##name>(findInDevice(*out, #name));                    \
+    lent::driver.name = Counted<N_##name, PFN_##name>::call;
+    if (result == VK_SUCCESS) { LENT_FUNCTIONS(F) }
+#undef F
+    return result;
+}
+
+PFN_vkVoidFunction VKAPI_CALL inDevice(VkDevice device, const char* name) {
+    if (auto own = lent::ofDevice(name)) return own;
+    return findInDevice(device, name);
+}
+
+}  // namespace
+
+extern "C" __declspec(dllexport) PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char* name) {
+    if (!find) {
+        find = reinterpret_cast<PFN_vkGetInstanceProcAddr>(reinterpret_cast<void*>(GetProcAddress(LoadLibraryA("vulkan-1.dll"), "vkGetInstanceProcAddr")));
+        createReal = reinterpret_cast<PFN_vkCreateInstance>(find(nullptr, "vkCreateInstance"));
+    }
+    if (!strcmp(name, "vkGetInstanceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(vkGetInstanceProcAddr);
+    if (!strcmp(name, "vkCreateInstance")) return reinterpret_cast<PFN_vkVoidFunction>(createInstance);
+    if (!strcmp(name, "vkEnumerateDeviceExtensionProperties")) return reinterpret_cast<PFN_vkVoidFunction>(enumerate);
+    if (!strcmp(name, "vkCreateDevice")) return reinterpret_cast<PFN_vkVoidFunction>(createDevice);
+    if (!strcmp(name, "vkGetDeviceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(inDevice);
+    if (auto own = lent::ofInstance(name)) return own;
+    return find(instance, name);
+}
