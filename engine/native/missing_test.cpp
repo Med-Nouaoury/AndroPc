@@ -1,7 +1,8 @@
 // Tries app/src/main/cpp/missing_parts.h on a PC, see "native.py test missing". This becomes a winevulkan.dll beside DXVK, which
 // looks for that name first. It passes everything on to the PC's own driver, but hides what a phone's driver may lack, so that
 // DXVK gets it from missing_parts.h. PLAYCREST_HIDE names more extensions to hide. At the end it says how often each part was
-// needed, and it stops the program when something gets through that such a driver would not understand.
+// needed, and it stops the program when something gets through that such a driver would not understand. PLAYCREST_REFUSE makes it
+// refuse a device for no reason that it tells, as a phone's driver did: "49.1 1000286000" are a switch and a whole structure.
 #define NOMINMAX
 #include <windows.h>
 #include <atomic>
@@ -120,6 +121,19 @@ VkResult VKAPI_CALL enumerate(VkPhysicalDevice device, const char* layer, uint32
     return VK_SUCCESS;
 }
 
+VkResult makeDevice(VkPhysicalDevice physical, const VkDeviceCreateInfo& info, const VkAllocationCallbacks* allocator, VkDevice* out) {
+    const char* refuses = getenv("PLAYCREST_REFUSE");
+    const std::string all = std::string(" ") + (refuses ? refuses : "") + " ";
+    for (auto* at = static_cast<const VkBaseInStructure*>(info.pNext); at; at = at->pNext) {
+        const std::string type = " " + std::to_string(at->sType);
+        if (all.find(type + " ") != std::string::npos) return VK_ERROR_FEATURE_NOT_PRESENT;
+        for (size_t i = 0; i < lent::switchesOf(at->sType); i++) {
+            if (all.find(type + "." + std::to_string(i) + " ") != std::string::npos && reinterpret_cast<const VkBool32*>(at + 1)[i]) return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+    }
+    return createRealDevice(physical, &info, allocator, out);
+}
+
 VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreateInfo* info, const VkAllocationCallbacks* allocator, VkDevice* out) {
     std::vector<const char*> names(info->ppEnabledExtensionNames, info->ppEnabledExtensionNames + info->enabledExtensionCount);
     VkDeviceCreateInfo changed = *info;
@@ -128,7 +142,13 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
     understood(changed.pNext);
     changed.enabledExtensionCount = static_cast<uint32_t>(names.size());
     changed.ppEnabledExtensionNames = names.data();
-    const VkResult result = createRealDevice(physical, &changed, allocator, out);
+    VkResult result = makeDevice(physical, changed, allocator, out);
+    if (result == VK_ERROR_FEATURE_NOT_PRESENT) {
+        std::string refused;
+        auto end = [&](VkDevice made) { reinterpret_cast<PFN_vkDestroyDevice>(findInDevice(made, "vkDestroyDevice"))(made, allocator); };
+        result = lent::makeWithLess(changed, [&](auto& less, VkDevice* made) { return makeDevice(physical, less, allocator, made); }, end, out, refused);
+        fprintf(stderr, "missing: the driver refused:%s\n", refused.c_str());
+    }
     fprintf(stderr, "missing: device made with %zu extensions, result %d, load none %d, maintenance5 %d, maintenance6 %d\n", names.size(), result,
            lent::missing.noneAtAll, lent::missing.five, lent::missing.six);
 #define F(name)                                                                                                       \

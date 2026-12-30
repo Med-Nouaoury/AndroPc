@@ -16,6 +16,7 @@
 #include <vulkan/vulkan_core.h>
 
 #include <algorithm>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -142,6 +143,104 @@ inline void request(const VkDeviceCreateInfo& info, std::vector<const char*>& na
     if (missing.loadNone && !missing.noneAtAll &&
         std::none_of(names.begin(), names.end(), [](auto name) { return !strcmp(name, VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME); }))
         names.push_back(VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME);
+}
+
+// How many switches a structure of features has, or 0 for a kind that is not known here.
+inline size_t switchesOf(VkStructureType type) {
+#define KIND(structure, type) {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_##type, (sizeof(structure) - sizeof(VkBaseOutStructure)) / sizeof(VkBool32)}
+    static const std::pair<VkStructureType, size_t> all[] = {
+        KIND(VkPhysicalDeviceFeatures2, FEATURES_2),
+        KIND(VkPhysicalDeviceVulkan11Features, VULKAN_1_1_FEATURES),
+        KIND(VkPhysicalDeviceVulkan12Features, VULKAN_1_2_FEATURES),
+        KIND(VkPhysicalDeviceVulkan13Features, VULKAN_1_3_FEATURES),
+        KIND(VkPhysicalDeviceBorderColorSwizzleFeaturesEXT, BORDER_COLOR_SWIZZLE_FEATURES_EXT),
+        KIND(VkPhysicalDeviceCustomBorderColorFeaturesEXT, CUSTOM_BORDER_COLOR_FEATURES_EXT),
+        KIND(VkPhysicalDeviceDepthClipEnableFeaturesEXT, DEPTH_CLIP_ENABLE_FEATURES_EXT),
+        KIND(VkPhysicalDeviceLineRasterizationFeaturesEXT, LINE_RASTERIZATION_FEATURES_EXT),
+        KIND(VkPhysicalDeviceRobustness2FeaturesEXT, ROBUSTNESS_2_FEATURES_EXT),
+        KIND(VkPhysicalDeviceShaderModuleIdentifierFeaturesEXT, SHADER_MODULE_IDENTIFIER_FEATURES_EXT),
+        KIND(VkPhysicalDeviceTransformFeedbackFeaturesEXT, TRANSFORM_FEEDBACK_FEATURES_EXT),
+        KIND(VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT, VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT),
+        KIND(VkPhysicalDeviceShaderSubgroupUniformControlFlowFeaturesKHR, SHADER_SUBGROUP_UNIFORM_CONTROL_FLOW_FEATURES_KHR),
+        KIND(VkPhysicalDeviceFragmentShadingRateFeaturesKHR, FRAGMENT_SHADING_RATE_FEATURES_KHR),
+    };
+#undef KIND
+    for (auto& one : all) if (one.first == type) return one.second;
+    return 0;
+}
+
+// Makes a device for a driver that refused to, although it had said that it can do all that was asked for. It does not tell what
+// it did not like, so each structure and, where one is refused, each of its switches is tried after the other. What remains is
+// the most that it takes. [make] tries to make a device, [end] takes one down again. [told] gets what was left out: the number of
+// the structure's type, and of the switch in it from 0 on. A program does not learn of it, so this is for measuring only.
+template <typename Make, typename End>
+VkResult makeWithLess(const VkDeviceCreateInfo& info, Make make, End end, VkDevice* out, std::string& told) {
+    std::vector<VkBaseOutStructure*> chain;
+    for (auto* at = static_cast<VkBaseOutStructure*>(const_cast<void*>(info.pNext)); at; at = at->pNext) chain.push_back(at);
+    const std::vector<VkBaseOutStructure*> before = chain;
+    // The oldest switches can also come beside the chain. In it they are tried like all others.
+    VkPhysicalDeviceFeatures2 oldest{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    if (info.pEnabledFeatures) {
+        oldest.features = *info.pEnabledFeatures;
+        chain.push_back(reinterpret_cast<VkBaseOutStructure*>(&oldest));
+    }
+    // What the others build on comes first.
+    std::stable_sort(chain.begin(), chain.end(), [](auto* a, auto* b) {
+        auto rank = [](auto* one) { return one->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 ? 0 : one->sType < 1000 ? 1 : 2; };
+        return rank(a) < rank(b);
+    });
+    VkDeviceCreateInfo less = info;
+    less.pNext = nullptr;
+    less.pEnabledFeatures = nullptr;
+    int tries = 0;
+    auto works = [&] {
+        VkDevice device = VK_NULL_HANDLE;
+        tries++;
+        const VkResult result = make(less, &device);
+        if (result == VK_SUCCESS) end(device);
+        return result == VK_SUCCESS;
+    };
+    struct alignas(8) Words { VkBool32 word[64 + 4]; };
+    std::vector<Words> copies(chain.size());
+    if (!works()) told += " everything";
+    VkBaseOutStructure* last = nullptr;
+    auto add = [&](VkBaseOutStructure* one) {
+        if (one) one->pNext = nullptr;
+        if (last) last->pNext = one;
+        else less.pNext = one;
+    };
+    for (size_t i = 0; i < chain.size() && told != " everything"; i++) {
+        add(chain[i]);
+        if (works()) {
+            last = chain[i];
+            continue;
+        }
+        const std::string type = " " + std::to_string(chain[i]->sType);
+        const size_t count = switchesOf(chain[i]->sType), head = sizeof(VkBaseOutStructure) / sizeof(VkBool32);
+        copies[i] = {};
+        memcpy(copies[i].word, chain[i], sizeof(VkBaseOutStructure));
+        auto* copy = reinterpret_cast<VkBaseOutStructure*>(copies[i].word);
+        add(copy);
+        if (!count || !works()) {
+            told += type;
+            add(nullptr);
+            continue;
+        }
+        const auto* wanted = reinterpret_cast<const VkBool32*>(chain[i]);
+        for (size_t k = head; k < head + count; k++) {
+            if (wanted[k] != VK_TRUE) continue;
+            copies[i].word[k] = VK_TRUE;
+            if (works()) continue;
+            copies[i].word[k] = VK_FALSE;
+            told += type + "." + std::to_string(k - head);
+        }
+        last = copy;
+    }
+    const VkResult result = make(less, out);
+    told += ", after " + std::to_string(tries) + " tries";
+    // The chain is the program's own.
+    for (size_t i = 0; i < before.size(); i++) before[i]->pNext = i + 1 < before.size() ? before[i + 1] : nullptr;
+    return result;
 }
 
 // ---- Pipelines and buffers

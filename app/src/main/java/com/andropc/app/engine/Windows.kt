@@ -189,8 +189,8 @@ class Windows(
         var failures = 0
         fun goesOn() = stopReport == null && failures < 4 && System.nanoTime() < end
         // Ours first: the first program after the start also starts the desktop, and that opens OpenGL with the same driver.
-        test("own driver, DirectX 11", own, "11", "1")
-        if (goesOn()) test("phone's driver, DirectX 11", phones, "11", "1")
+        test("own driver, DirectX 11", own, "11", "2")
+        if (goesOn()) test("phone's driver, DirectX 11", phones, "11", "2")
         // There and back, so that the heat of the later runs is shared by all.
         for ((name, extra) in listOf("own driver" to own, "phone's driver" to phones, "phone's driver in tiles" to inTiles).let { it + it.reversed() }) {
             for (attempt in 1..2) {

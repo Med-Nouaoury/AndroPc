@@ -223,15 +223,20 @@ def missing(folder):
     phone = ("VK_EXT_descriptor_buffer,VK_EXT_graphics_pipeline_library,VK_KHR_pipeline_library,VK_EXT_extended_dynamic_state3,"
              "VK_KHR_dynamic_rendering_local_read,VK_KHR_map_memory2,VK_EXT_map_memory_placed,VK_EXT_mutable_descriptor_type,"
              "VK_KHR_vertex_attribute_divisor,VK_KHR_shader_untyped_pointers")
-    def draw(hidden, words):
+    def draw(hidden, words, refused=None):
         done = subprocess.run([str(where / "gfxtest64.exe"), *words], cwd=where, capture_output=True, text=True, timeout=90,
-                              env={**os.environ, "PLAYCREST_HIDE": hidden, "DXVK_LOG_PATH": "none", "__GL_SHADER_DISK_CACHE": "0"})
+                              env={**os.environ, "PLAYCREST_HIDE": hidden, "PLAYCREST_REFUSE": refused or "", "DXVK_LOG_PATH": "none", "__GL_SHADER_DISK_CACHE": "0"})
         works = done.returncode == 0 and "result=ok" in done.stdout and "maintenance5 1, maintenance6 1" in done.stderr
-        return works, f"== {len(hidden.split(',')) if hidden else 0} more parts hidden, {' '.join(words)}: {'ok' if works else 'FAILED'}" + ("" if works else "\n" + (done.stdout + done.stderr)[-1500:])
+        if refused:
+            told = re.search(r"the driver refused:([ \d.]*), after", done.stderr)
+            works &= bool(told) and set(told[1].split()) == set(refused.split())
+        return works, f"== {len(hidden.split(',')) if hidden else 0} more parts hidden, {' '.join(words)}{', refusing ' + refused if refused else ''}: {'ok' if works else 'FAILED'}" + ("" if works else "\n" + (done.stdout + done.stderr)[-1500:])
 
     # Three at once, because only what they draw counts here and not how fast.
     runs = [(hidden, words) for hidden in (phone, phone + ",VK_EXT_load_store_op_none", "", "VK_EXT_load_store_op_none")
             for words in (["11", "1"], ["textures"], ["pace", "wh"], ["pace", "alone", "scattered"])]
+    # A driver that refuses a device without a reason: a switch of Vulkan 1.0, one of 1.2 and one of an extension, whole structures.
+    runs += [(phone, ["11", "1"], refused) for refused in ("1000059000.4 51.0 1000286000.1", "1000287002 1000028000")]
     good = True
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         for works, text in pool.map(lambda run: draw(*run), runs):

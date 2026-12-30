@@ -300,6 +300,12 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
     changed.enabledExtensionCount = static_cast<uint32_t>(names.size());
     changed.ppEnabledExtensionNames = names.data();
     VkResult result = driver.vkCreateDevice(physical, &changed, allocator, out);
+    if (lent::wanted() && result == VK_ERROR_FEATURE_NOT_PRESENT) {
+        std::string refused;
+        result = lent::makeWithLess(changed, [&](auto& less, VkDevice* made) { return driver.vkCreateDevice(physical, &less, allocator, made); },
+                                    [&](VkDevice made) { driver.vkDestroyDevice(made, allocator); }, out, refused);
+        say("the driver refused:%s", refused.c_str());
+    }
     VkPhysicalDeviceProperties about;
     driver.vkGetPhysicalDeviceProperties(physical, &about);
     say("%s, Vulkan %u.%u.%u, result %d", about.deviceName, VK_API_VERSION_MAJOR(about.apiVersion),
