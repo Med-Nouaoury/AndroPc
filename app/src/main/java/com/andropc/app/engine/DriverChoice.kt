@@ -25,9 +25,10 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
 
         /**
          * The questions for the chip, one after the other, each with what is already known. Ways that change nothing for each
-         * other's parts are measured together.
+         * other's parts are measured together. Large pages are not asked about any more: two tests on an Adreno 750 found them
+         * slower, and the question took 25 seconds of the player's first start (docs/ARCHITECTURE.md).
          */
-        val QUESTIONS = listOf("p", "wh")
+        val QUESTIONS = listOf("wh")
 
         /**
          * A new way has to be this much faster on average, and faster both times it was measured. Two devices that do the same

@@ -349,6 +349,17 @@ The clock was the same whether the battery had 20 to 29 or 33 to 40 degrees. In 
 
 If joining pays, 4 to 5 of the 39 thousandths of a second of a picture are the most it could bring. It is not built before the chip has answered.
 
+**The chip's answer (2026-12-29, 0.9.4 on the test phone, no game).** Millionths of a second for one small step, average of ten rounds:
+
+| | `steps` | `free` | `same` | `gather` |
+|---|---|---|---|---|
+| Original groups | 20.5 | 16.1 | 15.4 | 9.0 |
+| Joined groups (`w`, in use since 0.9.1) | 19.8 | 11.4 | 10.8 | 8.3 |
+
+So the chip does overlap small steps when it may, and `w` already makes those 29% shorter. A driver that joined whole steps would save another 3 millionths for each, some 1.7 of 39 thousandths for the 560 steps of a picture, if every one of them could be joined. That is 4% at the very best for a difficult change, so it is not built. Telling the chip less brings half a millionth for a step, and less than a tenth for a draw.
+
+**Pages of 2 MB are answered too, and the answer is no.** Now with the same coherence as the usual memory, pictures took 1 to 7% longer with them, and reading from scattered places 42 to 47% longer, where they should have helped most. The first question had come out like that as well. **Skipping what is hidden** made no difference in `pace` (0.97 and 1.07 of the old time, so the app leaves it off): a game that hides more, or draws longer shaders behind others, could still gain, but nothing shows that it does.
+
 **Skipping what is hidden was turned off in the longest pass.** The chip keeps a coarse picture of the depth and skips hidden points 64 at a time. Mesa turned that off for the whole pass, and for the next ones, at the first draw whose pixels write into a buffer (games do that to learn which textures they need), with the note "TODO". In God of War this happened at the second or thirteenth draw of the pass that takes 6.6 of 39 thousandths of a second. Such a draw has to do without, but the others do not:
 
 - a draw that does not write depth cannot make the coarse picture wrong;

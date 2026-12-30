@@ -31,7 +31,8 @@ class DriverChoiceTest {
         assertEquals("w", DriverChoice.compare(output("steps 1.010 1.000 rooms 1.020 1.010 hidden 0.500 0.520 plain 0.500 0.500"), "wh"))
         assertEquals("h", DriverChoice.compare(output("steps 0.900 0.910 rooms 0.890 0.900 hidden 1.000 0.999"), "wh"))
         assertEquals("wh", DriverChoice.compare(output("steps 0.900 0.910 hidden 0.500 0.500", "hidden: 9 of 5116800 bytes differ, 5000000 filled"), "wh"))
-        assertEquals(DriverChoice.WAYS.toSet(), DriverChoice.QUESTIONS.joinToString("").toSet())
+        // Large pages were answered for good, all others are asked on every phone.
+        assertEquals(DriverChoice.WAYS.toSet() - 'p', DriverChoice.QUESTIONS.joinToString("").toSet())
     }
 
     /** What 0.9.1 measured on a Galaxy S24 Ultra. The first device was faster at reading 256 MB, whichever way it had. */
