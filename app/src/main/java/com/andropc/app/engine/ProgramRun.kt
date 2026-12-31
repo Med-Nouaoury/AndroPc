@@ -5,6 +5,7 @@ import com.andropc.app.play.Complaints
 import com.andropc.app.play.GameMessage
 import com.andropc.app.play.GraphicsMemory
 import com.andropc.app.play.LargeBuffers
+import com.andropc.app.play.LaterMemory
 import com.andropc.app.play.SleepingMemory
 import com.andropc.app.play.ToldMemory
 import java.io.File
@@ -172,6 +173,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
                         GraphicsMemory.read(it)
                         ToldMemory.read(it)
                         SleepingMemory.read(it)
+                        LaterMemory.read(it)
                         LargeBuffers.read(it)
                         Complaints.read(it)
                         GameMessage.read(it)

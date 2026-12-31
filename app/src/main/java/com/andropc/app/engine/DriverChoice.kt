@@ -20,8 +20,14 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
     fun write() = listOf(rows, reading, old, measured).joinToString("\n") { it.replace('\n', ' ') }
 
     companion object {
-        /** Ways of the driver that each have an old one: large pages, joined groups, skipping what is hidden. */
-        const val WAYS = "pwh"
+        /** Ways of the driver that each have an old one: large pages, joined groups, skipping what is hidden, [LATER]. */
+        const val WAYS = "pwhl"
+
+        /**
+         * Memory that a DirectX 12 game only writes to, and lists of its textures, come piece by piece when the game touches them,
+         * see engine/later.h. That is not about speed, so it is used wherever its own test passes.
+         */
+        const val LATER = 'l'
 
         /**
          * The questions for the chip, one after the other, each with what is already known. Ways that change nothing for each
@@ -78,6 +84,14 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
             val wrong = Regex("""^(\w+): \d+ of \d+ bytes differ""", RegexOption.MULTILINE).findAll(output).map { it.groupValues[1] }.toSet()
             return times.entries.joinToString(" ") { (name, both) -> (both + ratios[name].orEmpty()).joinToString("/", "$name ") } +
                 if (wrong.isEmpty()) "" else ", different: ${wrong.joinToString(" ")}"
+        }
+
+        /** How much "gfxtest64.exe later" took, in MB: of 256 MB empty, two thirds used and full, and of a list with a million entries. */
+        fun saved(output: String): String {
+            val takes = listOf("256 MB to write", "a list of a million").map { name ->
+                output.lineSequence().firstOrNull { it.startsWith("$name: takes") }?.let { line -> Regex("""(-?\d+) MB""").findAll(line.substringAfter("takes")).joinToString("/") { it.groupValues[1] } } ?: "?"
+            }
+            return "later: ${takes[0]} list ${takes[1]}"
         }
 
         /** In which part "gfxtest64.exe pace alone" stopped when it did not reach its end, or null when it did not get to the first. */

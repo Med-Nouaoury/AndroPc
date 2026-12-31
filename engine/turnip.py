@@ -67,6 +67,129 @@ WAYS = """   /* Playcrest: PLAYCREST_OLD names the ways of the original driver t
 """
 
 
+LATER = """/* Playcrest: memory that a program gets piece by piece, when it first touches each, see engine/later.h. For the chip the whole
+ * place is there from the start. Where nothing is yet, it reads zeros from a page of the kernel's own.
+ */
+#include "later.h"
+
+struct kgsl_later {
+   int chip;
+   uint32_t id; /* of the place */
+   uint32_t flags;
+   struct vk_memory_budget *budget;
+};
+
+static uint32_t
+later_give(struct later_place *place, size_t offset, size_t size)
+{
+   const struct kgsl_later *how = static_cast<const struct kgsl_later *>(place->owner);
+   struct kgsl_gpumem_alloc_id piece = {
+      .flags = how->flags,
+      .size = size,
+   };
+   /* When the phone has nothing left for a moment, it may have something in the next. */
+   for (int turn = 0; safe_ioctl(how->chip, IOCTL_KGSL_GPUMEM_ALLOC_ID, &piece); turn++) {
+      const struct timespec moment = { .tv_sec = 0, .tv_nsec = 10000000 };
+      if (turn == 20)
+         return 0;
+      nanosleep(&moment, NULL);
+   }
+   struct kgsl_gpumem_bind_range range = {
+      .child_offset = 0,
+      .target_offset = offset,
+      .length = size,
+      .child_id = piece.id,
+      .op = KGSL_GPUMEM_RANGE_OP_BIND,
+   };
+   struct kgsl_gpumem_bind_ranges bind = {
+      .ranges = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&range)),
+      .ranges_nents = 1,
+      .ranges_size = sizeof(range),
+      .id = how->id,
+      .flags = 0,
+   };
+   /* The chip first: as soon as the processor can write there, another thread may have the chip read it. */
+   if (safe_ioctl(how->chip, IOCTL_KGSL_GPUMEM_BIND_RANGES, &bind) ||
+       mmap(place->start + offset, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, how->chip, static_cast<off_t>(piece.id) << 12) == MAP_FAILED) {
+      struct kgsl_gpumem_free_id free_req = { .id = piece.id };
+      safe_ioctl(how->chip, IOCTL_KGSL_GPUMEM_FREE_ID, &free_req);
+      return 0;
+   }
+   vk_memory_budget_add(how->budget, 0, size);
+   return piece.id;
+}
+
+static bool
+kgsl_bo_init_later(struct tu_device *dev, struct vk_object_base *base, struct tu_bo **out_bo, uint64_t size,
+                   VkMemoryPropertyFlags mem_property, const char *name)
+{
+   const int chip = dev->physical_device->local_fd;
+   const VkMemoryPropertyFlags good = VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+   if (!dev->physical_device->has_sparse || (mem_property & good) != good)
+      return false;
+
+   struct kgsl_gpuobj_alloc whole = {
+      .size = size,
+      .flags = KGSL_MEMFLAGS_VBO | (20 << KGSL_MEMALIGN_SHIFT), /* at whole MB */
+   };
+   if (safe_ioctl(chip, IOCTL_KGSL_GPUOBJ_ALLOC, &whole))
+      return false;
+   struct kgsl_gpumem_get_info info = { .id = whole.id };
+   struct kgsl_later *how = static_cast<struct kgsl_later *>(calloc(1, sizeof(*how)));
+   struct later_place *place = NULL;
+   if (how && !safe_ioctl(chip, IOCTL_KGSL_GPUMEM_GET_INFO, &info)) {
+      how->chip = chip;
+      how->id = whole.id;
+      how->flags = KGSL_MEMFLAGS_IOCOHERENT | (KGSL_CACHEMODE_WRITEBACK << KGSL_CACHEMODE_SHIFT);
+      how->budget = dev->physical_device->memory_budget;
+      place = later_add(size, how);
+   }
+   if (!place) {
+      struct kgsl_gpuobj_free free_req = { .id = whole.id };
+      safe_ioctl(chip, IOCTL_KGSL_GPUOBJ_FREE, &free_req);
+      free(how);
+      return false;
+   }
+
+   struct tu_bo *bo = tu_device_lookup_bo(dev, whole.id);
+   assert(bo && bo->gem_handle == 0);
+   *bo = (struct tu_bo) {
+      .gem_handle = whole.id,
+      .size = size,
+      .iova = info.gpuaddr,
+      .map = place->start,
+      .later = place,
+      .name = tu_debug_bos_add(dev, size, name),
+      .refcnt = 1,
+      .shared_fd = -1,
+      .never_unmap = true,
+      .base = base,
+   };
+   tu_dump_bo_init(dev, bo);
+   *out_bo = bo;
+   TU_RMV(bo_allocate, dev, bo);
+   return true;
+}
+
+/* After the place itself is gone. */
+static void
+kgsl_later_finish(struct later_place *place)
+{
+   struct kgsl_later *how = static_cast<struct kgsl_later *>(place->owner);
+   for (size_t i = 0; i * LATER_PIECE < place->size; i++) {
+      struct kgsl_gpumem_free_id free_req = { .id = place->pieces[i] };
+      if (free_req.id)
+         safe_ioctl(how->chip, IOCTL_KGSL_GPUMEM_FREE_ID, &free_req);
+   }
+   vk_memory_budget_sub(how->budget, 0, place->given);
+   free(how);
+   free(place->pieces);
+   free(place);
+}
+
+"""
+
+
 WIDE = """/* Playcrest: calculation shaders that work on 128 points at a time, see engine/turnip.py. Whether the groups of a shader know
  * nothing of each other or of their own members: then it cannot tell whether two of them are calculated together.
  */
@@ -331,6 +454,31 @@ CHANGES = [
      "   if (!dev->old_pages && mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && dev->physical_device->preferred_uncached_as_cached_index >= 0)\n"
      "      mem_property = dev->physical_device->memory.types[dev->physical_device->preferred_uncached_as_cached_index];\n\n"
      "   struct kgsl_gpumem_alloc_id req = {\n      .size = size,\n   };\n\n   if (mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {"),
+    # Memory to bring data to the chip. A game asked for 800 MB of it at once and used 76. A program that knows this driver, as our DirectX 12
+    # layer does, marks what the chip never writes to, and gets it when it is touched. What cannot be done like that comes the usual way.
+    ("src/freedreno/vulkan/tu_knl.h", "   TU_BO_ALLOC_NO_32B_ROLLOVER = 1 << 7,\n", "   TU_BO_ALLOC_NO_32B_ROLLOVER = 1 << 7,\n   TU_BO_ALLOC_LATER = 1 << 8, /* Playcrest, see later.h */\n"),
+    ("src/freedreno/vulkan/tu_knl.h", "   uint64_t iova;\n   void *map;\n   const char *name;", "   uint64_t iova;\n   void *map;\n   struct later_place *later; /* Playcrest: its memory comes piece by piece */\n   const char *name;"),
+    ("src/freedreno/vulkan/tu_device.cc", "      const struct wsi_memory_allocate_info *wsi_info =\n",
+     "      /* Playcrest: PLAYCREST_MEMORY_ALLOCATE_LATER_BIT of the DirectX 12 layer */\n"
+     "      if (flags_info && (flags_info->flags & 0x40000000) && !alloc_flags && pAllocateInfo->allocationSize >= (4 << 20))\n"
+     "         alloc_flags |= TU_BO_ALLOC_LATER;\n\n"
+     "      const struct wsi_memory_allocate_info *wsi_info =\n"),
+    ("src/freedreno/vulkan/tu_device.cc", "   if (!vk_memory_budget_try_add(dev->physical_device->memory_budget, 0,\n",
+     "   if (bo->later)\n      return VK_SUCCESS; /* Playcrest: every piece counts when it is there */\n"
+     "   if (!vk_memory_budget_try_add(dev->physical_device->memory_budget, 0,\n"),
+    ("src/freedreno/vulkan/tu_device.cc", "      vk_memory_budget_sub(device->physical_device->memory_budget, 0,\n                           mem->bo->size);\n      tu_bo_finish(device, mem->bo);\n",
+     "      if (!mem->bo->later) /* Playcrest */\n"
+     "         vk_memory_budget_sub(device->physical_device->memory_budget, 0,\n                              mem->bo->size);\n      tu_bo_finish(device, mem->bo);\n"),
+    ("src/freedreno/vulkan/tu_knl_kgsl.cc", "static uint32_t\nkgsl_align_flag(uint64_t align)\n", LATER + "static uint32_t\nkgsl_align_flag(uint64_t align)\n"),
+    ("src/freedreno/vulkan/tu_knl_kgsl.cc", "   if (flags & TU_BO_ALLOC_SHAREABLE) {\n",
+     "   if (flags & TU_BO_ALLOC_LATER) {\n      if (!client_iova && !lazy_vma && kgsl_bo_init_later(dev, base, out_bo, size, mem_property, name))\n         return VK_SUCCESS;\n"
+     "      flags = static_cast<enum tu_bo_alloc_flags>(flags & ~TU_BO_ALLOC_LATER);\n   }\n\n"
+     "   if (flags & TU_BO_ALLOC_SHAREABLE) {\n"),
+    ("src/freedreno/vulkan/tu_knl_kgsl.cc", "   if (bo->map) {\n      TU_RMV(bo_unmap, dev, bo);\n",
+     "   struct later_place *place = bo->later;\n   if (place) {\n      later_remove(place);\n      bo->map = NULL;\n   }\n\n"
+     "   if (bo->map) {\n      TU_RMV(bo_unmap, dev, bo);\n"),
+    ("src/freedreno/vulkan/tu_knl_kgsl.cc", "   memset(bo, 0, sizeof(*bo));\n\n   safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);\n}",
+     "   memset(bo, 0, sizeof(*bo));\n\n   safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);\n   if (place)\n      kgsl_later_finish(place);\n}"),
     # Programs announce what they wrote, also in coherent memory, where there is nothing to do. The driver walked through all of it.
     ("src/freedreno/vulkan/tu_device.cc", "      tu_bo_sync_cache(device, mem->bo, ranges[i].offset, ranges[i].size, op);",
      "      if (mem->bo->cached_non_coherent)\n         tu_bo_sync_cache(device, mem->bo, ranges[i].offset, ranges[i].size, op);"),
@@ -420,7 +568,7 @@ CHANGES = [
 
 
 # Changes in these files do not change what a shader becomes.
-NOT_SHADERS = ("tu_lrz.cc", "tu_knl.cc", "tu_knl_kgsl.cc", "tu_cmd_buffer.cc", "tu_cmd_buffer.h", "tu_device.cc", "tu_device.h", "tu_image.cc", "tu_wsi.h", "libsync.h",
+NOT_SHADERS = ("tu_lrz.cc", "tu_knl.cc", "tu_knl.h", "tu_knl_kgsl.cc", "tu_cmd_buffer.cc", "tu_cmd_buffer.h", "tu_device.cc", "tu_device.h", "tu_image.cc", "tu_wsi.h", "libsync.h",
                "freedreno_layout.h", "fd6_layout.c", "meson.build")
 
 
@@ -485,6 +633,9 @@ def main():
     file, text = SOURCE / "src/freedreno/vulkan/playcrest.h", f'#define TU_BUILD_ID_OVERRIDE "{shaders()}"\n'
     if not file.exists() or file.read_text() != text:
         file.write_text(text, newline="\n")
+    file, text = SOURCE / "src/freedreno/vulkan/later.h", (HERE / "later.h").read_text(encoding="utf-8")
+    if not file.exists() or file.read_text(encoding="utf-8") != text:
+        file.write_text(text, encoding="utf-8", newline="\n")
     out = BUILD / "out"
     ninja = tool("cmake/*/bin/ninja.exe")
     extra = [pathlib.Path(tool("emulator/**/glslangValidator.exe")).parent, BUILD / "tools/flexbison", NDK / "bin"]

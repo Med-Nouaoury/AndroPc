@@ -119,7 +119,7 @@ internal fun sessionTable(lines: List<String>): String {
 
 /** Some of these come again and again. Their start and their end tell enough. */
 private fun notes(about: List<String>): List<String> {
-    val kinds = listOf("no picture yet" to 1, "message" to 6, "graphics memory" to 1, "told memory" to 1, "sleeping memory" to 1)
+    val kinds = listOf("no picture yet" to 1, "message" to 6, "graphics memory" to 1, "told memory" to 1, "later memory" to 1, "sleeping memory" to 1)
     val rest = about.filterNot { line -> kinds.any { (name, _) -> line.startsWith(name) } }
     return rest + kinds.flatMap { (name, first) ->
         val all = about.filter { it.startsWith(name) }

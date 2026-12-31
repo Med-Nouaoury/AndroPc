@@ -5,6 +5,7 @@ import com.andropc.app.engine.ownMemoryIn
 import com.andropc.app.engine.readIn
 import com.andropc.app.play.GraphicsMemory
 import com.andropc.app.play.Presses
+import com.andropc.app.play.LaterMemory
 import com.andropc.app.play.SleepingMemory
 import com.andropc.app.play.megabytesIn
 import com.andropc.app.play.sessionTable
@@ -72,6 +73,10 @@ class SessionReportTest {
         SleepingMemory.read("Playcrest aside: moved 640 refused 2")
         SleepingMemory.read("info:  Playcrest memory: taken 512 used 400")
         assertEquals(" moved 640 refused 2", SleepingMemory.said)
+        LaterMemory.read("Playcrest later: given 131 of 1408 MB")
+        assertEquals(" given 131 of 1408 MB", LaterMemory.said)
+        LaterMemory.forget()
+        assertEquals(null, LaterMemory.said)
     }
 
     @Test

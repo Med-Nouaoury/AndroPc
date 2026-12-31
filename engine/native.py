@@ -210,13 +210,18 @@ def shaders(folder):
     return good
 
 
+def stand_in(where):
+    """A winevulkan.dll for the layers in this folder, see native/missing_test.cpp."""
+    run(BUILD / COMPILER / "bin/x86_64-w64-mingw32-g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
+        "-static", "-shared", f"-I{HERE.parent / 'app/src/main/cpp'}", f"-I{BUILD / 'dxvk/include/vulkan/include'}",
+        HERE / "native/missing_test.cpp", "-o", where / "winevulkan.dll")
+
+
 def missing(folder):
     """Draws with a driver that lacks what a phone's own one lacks, see app/src/main/cpp/missing_parts.h."""
     where = folder / "missing"
     where.mkdir(exist_ok=True)
-    run(BUILD / COMPILER / "bin/x86_64-w64-mingw32-g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
-        "-static", "-shared", f"-I{HERE.parent / 'app/src/main/cpp'}", f"-I{BUILD / 'dxvk/include/vulkan/include'}",
-        HERE / "native/missing_test.cpp", "-o", where / "winevulkan.dll")
+    stand_in(where)
     for dll in ("src/d3d11/d3d11.dll", "src/dxgi/dxgi.dll"):
         shutil.copy(BUILD / "dxvk-pc" / dll, where)
     shutil.copy(HERE.parent / "app/src/main/assets/engine/gfxtest64.exe", where)
@@ -286,6 +291,32 @@ def budget(folder):
     return good
 
 
+def later(folder):
+    """What a DirectX 12 game writes into large buffers and long lists arrives, see gfxtest64/later.cpp. The PC's driver gives all
+    memory at once, so this shows that nothing is lost, and that a list for the processor takes only what is used of it."""
+    core, good = build("vkd3d", pc=True), True
+    # With lists as this PC has them, and then as on a phone, whose driver lacks what missing_test.cpp hides.
+    for phone in False, True:
+        where = folder / ("later_phone" if phone else "later")
+        where.mkdir(exist_ok=True)
+        for file in (BUILD / "dxvk-pc/src/dxgi/dxgi.dll", core / "libs/d3d12/d3d12.dll", core / "libs/d3d12core/d3d12core.dll", BUILD.parent / "gfxtest64/gfxtest64.exe"):
+            shutil.copy(file, where)
+        if phone:
+            stand_in(where)
+        done = subprocess.run([str(where / "gfxtest64.exe"), "later"], cwd=where, capture_output=True, text=True, timeout=90,
+                              env={**{k: v for k, v in os.environ.items() if k != "PLAYCREST_LATER"}, "DXVK_LOG_PATH": "none"})
+        takes = re.search(r"a list for the processor: takes (-?\d+) MB", done.stdout)
+        # The empty entry of this PC's driver is not all zeros in the second kind of list, so 32 MB are filled there.
+        most = 40 if phone else 16
+        # Without our layer beside it the test would pass as well, with the DirectX of this PC.
+        works = done.returncode == 0 and "result=ok" in done.stdout and bool(takes) and int(takes[1]) < most
+        works &= "Playcrest asked" in done.stderr and ("VK_EXT_descriptor_heap enabled" in done.stderr) != phone
+        good &= works
+        print(f"== lists as on {'a phone' if phone else 'this PC'}\n{done.stdout}" + ("" if works else done.stderr[-2500:]), flush=True)
+    print("PASSED" if good else "FAILED", flush=True)
+    return good
+
+
 def test():
     """Draws the same with and without our options, and with the DirectX of this PC."""
     objects, folder = build("dxvk", pc=True), BUILD / "test"
@@ -300,6 +331,8 @@ def test():
         sys.exit(0 if missing(folder) else 1)
     if sys.argv[2:] == ["budget"]:
         sys.exit(0 if budget(folder) else 1)
+    if sys.argv[2:] == ["later"]:
+        sys.exit(0 if later(folder) else 1)
     if sys.argv[2:] == ["shaders"]:
         sys.exit(0 if shaders(folder) else 1)
     # How much memory the layer takes that no texture is in, with the pieces of 0.8.3 and earlier and those of a phone now.

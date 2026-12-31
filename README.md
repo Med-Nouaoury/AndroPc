@@ -164,7 +164,7 @@ python -I engine/wine.py
 | `dotnet.py` | .NET |
 | `wowbox64.py` | The translator for 32-bit programs |
 | `native.py` | DXVK and VKD3D-Proton for 64-bit games, built for ARM processors. Downloads a compiler, about 190 MB |
-| `turnip.py` | The graphics driver for Adreno chips, with small textures in less memory. Its first lines say which two files to download by hand |
+| `turnip.py` | The graphics driver for Adreno chips, with small textures in less memory, and with memory that is only given when a game touches it, from `later.h`. `later_test.c` checks that part on Android without such a chip. Its first lines say which two files to download by hand |
 
 After `win32u.py`, `winebus.py`, `opengl.py`, `video.py` or `secure.py`, run `python -I engine/added.py`, which packs their results for the app.
 

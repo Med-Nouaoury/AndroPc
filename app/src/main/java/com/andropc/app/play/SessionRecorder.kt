@@ -33,6 +33,9 @@ object GraphicsMemory : MemoryNotes("Playcrest memory:")
 /** The same layers: how much graphics memory the game was last told it may use, and how much it takes. */
 object ToldMemory : MemoryNotes("Playcrest budget:")
 
+/** engine/later.h: how much of the memory that a game has only asked for it really got, because it used it. */
+object LaterMemory : MemoryNotes("Playcrest later:")
+
 /** engine/aside.h: how much of what the game does not use has gone from memory into a file. */
 object SleepingMemory : MemoryNotes("Playcrest aside:") {
     /** Whether a test program found all of its memory in order, and some of it really was moved meanwhile. */
@@ -123,7 +126,7 @@ class SessionRecorder(private val context: Context) {
     /** What the engine and the game's log have told since the last time. */
     private fun addNotes(end: Boolean = false) {
         for (text in Complaints.take(end)) lines.append("# message after ${(System.currentTimeMillis() - start) / 1000} s: $text\n")
-        for ((name, notes) in listOf("graphics" to GraphicsMemory, "told" to ToldMemory, "sleeping" to SleepingMemory)) {
+        for ((name, notes) in listOf("graphics" to GraphicsMemory, "told" to ToldMemory, "later" to LaterMemory, "sleeping" to SleepingMemory)) {
             val new = notes.said?.takeIf { it != said[notes] } ?: continue
             said[notes] = new
             lines.append("# $name memory after ${(System.currentTimeMillis() - start) / 1000} s:$new\n")

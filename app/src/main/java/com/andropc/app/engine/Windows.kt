@@ -23,6 +23,7 @@ import com.andropc.app.play.GameMessage
 import com.andropc.app.play.GraphicsMemory
 import com.andropc.app.play.ChipStops
 import com.andropc.app.play.LargeBuffers
+import com.andropc.app.play.LaterMemory
 import com.andropc.app.play.Live
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
@@ -535,12 +536,21 @@ class Windows(
                 if (stopReport != null) return
                 choice = choice.copy(old = others + DriverChoice.compare(output, tried), measured = "${choice.measured} $tried: ${DriverChoice.summary(output)}".trim())
             }
+            // Memory that comes when it is touched. Where that does not work, the game gets all of it at once, as from any other driver.
+            val sooner = choice
+            choice = choice.copy(old = choice.old.filterNot { it == DriverChoice.LATER })
+            driver.writeText(choice.write())
+            val later = test("memory that comes when it is used", "later")
+            if (stopReport != null) return
+            val saved = DriverChoice.saved(later.output)
+            choice = if (passes("later", later)) choice.copy(measured = "${choice.measured} $saved") else sooner.copy(measured = "${choice.measured} $saved failed: ${failed.last()}")
             for (old in listOf(choice.old, DriverChoice.WAYS).distinct()) {
                 choice = choice.copy(old = old)
                 driver.writeText(choice.write())
                 val works = listOf("11", "12").all { passes("DirectX $it, old ways ${old.ifEmpty { "none" }}", test("old ways ${old.ifEmpty { "none" }}, DirectX $it", it, "2")) }
                 // What the tests drew says nothing about the game.
                 GraphicsMemory.forget()
+                LaterMemory.forget()
                 if (works || stopReport != null) return
                 choice = choice.copy(measured = "${choice.measured} failed: ${failed.last()}")
             }
@@ -728,6 +738,8 @@ class Windows(
         "PLAYCREST_SMALL" to ownDriver(check)?.rows.orEmpty(),
         // Joined groups were never tried together with the other way to reach large buffers.
         OLD_WAYS to ownDriver(check)?.old.orEmpty() + if (AutoSetting.LARGE_BUFFERS in auto && !check) "w" else "",
+        // Read by our DirectX 12 layer, which asks the driver for such memory. Another driver would not know what is meant.
+        "PLAYCREST_LATER" to if (ownDriver(check)?.old?.contains(DriverChoice.LATER) == false) "1" else "",
         "MESA_SHADER_CACHE_DIR" to preparedShaders(context).path,
         // Mesa keeps nothing on Android unless it is told to. Up to 0.8.8 our own driver forgot all shaders when a game ended.
         // A shader takes about 9 KB, and a large game has 25,000 of them for each of the two drivers.
