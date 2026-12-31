@@ -100,7 +100,7 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
 
         /** How much "gfxtest64.exe fewer" took for its textures, in MB, and how much they would take as a whole. */
         fun fewer(output: String) = "fewer: " +
-            (Regex("^textures: ([0-9.]+) MB by what DirectX says, ([0-9.]+) MB taken", RegexOption.MULTILINE).find(output)?.destructured?.let { (whole, taken) -> "$taken/$whole" } ?: "?")
+            (Regex("^a crowd: ([0-9.]+) MB by what DirectX says, ([0-9.]+) MB taken", RegexOption.MULTILINE).find(output)?.destructured?.let { (whole, taken) -> "$taken/$whole" } ?: "?")
 
         /** In which part "gfxtest64.exe pace alone" stopped when it did not reach its end, or null when it did not get to the first. */
         fun lastPart(output: String) = Regex("""^alone, (?:(?:first|now) )?(\w+)""", RegexOption.MULTILINE).findAll(output).lastOrNull()?.groupValues?.get(1)

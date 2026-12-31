@@ -90,7 +90,7 @@ class DriverChoiceTest {
 
     @Test
     fun tellsWhatSmallerTexturesSave() {
-        assertEquals("fewer: 40.5/33.6", DriverChoice.fewer("many textures: 2 levels\ntextures: 33.6 MB by what DirectX says, 40.5 MB taken\nfewer=ok\n"))
+        assertEquals("fewer: 32.0/88.0", DriverChoice.fewer("textures: 34.5 MB by what DirectX says, 26.7 MB taken\na crowd: 88.0 MB by what DirectX says, 32.0 MB taken\nfewer=ok\n"))
         assertEquals("fewer: ?", DriverChoice.fewer("device=failed 80004005\n"))
     }
 

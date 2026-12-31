@@ -341,8 +341,24 @@ private:
         }
         back(all[0], pictures[0].Get(), 1);
         printf("textures: %.1f MB by what DirectX says, %.1f MB taken\n", plain * 2, takes);
-        // What is left of these with a limit of 512 is a third.
-        if (saves && limit == 512) check("less memory", takes < plain * 2 * 0.6);
+        crowd();
+    }
+
+    // The layer takes memory for textures in pieces of 16 MB, so how much is saved only shows with many of them. A quarter of
+    // these is left with a limit of 512: 24 MB in two pieces. Few textures say nothing: 0.9.12 judged by the ones above, which
+    // had come to 26.7 MB on the first phone, one piece and the plain colors, and took that for a failure.
+    void crowd() {
+        const Shape one{"BC3 of 1024 in a crowd", DXGI_FORMAT_BC3_UNORM, 1024, 1024, 1, 11, Place::SMALL_HEAP, true};
+        const D3D12_RESOURCE_DESC about = one.about();
+        const double plain = 64 * double(device->GetResourceAllocationInfo(0, 1, &about).SizeInBytes) / MB, before = used();
+        std::vector<ComPtr<ID3D12Resource>> all(64);
+        for (auto& texture : all)
+            if (!create(one, texture)) return;
+        const double takes = used() - before;
+        printf("a crowd: %.1f MB by what DirectX says, %.1f MB taken\n", plain, takes);
+        // The first ones may find room in a piece that is there already.
+        if (saves && limit == 512) check("less memory", takes > 0 && takes < plain * 0.6);
+        if (!limit && !ceiling) check("whole ones take all of it", takes > plain * 0.8);
     }
 
     // The chip gives a level back to the program.
