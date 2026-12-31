@@ -2,6 +2,7 @@
 
     python tools/visit.py              everything below, at most three minutes in all
     python tools/visit.py --look       only read the recordings
+    python tools/visit.py --live       only read, while the owner opens a game themselves: where its memory goes
 
 In this order: read what the app recorded while its owner played, its log and settings
 and the phone's heat and memory, copy the saved games to this computer, remove what
@@ -11,7 +12,7 @@ graphics driver are fast here. Then a notification says that the cable can go.
 
 Rules that are kept here, and not left to whoever runs it:
   - the whole visit ends after LIMIT seconds, whatever is still open;
-  - it never opens a game, and leaves at once if one is running;
+  - it never opens a game, and leaves at once if one is running (with --live the owner opens it, and nothing is changed);
   - one visit per half day. Another one needs --again, and that needs the owner's word.
 """
 import argparse, datetime, hashlib, pathlib, subprocess, sys, time
@@ -37,13 +38,13 @@ class Phone:
     def left(self):
         return self.end - time.monotonic()
 
-    def run(self, *words, most=20, to=None):
+    def run(self, *words, most=20, to=None, say=None):
         """Runs one adb command. Returns its text, or None if it failed or took too long."""
         wait = min(most, self.left())
         if wait <= 0:
             raise TimeUp
         try:
-            done = subprocess.run([*self.adb, *self.serial, *words], stdin=subprocess.DEVNULL,
+            done = subprocess.run([*self.adb, *self.serial, *words], **({"input": say.encode()} if say else {"stdin": subprocess.DEVNULL}),
                                   stdout=to or subprocess.PIPE, stderr=subprocess.STDOUT if not to else subprocess.DEVNULL,
                                   timeout=wait)
         except subprocess.TimeoutExpired:
@@ -117,15 +118,84 @@ FACTS = {
 }
 
 
-def facts(phone, folder):
+def facts(phone, folder, only=None):
     missing = []
     for name, line in FACTS.items():
+        if only and name not in only:
+            continue
         text = phone.shell(line + " 2>/dev/null; true", most=10)
         if text:
             (folder / name).write_text(text, encoding="utf-8")
         else:
             missing.append(name)
-    return f"{len(FACTS) - len(missing)} of {len(FACTS)}" + (", without " + " ".join(missing) if missing else "")
+    asked = len(only or FACTS)
+    return f"{asked - len(missing)} of {asked}" + (", without " + " ".join(missing) if missing else "")
+
+
+# One look at our own processes: how much memory each has, and for the game what kinds of memory it is made of. A piece that
+# the graphics chip can read ("kgsl") counts as "touched" only where the processor has written or read it, so a large piece
+# that is hardly touched is memory which the phone gives away for nothing.
+PIECES = r"""
+exec 2>/dev/null
+grep -E '^(MemFree|MemAvailable|Cached|SwapFree|AnonPages|Mapped|Shmem|Slab|SUnreclaim|KernelStack|PageTables|Kgsl)' /proc/meminfo
+for d in /proc/[0-9]*; do
+  [ -r $d/smaps ] || continue
+  n=$(tr '\0' ' ' < $d/cmdline | cut -c1-70); [ -n "$n" ] || continue
+  echo "process ${d#/proc/} $(grep -E '^(RssAnon|RssFile|RssShmem|VmSwap)' $d/status | tr -s '\t \n' ' ') $n"
+done
+for d in /proc/[0-9]*; do
+  [ -r $d/smaps ] || continue
+  case "$(tr '\0' ' ' < $d/cmdline)" in [D-Zd-z]:*) ;; *) continue ;; esac
+  echo "pieces of ${d#/proc/}"
+  awk '
+    function done_() {
+      if (!size) return
+      if (name ~ /kgsl/) { if (size >= 4096) { k = "kgsl " size; } else k = "kgsl small" }
+      else if (name == "") { b = 1; while (b * 4 <= size) b *= 4; k = "nameless " perm " from " b }
+      else { n = split(name, part, "/"); k = part[n] " " perm }
+      c[k]++; s[k] += size; r[k] += rss; w[k] += swap
+    }
+    /^[0-9a-f]+-[0-9a-f]+ / { done_(); perm = $2; name = $6; for (i = 7; i <= NF; i++) name = name " " $i; size = rss = swap = 0; next }
+    /^Size:/ { size = $2 } /^Rss:/ { rss = $2 } /^Swap:/ { swap = $2 }
+    END { done_(); for (k in c) if (r[k] + w[k] > 1024 || s[k] > 16384) print "piece", c[k], int(s[k] / 1024), int(r[k] / 1024), int(w[k] / 1024), k }
+  ' $d/smaps
+done
+"""
+# What a game has written into its own part of the registry: many keep their picture settings there.
+REGISTRY = r"""awk '/^\[/ { on = tolower($0) ~ /^\[software/ && tolower($0) !~ /wine|microsoft|classes|andropc/ } on' files/windows/user.reg | cut -c1-300 | head -n 400"""
+
+
+def live(phone, folder):
+    """The owner opens a game, and this looks at it every few seconds until it ends. It presses, opens and stops nothing."""
+    if not phone.playing():
+        phone.shell("cmd notification post -t Playcrest playcrest-visit 'Open the game now.'", most=5)
+        print("         Now the owner opens the game.", flush=True)
+    while not phone.playing():
+        if phone.left() < 60:
+            return "failed, no game was opened"
+        time.sleep(2)
+    start, looks = time.monotonic(), 0
+    with open(folder / "pieces.txt", "w", encoding="utf-8") as f:
+        while phone.left() > 35 and phone.playing():
+            text = phone.run("shell", f"run-as {APP} sh", most=20, say=PIECES)
+            f.write(f"=== {time.monotonic() - start:.0f} s\n{text or 'no answer'}\n")
+            f.flush()
+            looks += bool(text)
+            time.sleep(6)
+    ended = not phone.playing()
+    (folder / "registry.txt").write_text(phone.run("shell", f"run-as {APP} sh", most=8, say=REGISTRY) or "", encoding="utf-8")
+    return f"{looks} looks in {time.monotonic() - start:.0f} s, the game " + ("ended" if ended else "goes on")
+
+
+def before(phone, folder):
+    """The logs that a new start pushes out."""
+    result = facts(phone, folder, {"games.txt", "log.txt", "closed.txt", "learned.xml"})
+    (folder / "games.txt").exists() and (folder / "games.txt").rename(folder / "games-before.txt")
+    return result
+
+
+def after(phone, folder):
+    return facts(phone, folder, {"games.txt", "log.txt", "closed.txt", "crashes.txt", "learned.xml"})
 
 
 def saves(phone, folder):
@@ -190,6 +260,7 @@ def ways(phone, folder):
 def main():
     ask = argparse.ArgumentParser()
     ask.add_argument("--look", action="store_true")
+    ask.add_argument("--live", action="store_true")
     ask.add_argument("--again", action="store_true")
     ask.add_argument("--adb", nargs="+", default=[str(ADB)], help="for the test")
     ask.add_argument("--limit", type=float, default=LIMIT)
@@ -202,13 +273,13 @@ def main():
     phone = Phone(a.adb, min(a.limit, LIMIT))
     bad = 0
     try:
-        why = phone.find() or ("a game is running" if phone.playing() else None)
+        why = phone.find() or ("a game is running" if not a.live and phone.playing() else None)
         if why:
             sys.exit(f"No visit: {why}.")
         folder = a.keep / datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
         folder.mkdir(parents=True)
         stamp.touch()
-        for step in [recordings, facts, saves] if a.look else [recordings, facts, saves, clean, install, opens, ways]:
+        for step in [recordings, before, live, after, recordings] if a.live else [recordings, facts, saves] if a.look else [recordings, facts, saves, clean, install, opens, ways]:
             result = step(phone, folder)
             bad += "failed" in result
             print(f"{time.monotonic() - start:5.0f} s  {step.__name__}: {result}", flush=True)

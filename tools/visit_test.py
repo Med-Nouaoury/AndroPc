@@ -57,6 +57,11 @@ assert "0 new" in out and " tar " in calls and not any(x in calls for x in ("ins
 
 out, calls, took, code = visit(fresh(), GAME="G:\\Game\\Game.exe")
 assert "a game is running" in out and "install" not in calls and code, out + calls
+out, calls, took, code = visit(fresh(), "--live", "--limit", "46", GAME="G:\\Game\\Game.exe")
+assert "goes on" in out and "4 of 4" in out and "5 of 5" in out and not code, out
+assert not any(x in calls for x in ("install", "rm -f", "am start", "input ", " tar ", "force-stop")), calls
+out, calls, took, code = visit(fresh(), "--live", "--limit", "62")
+assert "no game was opened" in out and code and took < 8, f"{out} {took}"
 out, calls, took, code = visit(fresh(), PHONES="")
 assert "no phone" in out and code, out
 out, calls, took, code = visit(fresh(), BREAK=" tar ")
@@ -90,4 +95,24 @@ if shell:
         line = f"run_as() {{ {answer}; }}; logcat() {{ seq 9; echo \"$@\"; yes last | head -n 699; }}; " + real.FACTS["crashes.txt"].replace("run-as", "run_as")
         done = subprocess.run([shell, "-c", line], capture_output=True, text=True)
         assert done.stdout.strip() == wanted, (answer, done)
+# The look at a game's memory, on a pretended process.
+awk = shutil.which("awk")
+if shell and awk:
+    text = real.PIECES
+    program = text[text.index("awk '") + 5:text.index("' $d/smaps")]
+    pieces = '''7000000000-7008800000 rw-s 00000000 00:10 1  /dev/kgsl-3d0
+Size:             139264 kB
+Rss:                2048 kB
+Swap:                  0 kB
+7100000000-7100800000 rw-p 00000000 00:00 0
+Size:               8192 kB
+Rss:                4096 kB
+Swap:               2048 kB
+7200000000-7200800000 r-xp 00000000 fd:01 9  /data/a b/Game.exe
+Size:               8192 kB
+Rss:                5120 kB
+Swap:                  0 kB
+'''
+    done = subprocess.run([awk, program], input=pieces, capture_output=True, text=True)
+    assert sorted(done.stdout.splitlines()) == ["piece 1 136 2 0 kgsl 139264", "piece 1 8 4 2 nameless rw-p from 4096", "piece 1 8 5 0 Game.exe r-xp"], done
 print("TEST passed")
