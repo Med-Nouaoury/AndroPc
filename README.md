@@ -111,8 +111,9 @@ The panel of a phone stands upright, so Android turns every picture of a game by
 | Page | What can be set |
 |---|---|
 | Picture | Resolution from 600 to 1080 rows; full screen, 16:9 or 4:3; a limit of 30, 40, 60, 90 or 120 pictures per second; steady speed; smooth motion |
-| Graphics | Texture filtering and sharpness, half-precision effects, lighter shading, tile rendering, quick reaction, and the graphics card and video memory that games see |
-| Processor | Safe, balanced or fast translation, or Box64's switches one by one. FEX, which translates 64-bit games, has fewer switches and gets the nearest ones |
+| Graphics | Texture filtering and sharpness, half-precision effects, lighter shading, tile rendering, quick reaction, the graphics card and the version of Windows that games see, the graphics driver, DXVK or WineD3D, and how many threads prepare shaders |
+| Memory | The largest size of textures, video memory, graphics memory at once or only when it is used, the PC memory that games see, and whether unused memory moves into a file |
+| Processor | Safe, balanced or fast translation, or Box64's switches one by one. FEX, which translates 64-bit games, has fewer switches and gets the nearest ones. Which of two FEX versions, and how many of the processor's cores |
 | Sound | Volume, and how much sound is prepared ahead |
 | Controls | Xbox controller or keyboard and mouse; the size and opacity of the buttons, look speed, vibration |
 | Performance numbers | Everything, only pictures per second, or nothing |

@@ -10,6 +10,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <set>
 #include <stdio.h>
@@ -194,6 +195,11 @@ PFN_vkFreeMemory freeReal;
 PFN_vkBindImageMemory2 bindReal;
 PFN_vkGetImageMemoryRequirements needsReal;
 PFN_vkQueueBindSparse tilesReal;
+PFN_vkBindBufferMemory2 bindBuffersReal;
+PFN_vkCmdCopyBuffer2 copyReal;
+PFN_vkCmdCopyImageToBuffer2 rowsReal;
+PFN_vkCmdCopyQueryPoolResults timesReal;
+std::map<VkBuffer, std::pair<VkDeviceMemory, VkDeviceSize>> buffers;
 
 LONG CALLBACK touched(EXCEPTION_POINTERS* what) {
     if (what->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
@@ -271,6 +277,39 @@ VkResult VKAPI_CALL bindImages(VkDevice device, uint32_t count, const VkBindImag
     return bindReal(device, count, infos);
 }
 
+VkResult VKAPI_CALL bindBuffers(VkDevice device, uint32_t count, const VkBindBufferMemoryInfo* infos) {
+    std::lock_guard<std::mutex> lock(shadowsLock);
+    for (uint32_t i = 0; i < count; i++) buffers[infos[i].buffer] = {infos[i].memory, infos[i].memoryOffset};
+    return bindBuffersReal(device, count, infos);
+}
+
+// What the chip writes into a buffer has to have a place before.
+void writes(const char* what, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size) {
+    std::pair<VkDeviceMemory, VkDeviceSize> where{};
+    {
+        std::lock_guard<std::mutex> lock(shadowsLock);
+        where = buffers[buffer];
+    }
+    if (where.first) putThere(what, where.first, where.second + offset, size);
+}
+
+void VKAPI_CALL copyBuffer(VkCommandBuffer list, const VkCopyBufferInfo2* info) {
+    for (uint32_t i = 0; i < info->regionCount; i++) writes("a copy", info->dstBuffer, info->pRegions[i].dstOffset, info->pRegions[i].size);
+    copyReal(list, info);
+}
+
+void VKAPI_CALL copyRows(VkCommandBuffer list, const VkCopyImageToBufferInfo2* info) {
+    // At least the first row.
+    for (uint32_t i = 0; i < info->regionCount; i++) writes("rows", info->dstBuffer, info->pRegions[i].bufferOffset, info->pRegions[i].imageExtent.width);
+    rowsReal(list, info);
+}
+
+void VKAPI_CALL copyTimes(VkCommandBuffer list, VkQueryPool pool, uint32_t first, uint32_t count, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize stride,
+                          VkQueryResultFlags flags) {
+    writes("times", buffer, offset, count * stride);
+    timesReal(list, pool, first, count, buffer, offset, stride, flags);
+}
+
 VkResult VKAPI_CALL bindTiles(VkQueue queue, uint32_t count, const VkBindSparseInfo* infos, VkFence fence) {
     for (uint32_t i = 0; i < count; i++) {
         for (uint32_t j = 0; j < infos[i].bufferBindCount; j++) {
@@ -317,6 +356,10 @@ PFN_vkVoidFunction VKAPI_CALL inDevice(VkDevice device, const char* name) {
         HOOK(vkFreeMemory, freeReal, freeLater)
         HOOK(vkBindImageMemory2, bindReal, bindImages)
         HOOK(vkQueueBindSparse, tilesReal, bindTiles)
+        HOOK(vkBindBufferMemory2, bindBuffersReal, bindBuffers)
+        HOOK(vkCmdCopyBuffer2, copyReal, copyBuffer)
+        HOOK(vkCmdCopyImageToBuffer2, rowsReal, copyRows)
+        HOOK(vkCmdCopyQueryPoolResults, timesReal, copyTimes)
 #undef HOOK
     }
     if (auto own = lent::ofDevice(name)) return own;

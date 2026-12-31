@@ -22,12 +22,15 @@ import com.andropc.app.play.Complaints
 import com.andropc.app.play.GameMessage
 import com.andropc.app.play.GraphicsMemory
 import com.andropc.app.play.ChipStops
+import com.andropc.app.play.Driver
 import com.andropc.app.play.LargeBuffers
 import com.andropc.app.play.LaterMemory
+import com.andropc.app.play.Layer
 import com.andropc.app.play.Live
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.Screen
 import com.andropc.app.play.SleepingMemory
+import com.andropc.app.play.Translator
 import com.andropc.app.play.screenMode
 import java.io.File
 import java.io.IOException
@@ -302,6 +305,21 @@ class Windows(
         }
     }
 
+    /** Writes down which Windows the next programs see. Wine reads it from its registry, which is a text file while nothing runs. */
+    private fun chooseVersion() {
+        val file = File(drive, "user.reg")
+        if (!file.exists()) return
+        fun changed() = WindowsRegistry.withVersion(file.readText(Charsets.ISO_8859_1), options.windows.key)
+        if (changed() == null) return
+        // A running Wine would write its own over it.
+        stopAll()
+        val text = changed() ?: return
+        // The registry must not be lost when Android closes the app in this moment.
+        val new = File(drive, "user.reg.new")
+        new.writeText(text, Charsets.ISO_8859_1)
+        new.renameTo(file)
+    }
+
     /** Returns the last installer that ran. One that has run stays noted in the Windows folder and does not run again. */
     private fun addRedistributables(place: Place, file: File, libraries: Set<String>, log: StringBuilder, onProgress: (PlayState) -> Unit): ProgramRun? {
         val arch = LibraryCheck.read(file)?.arch ?: return null
@@ -347,6 +365,7 @@ class Windows(
                 stopAll()
                 playLibraries.forEach { (name, library) -> link(name, File(programs, library)) }
                 addLibraries(log, onProgress)
+                chooseVersion()
                 if (keepsMemory.exists()) SleepingMemory.read("Playcrest aside: off, its test failed on this phone")
                 keptCode.trim()
                 // Named in engine/gamepad/gamepad.c.
@@ -544,6 +563,14 @@ class Windows(
             if (stopReport != null) return
             val saved = DriverChoice.saved(later.output)
             choice = if (passes("later", later)) choice.copy(measured = "${choice.measured} $saved") else sooner.copy(measured = "${choice.measured} $saved failed: ${failed.last()}")
+            // Textures without their largest sizes. Where that does not work, all of them stay whole.
+            val whole = choice
+            choice = choice.copy(old = choice.old.filterNot { it == DriverChoice.FEWER })
+            driver.writeText(choice.write())
+            val fewer = test("textures without their largest sizes", "fewer", extra = mapOf("PLAYCREST_FEWER" to "1", "PLAYCREST_TEXTURES" to "512"))
+            if (stopReport != null) return
+            val left = DriverChoice.fewer(fewer.output)
+            choice = if (passes("fewer", fewer)) choice.copy(measured = "${choice.measured} $left") else whole.copy(measured = "${choice.measured} $left failed: ${failed.last()}")
             for (old in listOf(choice.old, DriverChoice.WAYS).distinct()) {
                 choice = choice.copy(old = old)
                 driver.writeText(choice.write())
@@ -561,9 +588,10 @@ class Windows(
 
     /** What the driver was found to be good at here, or null for the ready-made one. A [check] is about this one, whatever the game uses. */
     private fun ownDriver(check: Boolean = false): DriverChoice? {
-        if ((!check && (options.olderDriver || AutoSetting.OTHER_DRIVER in auto)) || !driver.exists()) return null
+        val older = options.driver == Driver.OLDER || (options.driver == Driver.AUTOMATIC && AutoSetting.OTHER_DRIVER in auto)
+        if ((!check && older) || !driver.exists()) return null
         val choice = DriverChoice.read(driver.readText()).takeIf { it.rows != OLDER_DRIVER }
-        return if (!check && AutoSetting.KNOWN_WAYS in auto) choice?.copy(old = DriverChoice.WAYS) else choice
+        return if (!check && options.driver == Driver.AUTOMATIC && AutoSetting.KNOWN_WAYS in auto) choice?.copy(old = DriverChoice.WAYS) else choice
     }
 
     /** What to change when a game crashes with the graphics driver that it has now, or null when there is no other one. */
@@ -573,8 +601,8 @@ class Windows(
     /** For the report of a session. */
     val driverName: String
         get() = ownDriver()?.describe() ?: ("older, " + when {
-            options.olderDriver -> "chosen by the player"
-            AutoSetting.OTHER_DRIVER in auto -> "because the game crashed with the own one"
+            options.driver == Driver.OLDER -> "chosen by the player"
+            options.driver == Driver.AUTOMATIC && AutoSetting.OTHER_DRIVER in auto -> "because the game crashed with the own one"
             !driver.exists() -> "because the own one was not tested"
             else -> "because of a test of the own one: ${DriverChoice.read(driver.readText()).measured.ifEmpty { "?" }}"
         })
@@ -718,7 +746,7 @@ class Windows(
         "FONTCONFIG_FILE" to File(wine, "fonts.conf").path,
         // Which translators run 32-bit and 64-bit programs.
         "HODLL" to "wowbox64.dll",
-        "HODLL64" to if (needsOlder.exists() || AutoSetting.OTHER_TRANSLATOR in auto) OLDER_TRANSLATOR else TRANSLATOR,
+        "HODLL64" to if (olderTranslator(graphics && !check)) OLDER_TRANSLATOR else TRANSLATOR,
         // The older one does not know these. The newer one checks every piece of kept code against the program.
         "FEX_DISKCACHE" to if (drive.usableSpace > 2 * KeptCode.ONE) "1" else "0",
         "FEX_DISKCACHEMAXFILESIZE" to "${KeptCode.ONE}",
@@ -739,7 +767,7 @@ class Windows(
         // Joined groups were never tried together with the other way to reach large buffers.
         OLD_WAYS to ownDriver(check)?.old.orEmpty() + if (AutoSetting.LARGE_BUFFERS in auto && !check) "w" else "",
         // Read by our DirectX 12 layer, which asks the driver for such memory. Another driver would not know what is meant.
-        "PLAYCREST_LATER" to if (ownDriver(check)?.old?.contains(DriverChoice.LATER) == false) "1" else "",
+        "PLAYCREST_LATER" to if (ownDriver(check)?.old?.contains(DriverChoice.LATER) == false && (check || !options.memoryAtOnce)) "1" else "",
         "MESA_SHADER_CACHE_DIR" to preparedShaders(context).path,
         // Mesa keeps nothing on Android unless it is told to. Up to 0.8.8 our own driver forgot all shaders when a game ended.
         // A shader takes about 9 KB, and a large game has 25,000 of them for each of the two drivers.
@@ -756,19 +784,29 @@ class Windows(
         "DXVK_LOG_LEVEL" to "info",
         "DXVK_LOG_PATH" to "none",
         "VKD3D_SHADER_CACHE_PATH" to windowsPath(SHADER_FOLDER),
-        ASIDE to if (keepsMemory.exists()) "off" else "",
+        ASIDE to if (keepsMemory.exists()) "off" else options.movedMemory.way,
         // In MB, read by Wine's core, see engine/quickwait.py.
-        "PLAYCREST_PC_MEMORY" to PlayOptions.toldMemory(phoneMemory, auto)?.toString().orEmpty(),
+        "PLAYCREST_PC_MEMORY" to options.toldMemoryWith(phoneMemory, auto)?.toString().orEmpty(),
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // Web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +
-            if (graphics) layers(if (check) emptySet() else auto) else "",
+            if (graphics) layers(if (check) emptySet() else auto, if (check) Layer.AUTOMATIC else options.layer) else "",
         // The player's options are for games. The app's own checks always run the same way.
     ) + when {
         !graphics -> PlayOptions().environment()
         check -> PlayOptions().environment() + ("DXVK_CONFIG_FILE" to graphicsConfig(PlayOptions(), emptySet()))
-        else -> options.environment(auto) + ("DXVK_CONFIG_FILE" to graphicsConfig(options, auto))
+        else -> gameMemory() + options.environment(auto) + ("DXVK_CONFIG_FILE" to graphicsConfig(options, auto))
     } + extraSettings()
+
+    /** Which cores a game uses and how it is kept within the phone's memory. The app's own checks do without both. */
+    private fun gameMemory() = options.graphicsMemory(phoneMemory, auto, leavesOut = ownDriver()?.old?.contains(DriverChoice.FEWER) == false) +
+        (Cores.mask(options.cores)?.let { mapOf("PLAYCREST_CORES" to it) } ?: emptyMap())
+
+    private fun olderTranslator(game: Boolean) = when (if (game) options.translator else Translator.AUTOMATIC) {
+        Translator.NEWER -> false
+        Translator.OLDER -> true
+        Translator.AUTOMATIC -> needsOlder.exists() || AutoSetting.OTHER_TRANSLATOR in auto
+    }
 
     /** [name] is a folder of [keptCode]. */
     private fun keepCode(name: String) = mapOf("FEX_APP_CACHE_LOCATION" to windowsPath("$CODE_FOLDER/$name") + "\\")
@@ -784,8 +822,9 @@ class Windows(
     }
 
     /** Which libraries for graphics and controllers are the app's own ones, and which are Wine's. */
-    private fun layers(auto: Set<AutoSetting>): String {
-        val (own, wines) = DIRECTX_LIBRARIES.partition { AutoSetting.OTHER_LAYER !in auto || it.startsWith("d3d12") }
+    private fun layers(auto: Set<AutoSetting>, chosen: Layer): String {
+        val opengl = chosen == Layer.OPENGL || (chosen == Layer.AUTOMATIC && AutoSetting.OTHER_LAYER in auto)
+        val (own, wines) = DIRECTX_LIBRARIES.partition { !opengl || it.startsWith("d3d12") }
         return (own + GAMEPAD_LIBRARIES).joinToString(",", ";", "=n") + if (wines.isEmpty()) "" else wines.joinToString(",", ";", "=b")
     }
 

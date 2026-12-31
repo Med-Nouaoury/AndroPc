@@ -26,7 +26,32 @@ OPTIONS = """
 """.split()
 
 
-TIGHT = """      /* Playcrest: small textures that are only read, see engine/turnip.py. The app says how short their rows may be. */
+FEWER = """/* Playcrest: a texture whose largest levels nobody will ever use, see playcrest_levels_less() in the DirectX 12 layer. All levels
+ * keep their numbers, so that nothing else has to know, but those get no memory: the first one that is used lies at the start.
+ */
+static void
+playcrest_leave_out(struct fdl_layout *layout, uint32_t less, uint32_t layers, bool tight)
+{
+   if (!less)
+      return;
+   const uint32_t gone = layout->slices[less].offset & ~4095u;
+   for (uint32_t i = 0; i < layout->mip_levels; i++)
+      layout->slices[i].offset = i < less ? 0 : layout->slices[i].offset - gone;
+   layout->layer_size = align64(layout->layer_size - gone, 4096);
+   layout->size = tight ? layout->size - gone : layout->layer_size * layers;
+}
+
+"""
+
+
+TIGHT = """      /* Playcrest: PLAYCREST_IMAGE_FEWER_SHIFT of the DirectX 12 layer, no flag of Vulkan */
+      const uint32_t less = MIN2((image->vk.create_flags >> 28) & 3, image->vk.mip_levels - 1);
+      const bool leaves_out = less && image->vk.image_type == VK_IMAGE_TYPE_2D && !plane_layouts && modifier == DRM_FORMAT_MOD_INVALID &&
+          tu6_plane_count(image->vk.format) == 1 && !params.is_3d && !params.sparse && params.nr_samples == 1 && !layout->ubwc && layout->layer_first;
+      if (leaves_out)
+         playcrest_leave_out(layout, less, params.array_size, false);
+
+      /* Playcrest: small textures that are only read, see engine/turnip.py. The app says how short their rows may be. */
       static const char *rows = getenv("PLAYCREST_SMALL");
       static const unsigned tight_rows = !rows ? 0 : !strcmp(rows, "64") ? 1 : !strcmp(rows, "256") ? 2 : 0;
       if (tight_rows && image->vk.image_type == VK_IMAGE_TYPE_2D && !plane_layouts && modifier == DRM_FORMAT_MOD_INVALID && tile_mode == TILE6_3 &&
@@ -40,6 +65,7 @@ TIGHT = """      /* Playcrest: small textures that are only read, see engine/tur
          params.ubwc = false;
          params.tight = tight_rows;
          fdl6_layout_image(&tight, &device->physical_device->dev_info, &params, NULL);
+         playcrest_leave_out(&tight, leaves_out ? less : 0, params.array_size, tight_rows && params.array_size == 1);
          if (tight.size <= 32768 && tight.size * 2 <= layout->size)
             *layout = tight;
       }
@@ -431,6 +457,8 @@ CHANGES = [
      "      if (level == params->mip_levels - 1 && !params->tight)\n         nblocksy"),
     ("src/freedreno/fdl/fd6_layout.c", "      layout->size = layout->layer_size * params->array_size;",
      "      layout->size = params->tight && params->array_size == 1 ? align64(layout->size, 64) : layout->layer_size * params->array_size;"),
+    # Textures without their largest levels, for a game that needs more memory than there is. FEWER must come before TIGHT, which uses it.
+    ("src/freedreno/vulkan/tu_image.cc", "template <chip CHIP>\nVkResult\ntu_image_init(struct tu_device *device, struct tu_image *image,", FEWER + "template <chip CHIP>\nVkResult\ntu_image_init(struct tu_device *device, struct tu_image *image,"),
     ("src/freedreno/vulkan/tu_image.cc", "      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);", TIGHT + "      if (TU_DEBUG(LAYOUT))\n         fdl_dump_layout(layout);"),
     # Which memory is whose. A phone has one memory for everything, and the original driver gives all of it out as memory that
     # the processor can write to as well. Translated programs are slow at that unless the processor caches it, so the app has the

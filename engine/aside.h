@@ -43,6 +43,7 @@
 
 #define ASIDE_LOOK       3            /* seconds between two looks at what came back */
 #define ASIDE_WAIT       15           /* seconds between two rounds */
+#define ASIDE_HURRY      (ASIDE_WAIT * 2 / 5) /* the same while the phone has almost nothing left */
 #define ASIDE_PAUSE      200000       /* microseconds after every batch */
 #define ASIDE_WORTH      (64l << 10)  /* kB that a program must have packed */
 #define ASIDE_PIECE      (256u << 10) /* moved at a time */
@@ -91,6 +92,8 @@ static int aside_file = -1, aside_map = -1;
 static int aside_full, aside_over; /* no more in this round, or ever */
 static size_t aside_most = ASIDE_FIRST, aside_left; /* bytes that a round may move now, and what is left of them in this one */
 static int aside_all;              /* for tests: every page counts as unused, at once and always */
+static int aside_strong;           /* the player wants more room for a game, whatever the phone has left */
+static int aside_state;            /* what aside_short() said last */
 static char *aside_copy;
 static uint64_t aside_written, aside_moved, aside_refused, aside_waits, aside_returned, aside_kept;
 static unsigned int aside_borders;
@@ -333,7 +336,7 @@ static void aside_stretch( struct aside_region *region, char *base, size_t size,
         if (batch->size >= ASIDE_BATCH || batch->count == sizeof(batch->parts) / sizeof(batch->parts[0]))
         {
             aside_finish( batch );
-            usleep( aside_all ? 2000 : ASIDE_PAUSE );
+            usleep( aside_all ? 2000 : aside_state > 1 ? ASIDE_PAUSE / 4 : ASIDE_PAUSE );
             aside_full = !aside_room();
         }
         base += piece;
@@ -604,7 +607,8 @@ static long aside_packed(void)
     return value;
 }
 
-/* Whether less than a quarter of the phone's memory is left. */
+/* 1 when less than a quarter of the phone's memory is left, 2 when it is less than an eighth. Android then begins to end programs,
+ * and to start them again, which takes the processor from the game. */
 static int aside_short(void)
 {
     char line[128];
@@ -617,13 +621,15 @@ static int aside_short(void)
         else if (sscanf( line, "MemAvailable: %ld", &value ) == 1) left = value;
     }
     if (file) fclose( file );
-    return total && left && left < total / 4;
+    if (!total || !left) return 0;
+    if (aside_strong) left /= 2;
+    return left < total / 8 ? 2 : left < total / 4;
 }
 
 static void *aside_thread( void *folder )
 {
     uint64_t said = 0, *entries = malloc( 4096 * 8 );
-    unsigned int looks = 0;
+    unsigned int waited = 0;
     int ready = 0;
 
     pthread_setname_np( pthread_self(), "aside" );
@@ -633,7 +639,9 @@ static void *aside_thread( void *folder )
         if (aside_all) usleep( 100000 );
         else sleep( ASIDE_LOOK );
         if (aside_moved) aside_watch( entries );
-        if (!aside_all && (++looks % (ASIDE_WAIT / ASIDE_LOOK) || !aside_short() || aside_packed() < ASIDE_WORTH)) continue;
+        waited += ASIDE_LOOK;
+        if (!aside_all && (!(aside_state = aside_short()) || waited < (aside_state > 1 ? ASIDE_HURRY : ASIDE_WAIT) || aside_packed() < ASIDE_WORTH)) continue;
+        waited = 0;
         if (!ready && !(ready = aside_prepare( folder ))) return NULL;
         if (!aside_all) aside_judge();
         aside_round();
@@ -651,13 +659,14 @@ static void *aside_thread( void *folder )
 
 static void aside_begin( const char *folder )
 {
-    const char *way = getenv( "PLAYCREST_ASIDE" ); /* "off", or "all" for tests */
+    const char *way = getenv( "PLAYCREST_ASIDE" ); /* "off", "strong", or "all" for tests */
     pthread_attr_t attr;
     pthread_t thread;
     sigset_t all, old;
 
     if (way && !strcmp( way, "off" )) return;
     aside_all = way && !strcmp( way, "all" );
+    aside_strong = way && !strcmp( way, "strong" );
     /* Wine talks to its threads by signals, and this is not one of them */
     sigfillset( &all );
     pthread_sigmask( SIG_SETMASK, &all, &old );

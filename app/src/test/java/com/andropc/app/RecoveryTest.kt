@@ -3,6 +3,7 @@ package com.andropc.app
 import com.andropc.app.plan.Problem
 import com.andropc.app.play.Attempt
 import com.andropc.app.play.AutoSetting
+import com.andropc.app.play.Driver
 import com.andropc.app.play.Conductor
 import com.andropc.app.play.GraphicsCard
 import com.andropc.app.play.LearnedStore
@@ -23,7 +24,7 @@ class RecoveryTest {
 
     /** As Windows.otherDriver. */
     private fun otherDriver(last: Attempt, options: PlayOptions, newWays: Boolean) = when {
-        options.olderDriver || AutoSetting.OTHER_DRIVER in last.auto -> null
+        options.driver != Driver.AUTOMATIC || AutoSetting.OTHER_DRIVER in last.auto -> null
         newWays && AutoSetting.KNOWN_WAYS !in last.auto -> AutoSetting.KNOWN_WAYS
         else -> AutoSetting.OTHER_DRIVER
     }
@@ -44,7 +45,7 @@ class RecoveryTest {
     fun hasOneAnswerForEachReason() {
         assertEquals(again, next(Problem.Crash("a.exe")))
         assertEquals(again.copy(auto = setOf(AutoSetting.OTHER_DRIVER)), next(Problem.Crash("a.exe"), again))
-        assertEquals(again.copy(auto = setOf(AutoSetting.CAREFUL)), next(Problem.Crash("a.exe"), again, PlayOptions(olderDriver = true)))
+        assertEquals(again.copy(auto = setOf(AutoSetting.CAREFUL)), next(Problem.Crash("a.exe"), again, PlayOptions(driver = Driver.OLDER)))
         assertEquals(Attempt(setOf(AutoSetting.OTHER_LAYER)), next(Problem.NoGraphics(false)))
         assertEquals(Attempt(libraries = setOf("openal32.dll")), next(Problem.MissingLibraries(setOf("openal32.dll"))))
         for (problem in listOf(null, Problem.NoGraphics(true), Problem.MissingFunction("a.dll.B"))) assertNull(next(problem))
@@ -160,7 +161,7 @@ class RecoveryTest {
     @Test
     fun leavesThePlayersTranslationAlone() {
         for (translation in Translation.entries.filter { it != Translation.BALANCED }) {
-            assertNull(next(Problem.Crash(null), again, PlayOptions(translation = translation, olderDriver = true)))
+            assertNull(next(Problem.Crash(null), again, PlayOptions(translation = translation, driver = Driver.OLDER)))
         }
         val careful = PlayOptions().environment(setOf(AutoSetting.CAREFUL, AutoSetting.MADE_CODE))
         assertEquals(PlayOptions(translation = Translation.SAFE).environment(), careful)

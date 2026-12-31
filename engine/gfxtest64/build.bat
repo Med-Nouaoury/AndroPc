@@ -27,5 +27,6 @@ dxc -nologo -O3 -T vs_6_0 -E vertex -Fh "%OUT%\vertex12.h" "%IN%" >nul || exit /
 dxc -nologo -O3 -T ps_6_0 -E pixel -Fh "%OUT%\pixel12.h" "%IN%" >nul || exit /b 1
 dxc -nologo -O3 -T cs_6_0 -E compute -Fh "%OUT%\compute12.h" "%IN%" >nul || exit /b 1
 dxc -nologo -O3 -T cs_6_0 -E main -Fh "%OUT%\later_many.h" "%~dp0later.hlsl" >nul || exit /b 1
-cl /nologo /std:c++17 /EHsc /O2 /W4 /MT /I"%OUT%" "%~dp0gfxtest64.cpp" "%~dp0textures.cpp" "%~dp0pace.cpp" "%~dp0later.cpp" /Fo"%OUT%\\" /Fe"%OUT%\gfxtest64.exe" d3d11.lib d3d12.lib dxgi.lib user32.lib || exit /b 1
+fxc /nologo /O3 /T cs_5_0 /E main /Fh "%OUT%\fewer.h" "%~dp0fewer.hlsl" >nul || exit /b 1
+cl /nologo /std:c++17 /EHsc /O2 /W4 /MT /I"%OUT%" "%~dp0gfxtest64.cpp" "%~dp0textures.cpp" "%~dp0pace.cpp" "%~dp0later.cpp" "%~dp0fewer.cpp" /Fo"%OUT%\\" /Fe"%OUT%\gfxtest64.exe" d3d11.lib d3d12.lib dxgi.lib user32.lib || exit /b 1
 copy /y "%OUT%\gfxtest64.exe" "%~dp0..\..\app\src\main\assets\engine\" >nul

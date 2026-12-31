@@ -459,6 +459,33 @@ void start_aside(void)
 """
 
 
+CORES = r"""
+/* AndroPC: how many cores the player has chosen for programs, or 0. Also makes this program use only those. */
+static unsigned int chosen_cores(void)
+{
+    static unsigned int count;
+    static int known;
+
+    if (!known)
+    {
+        const char *text = getenv( "PLAYCREST_CORES" );
+        const unsigned long mask = text ? strtoul( text, NULL, 16 ) : 0;
+        cpu_set_t set;
+        unsigned int i;
+
+        CPU_ZERO( &set );
+        for (i = 0; i < 8 * sizeof(mask); i++) if (mask >> i & 1) CPU_SET( i, &set );
+        /* threads that are made later have the same */
+        if (mask && !sched_setaffinity( 0, sizeof(set), &set )) count = __builtin_popcountl( mask );
+        if (mask) fprintf( stderr, "Playcrest cores: %lx, %u of them\n", mask, count );
+        known = 1;
+    }
+    return count;
+}
+
+"""
+
+
 def edit(wine):
     for name in ("quickwait.h", "quicknames.h", "giveback.h", "aside.h"):
         shutil.copyfile(HERE / name, wine.path / "include" / name)
@@ -496,6 +523,20 @@ def edit(wine):
         "extern int inproc_device_fd;\nextern void map_inproc_objects(void);\nextern void start_aside(void);\nextern void drop_inproc_object( int obj );\n"
         "/* AndroPC: bytes of memory that programs are told of at most, or 0 */\nstatic inline ULONG64 told_memory(void)\n{\n"
         "    const char *text = getenv( \"PLAYCREST_PC_MEMORY\" );\n    return text ? strtoull( text, NULL, 10 ) << 20 : 0;\n}\n"))
+    # The player's choice of cores, as a mask of the phone's. Programs are told of so many cores as there are in it, and always of
+    # the first ones: many take it for granted that the numbers of a PC's cores have no gaps.
+    wine.change("dlls/ntdll/unix/system.c", (
+        "void init_cpu_info(void)\n{\n    long num;\n", "void init_cpu_info(void)\n{\n    long num, most = chosen_cores();\n"), (
+        "    peb->NumberOfProcessors = num;\n    init_cpu_model();\n",
+        "    if (most && num > most) num = most;\n    peb->NumberOfProcessors = num;\n    init_cpu_model();\n"), (
+        "static BOOL sysfs_parse_bitmap(const char *filename, ULONG_PTR *mask)\n{\n    FILE *f;\n",
+        CORES + "static BOOL sysfs_parse_bitmap(const char *filename, ULONG_PTR *mask)\n{\n    const unsigned int most = chosen_cores();\n    FILE *f;\n"), (
+        "    fclose( f );\n    return TRUE;\n}\n\n/* Helper function for counting number of elements in interval lists",
+        "    fclose( f );\n    if (most) *mask &= ((ULONG_PTR)1 << most) - 1;\n    return TRUE;\n}\n\n/* Helper function for counting number of elements in interval lists"), (
+        "            if (i > 8 * sizeof(ULONG_PTR)) break;\n", "            if (i > 8 * sizeof(ULONG_PTR) || (chosen_cores() && i >= chosen_cores())) break;\n"))
+    # The server reads from Linux which cores a program may use. Those numbers are the phone's.
+    wine.change("server/thread.c", (
+        "    if (!mask) mask = ~(affinity_t)0;\n    return mask;\n", "    if (!mask || getenv( \"PLAYCREST_CORES\" )) mask = ~(affinity_t)0;\n    return mask;\n"))
     exec_start = "static inline int mprotect_exec( void *base, size_t size, int unix_prot )\n{\n"
     fault_start = "/***********************************************************************\n *           virtual_handle_fault\n"
     decommit = "    if (host_start < host_end) anon_mmap_fixed( host_start, host_end - host_start, PROT_NONE, 0 );\n"

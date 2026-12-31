@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -51,11 +52,15 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.andropc.app.R
 import com.andropc.app.StorageUse
+import com.andropc.app.engine.Cores
 import com.andropc.app.library.Game
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Bar
 import com.andropc.app.play.Controls
+import com.andropc.app.play.Driver
 import com.andropc.app.play.GraphicsCard
+import com.andropc.app.play.Layer
+import com.andropc.app.play.MovedMemory
 import com.andropc.app.play.PictureShape
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.SoundDelay
@@ -63,6 +68,8 @@ import com.andropc.app.play.Shading
 import com.andropc.app.play.Tiles
 import com.andropc.app.play.Translation
 import com.andropc.app.play.TranslationDetails
+import com.andropc.app.play.Translator
+import com.andropc.app.play.WindowsVersion
 import com.andropc.app.play.screenMode
 import com.andropc.app.play.suitedTo
 
@@ -72,6 +79,7 @@ internal val WIDE = 600.dp
 private enum class SettingsPage(@StringRes val title: Int, @DrawableRes val icon: Int) {
     PICTURE(R.string.set_picture, R.drawable.ic_picture),
     GRAPHICS(R.string.set_graphics, R.drawable.ic_graphics),
+    MEMORY(R.string.set_memory, R.drawable.ic_memory),
     PROCESSOR(R.string.set_processor, R.drawable.ic_processor),
     SOUND(R.string.set_sound, R.drawable.ic_sound),
     CONTROLS(R.string.set_controls, R.drawable.ic_controller),
@@ -204,11 +212,9 @@ private fun sizeName(options: PlayOptions): String {
 @Composable
 private fun summary(page: SettingsPage, options: PlayOptions): String = when (page) {
     SettingsPage.PICTURE -> facts(sizeName(options), stringResource(R.string.fps, options.speedLimit))
-    SettingsPage.GRAPHICS -> facts(
-        filterName(options.textureFilter),
-        if (options.card == GraphicsCard.AUTOMATIC) memoryName(options.videoMemory) else options.card.label,
-    )
-    SettingsPage.PROCESSOR -> stringResource(options.translation.label)
+    SettingsPage.GRAPHICS -> listOf(filterName(options.textureFilter), options.card.label.ifEmpty { stringResource(R.string.automatic) }).distinct().let { facts(*it.toTypedArray()) }
+    SettingsPage.MEMORY -> listOf(textureName(options.largestTexture), memoryName(options.pcMemory)).distinct().let { facts(*it.toTypedArray()) }
+    SettingsPage.PROCESSOR -> if (options.cores == 0) stringResource(options.translation.label) else facts(stringResource(options.translation.label), coresName(options.cores))
     SettingsPage.SOUND -> "${options.volume}%"
     SettingsPage.CONTROLS -> facts(stringResource(options.controls.label), "${options.buttonSize}%")
     SettingsPage.NUMBERS -> stringResource(options.bar.label)
@@ -226,6 +232,9 @@ internal fun optionsSummary(options: PlayOptions): String =
 @Composable
 private fun memoryName(megabytes: Int) =
     if (megabytes == 0) stringResource(R.string.automatic) else stringResource(R.string.gigabytes, megabytes / 1024)
+
+@Composable
+private fun coresName(count: Int) = if (count == 0) stringResource(R.string.cores_all) else pluralStringResource(R.plurals.cores_fastest, count, count)
 
 @Composable
 private fun textureName(side: Int) = when (side) {
@@ -267,6 +276,7 @@ private val Bar.label
 private fun OptionsPage(page: SettingsPage, options: PlayOptions, onChange: (PlayOptions) -> Unit, usual: PlayOptions = PlayOptions()) = when (page) {
     SettingsPage.PICTURE -> PicturePage(options, onChange)
     SettingsPage.GRAPHICS -> GraphicsPage(options, onChange)
+    SettingsPage.MEMORY -> MemoryPage(options, onChange)
     SettingsPage.PROCESSOR -> ProcessorPage(options, onChange)
     SettingsPage.SOUND -> Panel {
         SliderRow(stringResource(R.string.volume), stringResource(R.string.volume_about), options.volume, 0..100) { onChange(options.copy(volume = it)) }
@@ -359,18 +369,58 @@ private fun GraphicsPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) 
             GraphicsCard.entries.map { Option(it, it.label.ifEmpty { stringResource(R.string.automatic) }) }, options.card,
         ) { onChange(options.copy(card = it)) }
         ChoiceRow(
-            stringResource(R.string.video_memory), stringResource(R.string.video_memory_about),
-            (listOf(0) + PlayOptions.VIDEO_MEMORY).map { Option(it, memoryName(it), if (it == 0) stringResource(R.string.video_memory_auto) else null) },
-            options.videoMemory,
-        ) { onChange(options.copy(videoMemory = it)) }
+            stringResource(R.string.windows_version), stringResource(R.string.windows_version_about),
+            WindowsVersion.entries.map { Option(it, it.label.ifEmpty { stringResource(R.string.automatic) }) }, options.windows,
+        ) { onChange(options.copy(windows = it)) }
     }
+    Panel(title = stringResource(R.string.graphics_parts)) {
+        SegmentRow(
+            stringResource(R.string.driver), stringResource(R.string.driver_about),
+            listOf(Driver.AUTOMATIC to stringResource(R.string.automatic), Driver.OWN to "Playcrest", Driver.OLDER to stringResource(R.string.older)),
+            options.driver,
+        ) { onChange(options.copy(driver = it)) }
+        SegmentRow(
+            stringResource(R.string.layer), stringResource(R.string.layer_about),
+            listOf(Layer.AUTOMATIC to stringResource(R.string.automatic), Layer.VULKAN to "DXVK", Layer.OPENGL to "WineD3D"),
+            options.layer,
+        ) { onChange(options.copy(layer = it)) }
+        ChoiceRow(
+            stringResource(R.string.shader_threads), stringResource(R.string.shader_threads_about),
+            (listOf(0) + PlayOptions.SHADER_THREADS).map { Option(it, if (it == 0) stringResource(R.string.automatic) else "$it") }, options.shaderThreads,
+        ) { onChange(options.copy(shaderThreads = it)) }
+    }
+}
+
+/** What decides whether a heavy game fits into the phone. */
+@Composable
+private fun MemoryPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) {
     Panel(title = stringResource(R.string.graphics_memory)) {
         ChoiceRow(
             stringResource(R.string.textures), stringResource(R.string.textures_about),
             (listOf(0) + PlayOptions.LARGEST_TEXTURES).map { Option(it, textureName(it), if (it == 0) stringResource(R.string.textures_auto) else null) },
             options.largestTexture,
         ) { onChange(options.copy(largestTexture = it)) }
-        SwitchRow(stringResource(R.string.driver), stringResource(R.string.driver_about), options.olderDriver) { onChange(options.copy(olderDriver = it)) }
+        ChoiceRow(
+            stringResource(R.string.video_memory), stringResource(R.string.video_memory_about),
+            (listOf(0) + PlayOptions.VIDEO_MEMORY).map { Option(it, memoryName(it), if (it == 0) stringResource(R.string.video_memory_auto) else null) },
+            options.videoMemory,
+        ) { onChange(options.copy(videoMemory = it)) }
+        SwitchRow(stringResource(R.string.at_once), stringResource(R.string.at_once_about), options.memoryAtOnce) { onChange(options.copy(memoryAtOnce = it)) }
+    }
+    Panel(title = stringResource(R.string.main_memory)) {
+        ChoiceRow(
+            stringResource(R.string.pc_memory), stringResource(R.string.pc_memory_about),
+            (listOf(0) + PlayOptions.PC_MEMORY).map { Option(it, memoryName(it), if (it == 0) stringResource(R.string.pc_memory_auto) else null) },
+            options.pcMemory,
+        ) { onChange(options.copy(pcMemory = it)) }
+        SegmentRow(
+            stringResource(R.string.moved), stringResource(R.string.moved_about),
+            listOf(
+                MovedMemory.AUTOMATIC to stringResource(R.string.automatic), MovedMemory.STRONG to stringResource(R.string.moved_strong),
+                MovedMemory.OFF to stringResource(R.string.moved_off),
+            ),
+            options.movedMemory,
+        ) { onChange(options.copy(movedMemory = it)) }
     }
 }
 
@@ -394,6 +444,19 @@ private fun ProcessorPage(options: PlayOptions, onChange: (PlayOptions) -> Unit)
             },
             options.translation,
         ) { onChange(options.copy(translation = it)) }
+        SegmentRow(
+            stringResource(R.string.translator), stringResource(R.string.translator_about),
+            listOf(
+                Translator.AUTOMATIC to stringResource(R.string.automatic), Translator.NEWER to stringResource(R.string.newer),
+                Translator.OLDER to stringResource(R.string.older),
+            ),
+            options.translator,
+        ) { onChange(options.copy(translator = it)) }
+        ChoiceRow(
+            stringResource(R.string.cores), stringResource(R.string.cores_about),
+            // One core is too few for Windows and a game together. All of them is the first choice.
+            (listOf(0) + (2 until Cores.speeds.size)).map { Option(it, coresName(it)) }, options.cores,
+        ) { onChange(options.copy(cores = it)) }
     }
     if (options.translation != Translation.OWN) return
     val details = options.details

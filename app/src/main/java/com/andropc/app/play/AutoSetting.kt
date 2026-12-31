@@ -57,7 +57,7 @@ enum class AutoSetting(val steps: Int = 0) {
     SMALLER_TEXTURES,
     SMALLEST_TEXTURES,
 
-    /** The same for games that use DirectX 12, where our layer cannot leave out parts of textures: they are told of less graphics memory, see [PlayOptions.graphicsConfig]. */
+    /** The same for games that use DirectX 12. They are also told of less graphics memory, see [PlayOptions.graphicsConfig] and [PlayOptions.graphicsMemory]. */
     LESS_MEMORY,
     LEAST_MEMORY,
 
@@ -71,7 +71,7 @@ enum class AutoSetting(val steps: Int = 0) {
      */
     KNOWN_WAYS,
 
-    /** Only when that did not help: the ready-made graphics driver, see [PlayOptions.olderDriver]. It costs memory. See [Recovery]. */
+    /** Only when that did not help: the ready-made graphics driver, see [Driver.OLDER]. It costs memory. See [Recovery]. */
     OTHER_DRIVER,
 
     /** Only after a crash that [OTHER_DRIVER] did not end: like [Translation.SAFE]. See [Recovery]. */
@@ -100,9 +100,11 @@ enum class AutoSetting(val steps: Int = 0) {
         PC_CARD -> options.card == GraphicsCard.AUTOMATIC
         STEADY, LIGHTER, LIGHTEST, FULL_SHADING -> options.steady
         SMALLER_TEXTURES, SMALLEST_TEXTURES -> options.largestTexture == 0
-        LESS_MEMORY, LEAST_MEMORY -> options.videoMemory == 0
-        KNOWN_WAYS, OTHER_DRIVER -> !options.olderDriver
-        FEW_SIZES, LARGE_LISTS, LARGE_BUFFERS, OTHER_TRANSLATOR, OTHER_LAYER -> true
+        LESS_MEMORY, LEAST_MEMORY -> options.videoMemory == 0 || options.largestTexture == 0
+        KNOWN_WAYS, OTHER_DRIVER -> options.driver == Driver.AUTOMATIC
+        OTHER_TRANSLATOR -> options.translator == Translator.AUTOMATIC
+        OTHER_LAYER -> options.layer == Layer.AUTOMATIC
+        FEW_SIZES, LARGE_LISTS, LARGE_BUFFERS -> true
     }
 
     companion object {
@@ -127,9 +129,8 @@ enum class AutoSetting(val steps: Int = 0) {
         val lasting = corrected + setOf(SMALLER_TEXTURES, SMALLEST_TEXTURES, LESS_MEMORY, LEAST_MEMORY, LARGE_LISTS, LARGE_BUFFERS, PC_SCREEN, PC_CARD)
 
         /**
-         * What can make this game take less memory, each as a first and a second step. Our DirectX layer for 64-bit games up
-         * to DirectX 11 can leave out parts of textures. With DirectX 12 a game puts textures into memory by itself, and only
-         * decides by what it is told. A game with both may use either.
+         * What can make this game take less memory, each as a first and a second step. Our DirectX layers for 64-bit games can
+         * leave out parts of textures. With DirectX 12 a game also decides by what it is told. A game with both may use either.
          */
         fun savingMemory(scan: GameScan): List<Pair<AutoSetting, AutoSetting>> = buildList {
             if (scan.arch != CpuArch.X86_64) return@buildList

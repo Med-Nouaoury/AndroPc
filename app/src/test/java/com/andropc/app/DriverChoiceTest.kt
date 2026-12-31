@@ -31,8 +31,8 @@ class DriverChoiceTest {
         assertEquals("w", DriverChoice.compare(output("steps 1.010 1.000 rooms 1.020 1.010 hidden 0.500 0.520 plain 0.500 0.500"), "wh"))
         assertEquals("h", DriverChoice.compare(output("steps 0.900 0.910 rooms 0.890 0.900 hidden 1.000 0.999"), "wh"))
         assertEquals("wh", DriverChoice.compare(output("steps 0.900 0.910 hidden 0.500 0.500", "hidden: 9 of 5116800 bytes differ, 5000000 filled"), "wh"))
-        // Large pages were answered for good, later memory has a test of its own, all others are asked on every phone.
-        assertEquals(DriverChoice.WAYS.toSet() - 'p' - DriverChoice.LATER, DriverChoice.QUESTIONS.joinToString("").toSet())
+        // Large pages were answered for good, later memory and smaller textures have tests of their own, all others are asked on every phone.
+        assertEquals(DriverChoice.WAYS.toSet() - 'p' - DriverChoice.LATER - DriverChoice.FEWER, DriverChoice.QUESTIONS.joinToString("").toSet())
     }
 
     /** What 0.9.1 measured on a Galaxy S24 Ultra. The first device was faster at reading 256 MB, whichever way it had. */
@@ -65,7 +65,7 @@ class DriverChoiceTest {
         assertTrue(DriverChoice("64", old = "p").hasNewWays)
         assertTrue(DriverChoice("64").hasNewWays)
         assertTrue(DriverChoice("64", old = "hwp").hasNewWays)
-        assertFalse(DriverChoice("64", old = "hwpl").hasNewWays)
+        assertFalse(DriverChoice("64", old = "hwplf").hasNewWays)
     }
 
     @Test
@@ -86,6 +86,12 @@ class DriverChoiceTest {
         val output = "files: 10485760 and 10485760 of 10485760 bytes\n256 MB to write: takes 0 MB empty, 171 MB two thirds used, 256 MB full\na list of a million: takes 0 MB empty, 5 MB with a few entries\nthe first touch: takes 41 us, the slowest 130 us\n"
         assertEquals("later: 0/171/256 list 0/5 touch 41/130 us", DriverChoice.saved(output))
         assertEquals("later: ? list ? touch ?", DriverChoice.saved("device=failed 80004005\n"))
+    }
+
+    @Test
+    fun tellsWhatSmallerTexturesSave() {
+        assertEquals("fewer: 40.5/33.6", DriverChoice.fewer("many textures: 2 levels\ntextures: 33.6 MB by what DirectX says, 40.5 MB taken\nfewer=ok\n"))
+        assertEquals("fewer: ?", DriverChoice.fewer("device=failed 80004005\n"))
     }
 
     /** The next try then leaves this part out. */

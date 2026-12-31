@@ -23,6 +23,28 @@ enum class GraphicsCard(val vendor: String, val device: String, val label: Strin
 /** How PC code is turned into ARM code: from the most exact to the fastest. */
 enum class Translation { SAFE, BALANCED, FAST, OWN }
 
+/** Which of the two translators for 64-bit programs. [AUTOMATIC]: the newer one, unless its test or a game has failed with it. */
+enum class Translator { AUTOMATIC, NEWER, OLDER }
+
+/** Which graphics driver. [OWN] is the app's, which needs less memory, also for a game that crashed with it. [OLDER] is the ready-made one. */
+enum class Driver { AUTOMATIC, OWN, OLDER }
+
+/** What draws for DirectX 8 to 11. [OPENGL] is Wine's own, slower, for games that the other one does not draw right. */
+enum class Layer { AUTOMATIC, VULKAN, OPENGL }
+
+/** Whether memory that a game does not use goes into a file on the phone, see engine/aside.h. [way] is how that is told what to do. */
+enum class MovedMemory(val way: String) { AUTOMATIC(""), STRONG("strong"), OFF("off") }
+
+/** What games are told about Windows. [key] is Wine's name for it, null for its usual one. */
+enum class WindowsVersion(val key: String?, val label: String) {
+    AUTOMATIC(null, ""),
+    WINDOWS_11("win11", "Windows 11"),
+    WINDOWS_10("win10", "Windows 10"),
+    WINDOWS_8("win81", "Windows 8.1"),
+    WINDOWS_7("win7", "Windows 7"),
+    WINDOWS_XP("winxp64", "Windows XP"),
+}
+
 /** Box64's own switches, for [Translation.OWN]. FEX, which translates 64-bit programs, has fewer and gets the nearest ones. */
 data class TranslationDetails(
     val memoryOrder: Int = 0,
@@ -87,12 +109,23 @@ data class PlayOptions(
 
     /** The longest side that textures may have, in pixels. 0 leaves it to the app, and [WHOLE_TEXTURES] is no limit. */
     val largestTexture: Int = 0,
+    /** How much memory Windows tells games of, in megabytes. 0 leaves it to the app: see [toldMemory]. */
+    val pcMemory: Int = 0,
+    val movedMemory: MovedMemory = MovedMemory.AUTOMATIC,
+    /** Games get all graphics memory that they ask for at once, and not only when they use it, see engine/later.h. */
+    val memoryAtOnce: Boolean = false,
 
-    /** The ready-made graphics driver in place of the app's own one, which needs less memory for small textures. */
-    val olderDriver: Boolean = false,
+    val driver: Driver = Driver.AUTOMATIC,
+    val layer: Layer = Layer.AUTOMATIC,
+    /** How many threads prepare shaders for DirectX 8 to 11. 0 leaves it to the app. */
+    val shaderThreads: Int = 0,
+    val windows: WindowsVersion = WindowsVersion.AUTOMATIC,
 
     val translation: Translation = Translation.BALANCED,
     val details: TranslationDetails = TranslationDetails(),
+    val translator: Translator = Translator.AUTOMATIC,
+    /** How many of the phone's cores games may use, the fastest ones first. 0 is all of them. */
+    val cores: Int = 0,
 
     /** In percent. */
     val volume: Int = 100,
@@ -198,7 +231,7 @@ data class PlayOptions(
         if (quickReaction) both("maxFrameLatency", 1)
         // DXVK prepares every shader a game has, not only those it draws with, on five of eight cores. That heats a phone,
         // which then slows its graphics chip down. With this, two do so, and all five work only on shaders needed now.
-        add("dxvk.numCompilerThreads = ${(cores * 5 / 8).coerceAtLeast(2)}")
+        add("dxvk.numCompilerThreads = ${if (shaderThreads > 0) shaderThreads else (cores * 5 / 8).coerceAtLeast(2)}")
         // Frees prepared shaders that nothing is drawn with. They are on the disk and come back from there. God of War had
         // almost 900 MB of them. DXVK does this by itself only in 32-bit games, which run out of addresses.
         if (phoneMemory < PLENTY) add("dxvk.trackPipelineLifetime = True")
@@ -211,7 +244,7 @@ data class PlayOptions(
         val usual = if (AutoSetting.LEAST_MEMORY in auto) told * 2 / 3 else if (AutoSetting.LESS_MEMORY in auto) told * 5 / 6 else told
         add("dxgi.maxDeviceMemory = ${if (videoMemory > 0) videoMemory else usual}")
         // Windows calls half of a PC's memory its graphics card's as well. Games make their buffers for new pictures larger with it.
-        toldMemory(phoneMemory, auto)?.let { add("dxgi.maxSharedMemory = ${it / 2}") }
+        toldMemoryWith(phoneMemory, auto)?.let { add("dxgi.maxSharedMemory = ${it / 2}") }
         // Our own, see engine/native/dxvk.patch.
         textureLimit(auto, phoneMemory)?.let { add("d3d11.maxTextureSize = $it") }
         val named = if (card == GraphicsCard.AUTOMATIC && AutoSetting.PC_CARD in auto) GraphicsCard.AMD else card
@@ -232,8 +265,8 @@ data class PlayOptions(
         return when {
             largestTexture == WHOLE_TEXTURES -> null
             largestTexture > 0 -> largestTexture
-            AutoSetting.SMALLEST_TEXTURES in auto -> suited / 2
-            AutoSetting.SMALLER_TEXTURES in auto -> suited
+            AutoSetting.SMALLEST_TEXTURES in auto || AutoSetting.LEAST_MEMORY in auto -> suited / 2
+            AutoSetting.SMALLER_TEXTURES in auto || AutoSetting.LESS_MEMORY in auto -> suited
             // A heavy game has a small picture here, and hardly ever shows the largest ones. In the first session that counted
             // them, they were 194 MB. Better without them than closed once first.
             AutoSetting.HEAVY_GAME in auto && phoneMemory < PLENTY -> suited
@@ -241,12 +274,27 @@ data class PlayOptions(
         }
     }
 
+    /** See [PlayOptions.toldMemory]. The player's own choice comes first. */
+    fun toldMemoryWith(phoneMemory: Long, auto: Set<AutoSetting>): Int? = if (pcMemory > 0) pcMemory else toldMemory(phoneMemory, auto)
+
+    /**
+     * What our DirectX 12 layer needs to know to keep a game within the phone's memory, see playcrest_levels_less() in
+     * engine/native/vkd3d.patch. With that version a game puts its textures into memory by itself. [leavesOut]: the graphics
+     * driver can keep a texture without its largest sizes. With another one they would only look worse.
+     */
+    fun graphicsMemory(phoneMemory: Long, auto: Set<AutoSetting>, leavesOut: Boolean): Map<String, String> = if (!leavesOut) emptyMap() else buildMap {
+        put("PLAYCREST_FEWER", "1")
+        textureLimit(auto, phoneMemory)?.let { put("PLAYCREST_TEXTURES", "$it") }
+        if (largestTexture == 0) graphicsCeiling(phoneMemory, auto)?.let { put("PLAYCREST_CEILING", "$it") }
+    }
+
     fun toJson(): String = JSONObject()
         .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit).put("smooth", smooth).put("steady", steady)
         .put("filter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
         .put("tiles", tiles.name).put("shading", shading.name).put("quickReaction", quickReaction).put("card", card.name).put("toldMemory", videoMemory)
-        .put("largestTexture", largestTexture).put("olderDriver", olderDriver)
-        .put("translation", translation.name)
+        .put("largestTexture", largestTexture).put("pcMemory", pcMemory).put("movedMemory", movedMemory.name).put("memoryAtOnce", memoryAtOnce)
+        .put("driver", driver.name).put("layer", layer.name).put("shaderThreads", shaderThreads).put("windows", windows.name)
+        .put("translation", translation.name).put("translator", translator.name).put("cores", cores)
         .put("memoryOrder", details.memoryOrder).put("flags", details.flags).put("blocks", details.blocks)
         .put("quickReturns", details.quickReturns).put("exactRounding", details.exactRounding)
         .put("exactNan", details.exactNan).put("doublePrecision", details.doublePrecision)
@@ -264,7 +312,9 @@ data class PlayOptions(
         val TEXTURE_FILTERS = listOf(AUTOMATIC_FILTER, 0, 2, 4, 8, 16)
         val VIDEO_MEMORY = listOf(1024, 2048, 3072, 4096)
         const val WHOLE_TEXTURES = 16384
-        val LARGEST_TEXTURES = listOf(WHOLE_TEXTURES, 2048, 1024, 512)
+        val LARGEST_TEXTURES = listOf(WHOLE_TEXTURES, 2048, 1024, 512, 256)
+        val PC_MEMORY = listOf(4096, 6144, 8192, 12288, 16384)
+        val SHADER_THREADS = 1..8
         /** About 1.5 times as large as usual on a phone. The usual wizard has 360 rows, the largest ones about 500. */
         private const val SETUP_ROWS = 540
 
@@ -307,6 +357,20 @@ data class PlayOptions(
 
         private const val SMALL_PC = 8192
 
+        /**
+         * How much graphics memory a game with DirectX 12 may take, in MB, before it gets smaller textures, or null for a phone
+         * with enough of everything. Two games on a phone with 11,084 MB for Linux show what is left: with 3,000 MB for the
+         * graphics chip one was played for ten minutes, and with 3,600 Android ended programs all the time, and then the other game.
+         */
+        fun graphicsCeiling(phoneMemory: Long, auto: Set<AutoSetting>): Int? {
+            if (phoneMemory >= PLENTY) return null
+            val usual = (phoneMemory / 1_048_576 - FOR_THE_REST).toInt().coerceAtLeast(1024)
+            return if (AutoSetting.LEAST_MEMORY in auto) usual * 2 / 3 else if (AutoSetting.LESS_MEMORY in auto) usual * 5 / 6 else usual
+        }
+
+        /** In MB: Android, and the game's own part. */
+        private const val FOR_THE_REST = 8600
+
         val BUTTON_SIZE = 70..115
         val BUTTON_OPACITY = 20..100
         val MOUSE_SPEED = 25..300
@@ -342,8 +406,17 @@ data class PlayOptions(
                     it in VIDEO_MEMORY || it == 0
                 },
                 largestTexture = number("largestTexture", usual.largestTexture) { it in LARGEST_TEXTURES },
-                olderDriver = o.optBoolean("olderDriver", usual.olderDriver),
+                pcMemory = number("pcMemory", usual.pcMemory) { it in PC_MEMORY || it == 0 },
+                movedMemory = o.choice("movedMemory", usual.movedMemory),
+                memoryAtOnce = o.optBoolean("memoryAtOnce", usual.memoryAtOnce),
+                // Up to 0.9.11 there was only one switch for it.
+                driver = o.choice("driver", if (o.optBoolean("olderDriver")) Driver.OLDER else usual.driver),
+                layer = o.choice("layer", usual.layer),
+                shaderThreads = number("shaderThreads", usual.shaderThreads) { it in SHADER_THREADS || it == 0 },
+                windows = o.choice("windows", usual.windows),
                 translation = o.choice("translation", usual.translation),
+                translator = o.choice("translator", usual.translator),
+                cores = number("cores", usual.cores) { it in 0..64 },
                 details = TranslationDetails(
                     memoryOrder = number("memoryOrder", usual.details.memoryOrder) { it in 0..3 },
                     flags = number("flags", usual.details.flags) { it in 0..2 },

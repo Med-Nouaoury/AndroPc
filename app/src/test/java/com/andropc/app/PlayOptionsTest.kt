@@ -4,7 +4,10 @@ import com.andropc.app.engine.ScreenMode
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Bar
 import com.andropc.app.play.Controls
+import com.andropc.app.play.Driver
 import com.andropc.app.play.GraphicsCard
+import com.andropc.app.play.Layer
+import com.andropc.app.play.MovedMemory
 import com.andropc.app.play.PictureShape
 import com.andropc.app.play.PlayOptions
 import com.andropc.app.play.SessionSpeed
@@ -13,6 +16,8 @@ import com.andropc.app.play.Shading
 import com.andropc.app.play.Tiles
 import com.andropc.app.play.Translation
 import com.andropc.app.play.TranslationDetails
+import com.andropc.app.play.Translator
+import com.andropc.app.play.WindowsVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -21,7 +26,9 @@ import org.junit.Test
 class PlayOptionsTest {
     private val changed = PlayOptions(
         rows = 720, sharp = true, steady = false, smooth = false, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
-        tiles = Tiles.NEVER, shading = Shading.QUARTER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, largestTexture = 512, olderDriver = true, translation = Translation.OWN,
+        tiles = Tiles.NEVER, shading = Shading.QUARTER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, largestTexture = 512,
+        pcMemory = 6144, movedMemory = MovedMemory.STRONG, memoryAtOnce = true, driver = Driver.OWN, layer = Layer.OPENGL, shaderThreads = 3,
+        windows = WindowsVersion.WINDOWS_7, translator = Translator.OLDER, cores = 4, translation = Translation.OWN,
         details = TranslationDetails(3, 0, 1, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true),
         volume = 35, soundDelay = SoundDelay.LONG, controls = Controls.KEYBOARD, buttonSize = 85, buttonOpacity = 50, mouseSpeed = 150,
         vibration = false, bar = Bar.NONE, extra = "BOX64_LOG=1\nA=b = c",
@@ -65,6 +72,10 @@ class PlayOptionsTest {
         assertEquals(PlayOptions(volume = 50), PlayOptions.fromJson("""{"rows":900,"videoMemory":4096,"volume":50}"""))
         assertEquals(PlayOptions(rows = 720, videoMemory = 2048), PlayOptions.fromJson("""{"rows":720,"videoMemory":2048}"""))
         assertEquals(PlayOptions(), PlayOptions.fromJson("""{"textureFilter":16}"""))
+        // Up to 0.9.11 the driver was a switch.
+        assertEquals(PlayOptions(driver = Driver.OLDER), PlayOptions.fromJson("""{"olderDriver":true}"""))
+        assertEquals(PlayOptions(), PlayOptions.fromJson("""{"olderDriver":false}"""))
+        assertEquals(PlayOptions(), PlayOptions.fromJson("""{"pcMemory":5000,"cores":-1,"shaderThreads":99,"windows":"WINDOWS_95"}"""))
         assertEquals(PlayOptions(textureFilter = 4), PlayOptions.fromJson("""{"textureFilter":4}"""))
         for (options in listOf(PlayOptions(rows = 900), PlayOptions(videoMemory = 4096), PlayOptions(textureFilter = 16))) assertEquals(options, PlayOptions.fromJson(options.toJson()))
     }
@@ -92,6 +103,36 @@ class PlayOptionsTest {
         }
     }
 
+    /** The phone of the tests has 11,084 MB for Linux. */
+    @Test
+    fun keepsDirectX12WithinThePhonesMemory() {
+        val phone = 11_084L * 1_048_576
+        fun memory(vararg auto: AutoSetting, options: PlayOptions = PlayOptions(), of: Long = phone, leavesOut: Boolean = true) = options.graphicsMemory(of, auto.toSet(), leavesOut)
+        assertEquals(mapOf("PLAYCREST_FEWER" to "1", "PLAYCREST_CEILING" to "2484"), memory())
+        assertEquals(mapOf("PLAYCREST_FEWER" to "1", "PLAYCREST_TEXTURES" to "1024", "PLAYCREST_CEILING" to "2484"), memory(AutoSetting.HEAVY_GAME))
+        assertEquals(mapOf("PLAYCREST_FEWER" to "1", "PLAYCREST_TEXTURES" to "1024", "PLAYCREST_CEILING" to "2070"), memory(AutoSetting.HEAVY_GAME, AutoSetting.LESS_MEMORY))
+        assertEquals(mapOf("PLAYCREST_FEWER" to "1", "PLAYCREST_TEXTURES" to "512", "PLAYCREST_CEILING" to "1656"), memory(AutoSetting.HEAVY_GAME, AutoSetting.LESS_MEMORY, AutoSetting.LEAST_MEMORY))
+        assertEquals("a small phone", "1024", memory(of = 7_600_000_000)["PLAYCREST_CEILING"])
+        assertEquals("a phone with plenty", mapOf("PLAYCREST_FEWER" to "1"), memory(AutoSetting.HEAVY_GAME, of = 16_500_000_000))
+        assertEquals("another driver", emptyMap<String, String>(), memory(AutoSetting.LEAST_MEMORY, leavesOut = false))
+        // What the player chose is neither made larger nor smaller.
+        assertEquals(mapOf("PLAYCREST_FEWER" to "1", "PLAYCREST_TEXTURES" to "256"), memory(AutoSetting.LEAST_MEMORY, options = PlayOptions(largestTexture = 256)))
+        assertEquals(mapOf("PLAYCREST_FEWER" to "1"), memory(AutoSetting.LEAST_MEMORY, options = PlayOptions(largestTexture = PlayOptions.WHOLE_TEXTURES)))
+    }
+
+    @Test
+    fun followsThePlayersOwnSettings() {
+        val least = setOf(AutoSetting.LEAST_MEMORY)
+        assertEquals(12288, PlayOptions(pcMemory = 12288).toldMemoryWith(11_600_000_000, least))
+        assertEquals(8192, PlayOptions().toldMemoryWith(11_600_000_000, least))
+        assertTrue("dxgi.maxSharedMemory = 2048" in PlayOptions(pcMemory = 4096).graphicsConfig(11_600_000_000))
+        assertTrue("dxvk.numCompilerThreads = 1" in PlayOptions(shaderThreads = 1).graphicsConfig())
+        // What the app has learned has no word where the player has one.
+        assertEquals(listOf(true, false), listOf(PlayOptions(), PlayOptions(driver = Driver.OWN)).map { AutoSetting.OTHER_DRIVER.worksWith(it) })
+        assertEquals(listOf(true, false), listOf(PlayOptions(), PlayOptions(layer = Layer.VULKAN)).map { AutoSetting.OTHER_LAYER.worksWith(it) })
+        assertEquals(listOf(true, false), listOf(PlayOptions(), PlayOptions(translator = Translator.NEWER)).map { AutoSetting.OTHER_TRANSLATOR.worksWith(it) })
+    }
+
     @Test
     fun drawsFewerPixelsOnlyWhileThePlayerHasNotChosen() {
         val slow = setOf(AutoSetting.FEWER_PIXELS)
@@ -106,7 +147,7 @@ class PlayOptionsTest {
         assertEquals(
             "d3d9.maxFrameRate = 40; dxgi.maxFrameRate = 40; d3d9.samplerLodBias = -0.5; d3d11.samplerLodBias = -0.5; " +
                 "d3d9.useFP16 = True; dxvk.tilerMode = False; d3d9.maxFrameLatency = 1; dxgi.maxFrameLatency = 1; " +
-                "dxvk.numCompilerThreads = 5; d3d9.maxAvailableMemory = 1024; dxgi.maxDeviceMemory = 1024; d3d11.maxTextureSize = 512; d3d9.customVendorId = 10de; dxgi.customVendorId = 10de; " +
+                "dxvk.numCompilerThreads = 3; d3d9.maxAvailableMemory = 1024; dxgi.maxDeviceMemory = 1024; dxgi.maxSharedMemory = 3072; d3d11.maxTextureSize = 512; d3d9.customVendorId = 10de; dxgi.customVendorId = 10de; " +
                 "d3d9.customDeviceId = 1c03; dxgi.customDeviceId = 1c03; " +
                 "d3d9.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"; dxgi.customDeviceDesc = \"NVIDIA GeForce GTX 1060 6GB\"",
             changed.graphicsConfig().joinToString("; "),

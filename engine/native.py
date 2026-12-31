@@ -320,12 +320,42 @@ def later(folder):
                           env={**os.environ, "PLAYCREST_LATER": "1", "PLAYCREST_SHADOW": "1", "PLAYCREST_ONE_KIND": "1", "DXVK_LOG_PATH": "none"})
     works = done.returncode == 0 and "result=ok" in done.stdout and "pieces there before" in done.stdout
     # Of the heap of 256 MB for the chip only what was placed in it is announced, and all of that before it is used.
-    heap = re.search(r"shadow: a heap of 25[67] pieces, announced (\d+):", done.stderr)
-    parts = re.findall(r"shadow: (a picture|tiles) at .* (\d+) pieces not announced", done.stderr)
-    works &= bool(heap) and 8 <= int(heap[1]) <= 20 and {kind for kind, _ in parts} >= {"a picture", "tiles"} and all(n == "0" for _, n in parts)
+    # A large buffer gets 3 MB when they are copied into it.
+    heap = [int(n) for n in re.findall(r"shadow: a heap of 25[67] pieces, announced (\d+):", done.stderr)]
+    parts = re.findall(r"shadow: (.*) at \d+ KB, .* (\d+) pieces not announced", done.stderr)
+    works &= len(heap) == 2 and 8 <= heap[0] <= 20 and 4 <= heap[1] <= 5
+    works &= {kind for kind, _ in parts} >= {"a picture", "tiles", "a copy"} and all(n == "0" for _, n in parts)
     print("\n".join(line for line in done.stderr.splitlines() if "shadow: a heap" in line)[:1500])
     good &= works
     print(f"== what the chip writes to\n{done.stdout}" + ("" if works else done.stderr[-2500:]), flush=True)
+    print("PASSED" if good else "FAILED", flush=True)
+    return good
+
+
+def fewer(folder):
+    """Textures without their largest levels, see gfxtest64/fewer.cpp. The PC's driver gives them all their memory, so this shows
+    that the game sees the right things, with a limit for the size and with a ceiling for all memory."""
+    core, good, where = build("vkd3d", pc=True), True, folder / "fewer"
+    where.mkdir(exist_ok=True)
+    for file in (BUILD / "dxvk-pc/src/dxgi/dxgi.dll", core / "libs/d3d12/d3d12.dll", core / "libs/d3d12core/d3d12core.dll", BUILD.parent / "gfxtest64/gfxtest64.exe"):
+        shutil.copy(file, where)
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("PLAYCREST_")}
+
+    def go(run):
+        words, options = run
+        done = subprocess.run([str(where / "gfxtest64.exe"), "fewer", *words], cwd=where, capture_output=True, text=True, timeout=100,
+                              env={**clean, "DXVK_LOG_PATH": "none", **options})
+        # Without our layer beside it the test would run as well, with the DirectX of this PC.
+        works = done.returncode == 0 and "result=ok" in done.stdout and "fewer=ok" in done.stdout and "vkd3d-proton" in done.stderr
+        return works, f"== {' '.join(words) or 'shapes'}, {options or 'as it comes'}\n{done.stdout}" + ("" if works else "FAILED\n" + done.stderr[-2500:])
+
+    runs = [([], {}), ([], {"PLAYCREST_TEXTURES": "1024"}), ([], {"PLAYCREST_TEXTURES": "512"}), ([], {"PLAYCREST_TEXTURES": "256"}),
+            (["grow"], {}), (["grow"], {"PLAYCREST_TEXTURES": "512"}), (["grow"], {"PLAYCREST_CEILING": "200"}),
+            (["many"], {}), (["many"], {"PLAYCREST_CEILING": "200"})]
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        for works, text in pool.map(go, runs):
+            good &= works
+            print(text, flush=True)
     print("PASSED" if good else "FAILED", flush=True)
     return good
 
@@ -346,6 +376,8 @@ def test():
         sys.exit(0 if budget(folder) else 1)
     if sys.argv[2:] == ["later"]:
         sys.exit(0 if later(folder) else 1)
+    if sys.argv[2:] == ["fewer"]:
+        sys.exit(0 if fewer(folder) else 1)
     if sys.argv[2:] == ["shaders"]:
         sys.exit(0 if shaders(folder) else 1)
     # How much memory the layer takes that no texture is in, with the pieces of 0.8.3 and earlier and those of a phone now.

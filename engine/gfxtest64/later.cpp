@@ -346,6 +346,33 @@ private:
         if (!check("after the heap", submit())) return;
         printf("after the heap: %.0f MB more\n", used() - before);
         if (saves && !onlyTouched) check("a heap that is gone", used() - before < 16);
+
+        // Or one large buffer, which they fill little by little. Its memory comes with the first copy to each place.
+        const UINT64 AT = 33 * MB - 64, NOTHING = 200 * MB;
+        const double known = used();
+        {
+            ComPtr<ID3D12Resource> vast;
+            if (!check("a large buffer for the chip", buffer(WHOLE, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE, vast))) return;
+            const double empty = used() - known;
+            list->CopyBufferRegion(vast.Get(), AT, marks.Get(), 0, SIZE);
+            // The same place once more, in small steps.
+            for (UINT64 i = 0; i < 1000; i++) list->CopyBufferRegion(vast.Get(), AT + i * 1024, marks.Get(), i * 1024, 1024);
+            D3D12_RESOURCE_BARRIER barrier{};
+            barrier.Transition = {vast.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE};
+            list->ResourceBarrier(1, &barrier);
+            list->CopyBufferRegion(readable.Get(), 0, vast.Get(), AT, SIZE);
+            list->CopyBufferRegion(readable.Get(), 4 * MB, vast.Get(), NOTHING, SIZE);
+            if (!check("use the large buffer", submit())) return;
+            const double part = used() - known;
+            UINT64 others = 0;
+            for (UINT64 i = 0; i < SIZE / 8; i++) others += reinterpret_cast<const UINT64*>(seen + 4 * MB)[i] != 0;
+            check("what was copied to it", onlyTouched || !memcmp(seen, words, SIZE));
+            check("nothing elsewhere", onlyTouched || !others);
+            printf("a large buffer for the chip: takes %.0f MB empty, %.0f MB with 3 MB in it\n", empty, part);
+            if (saves && !onlyTouched) check("a large buffer given later", empty < 16 && part < 24);
+        }
+        if (!check("after the large buffer", submit())) return;
+        if (saves && !onlyTouched) check("a large buffer that is gone", used() - known < 16);
     }
 
     void files() {

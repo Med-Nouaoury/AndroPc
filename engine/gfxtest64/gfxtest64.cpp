@@ -1,6 +1,6 @@
 // A 64-bit Windows program that draws with DirectX 11 or DirectX 12 the way newer games do: shaders, a
 // compressed texture, a depth buffer and a calculation on the graphics chip. It reads its picture back to check it.
-// Run: gfxtest64.exe 11    or    gfxtest64.exe 12    or    gfxtest64.exe textures (see textures.cpp)    or    later (later.cpp)
+// Run: gfxtest64.exe 11    or    gfxtest64.exe 12    or    gfxtest64.exe textures (see textures.cpp)    or    later (later.cpp)    or    fewer (fewer.cpp)
 // A number after 11 or 12: for how many seconds.
 // Prints key=value lines; the last one is result=ok or result=failed.
 #define NOMINMAX
@@ -32,6 +32,7 @@ int testPace(IDXGIAdapter1* adapter, const char* ways);
 int testAlone(IDXGIAdapter1* adapter, const char* without);  // pace.cpp
 int testTextures(IDXGIAdapter1* adapter);
 int testLater(IDXGIAdapter1* adapter, bool onlyTouched);
+int testFewer(IDXGIAdapter1* adapter, const char* what);
 
 namespace {
 
@@ -532,7 +533,7 @@ void tellScreens(IDXGIAdapter1* adapter) {
 
 int main(int count, char** words) {
     bool twelve = count > 1 && !strcmp(words[1], "12"), textures = count > 1 && !strcmp(words[1], "textures");
-    const bool pace = count > 1 && !strcmp(words[1], "pace"), later = count > 1 && !strcmp(words[1], "later");
+    const bool pace = count > 1 && !strcmp(words[1], "pace"), later = count > 1 && !strcmp(words[1], "later"), fewer = count > 1 && !strcmp(words[1], "fewer");
     if (count > 2) duration = atof(words[2]);
     printf("screen=%dx%d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     WNDCLASSW about{};
@@ -550,9 +551,10 @@ int main(int count, char** words) {
         DXGI_ADAPTER_DESC1 card{};
         adapter->GetDesc1(&card);
         printf("adapter name: %ls, video memory: %llu MB\n", card.Description, static_cast<unsigned long long>(card.DedicatedVideoMemory >> 20));
-        if (!textures && !pace && !later) tellScreens(adapter.Get());
+        if (!textures && !pace && !later && !fewer) tellScreens(adapter.Get());
         fflush(stdout);
         if (textures) failures += testTextures(adapter.Get());
+        else if (fewer) failures += testFewer(adapter.Get(), count > 2 ? words[2] : "");
         else if (later) failures += testLater(adapter.Get(), count > 2 && !strcmp(words[2], "touched"));
         else if (pace && count > 2 && !strcmp(words[2], "alone")) failures += testAlone(adapter.Get(), count > 3 ? words[3] : nullptr);
         else if (pace) failures += testPace(adapter.Get(), count > 2 ? words[2] : nullptr);

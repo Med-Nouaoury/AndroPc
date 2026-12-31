@@ -20,14 +20,17 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
     fun write() = listOf(rows, reading, old, measured).joinToString("\n") { it.replace('\n', ' ') }
 
     companion object {
-        /** Ways of the driver that each have an old one: large pages, joined groups, skipping what is hidden, [LATER]. */
-        const val WAYS = "pwhl"
+        /** Ways of the driver that each have an old one: large pages, joined groups, skipping what is hidden, [LATER], [FEWER]. */
+        const val WAYS = "pwhlf"
 
         /**
          * Memory that a DirectX 12 game only writes to, and lists of its textures, come piece by piece when the game touches them,
          * see engine/later.h. That is not about speed, so it is used wherever its own test passes.
          */
         const val LATER = 'l'
+
+        /** A texture of a DirectX 12 game can do without its largest sizes, for which it then takes no memory. Used wherever its own test passes. */
+        const val FEWER = 'f'
 
         /**
          * The questions for the chip, one after the other, each with what is already known. Ways that change nothing for each
@@ -94,6 +97,10 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
             val touch = Regex("""^the first touch: takes (\d+) us, the slowest (\d+)""", RegexOption.MULTILINE).find(output)?.destructured?.let { (usual, slowest) -> "$usual/$slowest us" } ?: "?"
             return "later: ${takes[0]} list ${takes[1]} touch $touch"
         }
+
+        /** How much "gfxtest64.exe fewer" took for its textures, in MB, and how much they would take as a whole. */
+        fun fewer(output: String) = "fewer: " +
+            (Regex("^textures: ([0-9.]+) MB by what DirectX says, ([0-9.]+) MB taken", RegexOption.MULTILINE).find(output)?.destructured?.let { (whole, taken) -> "$taken/$whole" } ?: "?")
 
         /** In which part "gfxtest64.exe pace alone" stopped when it did not reach its end, or null when it did not get to the first. */
         fun lastPart(output: String) = Regex("""^alone, (?:(?:first|now) )?(\w+)""", RegexOption.MULTILINE).findAll(output).lastOrNull()?.groupValues?.get(1)
