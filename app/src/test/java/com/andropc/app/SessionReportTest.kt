@@ -157,4 +157,23 @@ class SessionReportTest {
         val report = sessionTable(listOf(names) + seconds.map { "$it,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10,2900,900,512" })
         assertTrue(report, report.contains("\nno picture in 13 s more, the longest time 10 s\n"))
     }
+
+    @Test
+    fun comparesWithTheStartBefore() {
+        val file = """
+            # app 0.9.14, PlayOptions(rows=600, sharp=false, shape=WIDE, speedLimit=60), automatic [HEAVY_GAME], learned [LEAST_MEMORY], driver: own
+            second,pictures,free,swap,graphics
+            # made room: 2900 to 4800 MB, held 3600, 5.2 s, enough
+            # graphics memory after 39 s: DirectX 12, taken 2835
+            10,60,3000,12000,900
+            # graphics memory after 80 s: DirectX 12, taken 4109
+            # placed memory after 80 s: 4096 0/0
+            11,20,1200,11000,3600
+            # ended after 90 s: by the player
+        """.trimIndent().lines()
+        val short = com.andropc.app.play.shortTable(file)
+        assertEquals("app 0.9.14, rows=600, shape=WIDE, learned [LEAST_MEMORY]", short.lines().first())
+        for (part in listOf("made room: 2900 to 4800 MB", "ended after 90 s", "taken 4109", "2 s with pictures", "min pictures lowest")) assertTrue(part, part in short)
+        for (part in listOf("taken 2835", "placed memory", "last seconds")) assertTrue(part, part !in short)
+    }
 }

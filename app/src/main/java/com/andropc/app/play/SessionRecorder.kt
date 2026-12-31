@@ -36,6 +36,9 @@ object PlacedMemory : MemoryNotes("Playcrest placed:")
 /** The same layer: the largest groups of textures and buffers that are alike, with what was asked for and how many were used. */
 object LargestMemory : MemoryNotes("Playcrest groups:")
 
+/** The same layer: how the game uses its large buffers, those that the graphics chip copies from and those for the chip alone. */
+object UploadMemory : MemoryNotes("Playcrest upload:")
+
 /** The same layers: how much graphics memory the game was last told it may use, and how much it takes. */
 object ToldMemory : MemoryNotes("Playcrest budget:")
 
@@ -129,10 +132,15 @@ class SessionRecorder(private val context: Context) {
         gameId?.let(::save)
     }
 
+    @Synchronized
+    fun note(text: String) {
+        lines.append("# $text\n")
+    }
+
     /** What the engine and the game's log have told since the last time. */
     private fun addNotes(end: Boolean = false) {
         for (text in Complaints.take(end)) lines.append("# message after ${(System.currentTimeMillis() - start) / 1000} s: $text\n")
-        for ((name, notes) in listOf("graphics" to GraphicsMemory, "placed" to PlacedMemory, "largest" to LargestMemory, "told" to ToldMemory, "later" to LaterMemory, "sleeping" to SleepingMemory)) {
+        for ((name, notes) in listOf("graphics" to GraphicsMemory, "placed" to PlacedMemory, "largest" to LargestMemory, "told" to ToldMemory, "later" to LaterMemory, "upload" to UploadMemory, "chip" to ChipNotes, "sleeping" to SleepingMemory)) {
             val new = notes.said?.takeIf { it != said[notes] } ?: continue
             said[notes] = new
             lines.append("# $name memory after ${(System.currentTimeMillis() - start) / 1000} s:$new\n")

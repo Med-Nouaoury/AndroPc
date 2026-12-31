@@ -98,6 +98,7 @@
     <string name="play_permission">برامج Windows تقرأ ملفات اللعبة مباشرة، ويسمّي Android هذا الإذن «الوصول إلى جميع الملفات». فعّله لتطبيق Playcrest ثم اضغط «تشغيل» مرة أخرى.</string>
     <string name="open_settings">فتح الإعدادات</string>
     <string name="close">إغلاق</string>
+    <string name="making_room">يُفسح مكاناً في ذاكرة الهاتف…</string>
     <string name="starting">جارٍ التشغيل…</string>
     <string name="making_windows">إنشاء مجلد Windows، لمرة واحدة فقط. يستغرق نحو دقيقة…</string>
     <string name="adding">يثبّت %1$s من مجلد اللعبة، مرة واحدة فقط…</string>
@@ -372,6 +373,10 @@
     <string name="pc_memory">ذاكرة الحاسوب</string>
     <string name="pc_memory_about">كم تظن اللعبة أن عندها. بعض الألعاب تأخذ أقل عندما ترى أقل.</string>
     <string name="pc_memory_auto">بقدر ذاكرة الهاتف، أو 8 GB للعبة أغلقها أندرويد مرتين</string>
+    <string name="room">إفساح المكان قبل الألعاب الثقيلة</string>
+    <string name="room_about">يضغط Android التطبيقات الأخرى في الخلفية أو يغلقها قبل بدء اللعبة، خلال 12 ثانية كحد أقصى. فتجد اللعبة الثقيلة ذاكرة أكثر من أول تشغيل.</string>
+    <string name="chip_times">قياس معالج الرسوميات</string>
+    <string name="chip_times_about">يبيّن التقرير بعد اللعب أين يقضي معالج الرسوميات وقته. يعمل مع مشغّل Playcrest فقط، وقد يقلّل السرعة قليلاً.</string>
     <string name="moved">الذاكرة غير المستعملة</string>
     <string name="moved_about">ينقل ما لا تستعمله اللعبة إلى ملف في الهاتف. القوي يبدأ أبكر وقد يسبب تقطيعاً. الإيقاف قد يجعل أندرويد يغلق الألعاب الثقيلة.</string>
     <string name="moved_strong">قوي</string>

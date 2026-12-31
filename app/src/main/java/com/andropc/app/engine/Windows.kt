@@ -18,6 +18,7 @@ import com.andropc.app.plan.NeedsReport
 import com.andropc.app.plan.Redistributable
 import com.andropc.app.play.AutoSetting
 import com.andropc.app.play.Gamepad
+import com.andropc.app.play.ChipTimes
 import com.andropc.app.play.Complaints
 import com.andropc.app.play.GameMessage
 import com.andropc.app.play.GraphicsMemory
@@ -382,6 +383,7 @@ class Windows(
                 LargeBuffers.forget(canHelp = ownDriver() != null)
                 ChipStops.forget()
                 val before = Screen.frames()
+                if (options.chipTimes) chipTimes = ChipTimes.open(File(temp, "chip-times"))
                 gameRuns = true
                 last = program(log)
                 log.append("pictures shown: ${Screen.frames() - before}\n")
@@ -396,8 +398,12 @@ class Windows(
         } finally {
             gameRuns = false
             stopAll()
+            chipTimes?.close()
+            chipTimes = null
         }
     }
+
+    @Volatile private var chipTimes: ChipTimes? = null
 
     /**
      * Runs the 32-bit test program with errors for division by zero turned on. If it fails that way,
@@ -795,7 +801,7 @@ class Windows(
     ) + when {
         !graphics -> PlayOptions().environment()
         check -> PlayOptions().environment() + ("DXVK_CONFIG_FILE" to graphicsConfig(PlayOptions(), emptySet()))
-        else -> gameMemory() + options.environment(auto) + ("DXVK_CONFIG_FILE" to graphicsConfig(options, auto))
+        else -> gameMemory() + options.environment(auto) + chipTimes?.environment.orEmpty() + ("DXVK_CONFIG_FILE" to graphicsConfig(options, auto))
     } + extraSettings()
 
     /** Which cores a game uses and how it is kept within the phone's memory. The app's own checks do without both. */
@@ -1011,6 +1017,9 @@ sealed interface PlayState {
     data class Installing(val percent: Int) : PlayState
 
     data object MakingWindows : PlayState
+
+    /** Other apps are packed or closed first, see [com.andropc.app.play.RoomService]. */
+    data object MakingRoom : PlayState
 
     /** Runs an installer that came with the game. */
     data class Adding(val part: Redistributable) : PlayState

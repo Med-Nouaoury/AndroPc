@@ -1,5 +1,6 @@
 package com.andropc.app.play
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -205,6 +206,8 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         LargestMemory.forget()
         SleepingMemory.forget()
         LaterMemory.forget()
+        UploadMemory.forget()
+        ChipNotes.forget()
         Presses.take()
         Complaints.forget()
         LargeBuffers.forget()
@@ -247,6 +250,12 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         var attempt = Attempt(begin)
         val earlier = StringBuilder()
         windows = Windows(getApplication(), options.value, auto + attempt.auto)
+        val memory = ActivityManager.MemoryInfo().also { getApplication<Application>().getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+        if (options.value.makesRoom(memory.totalMem, auto + attempt.auto)) {
+            show(PlayState.MakingRoom)
+            RoomService.makeRoom(getApplication())?.let { recorder.note("made room: $it") }
+            if (state.value is PlayState.Stopping) return PlayState.Ended(false, "stopped before the start")
+        }
         while (true) {
             mutableBefore.value = Screen.frames()
             val secondsBefore = speed.seconds

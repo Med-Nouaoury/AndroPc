@@ -10,6 +10,7 @@ import com.andropc.app.play.LargeBuffers
 import com.andropc.app.play.LaterMemory
 import com.andropc.app.play.SleepingMemory
 import com.andropc.app.play.ToldMemory
+import com.andropc.app.play.UploadMemory
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -195,6 +196,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
                         GraphicsMemory.read(it)
                         PlacedMemory.read(it)
                         LargestMemory.read(it)
+                        UploadMemory.read(it)
                         ToldMemory.read(it)
                         SleepingMemory.read(it)
                         LaterMemory.read(it)

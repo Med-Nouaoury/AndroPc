@@ -199,6 +199,9 @@ private:
         printf("256 MB to write: takes %.0f MB empty, %.0f MB two thirds used, %.0f MB full\n", empty - before, part - before, full - before);
         check("counted once", full - before > 240 && full - before < 300);
         if (saves) check("given later", empty - before < 16 && part - before > 100 && part - before < 200);
+        // With the next large one, the layer writes down how the game has used this one until now.
+        ComPtr<ID3D12Resource> next;
+        check("the next one", buffer(WHOLE, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE, next));
     }
 
     // The chip writes in all the ways that DirectX has to where nobody has written, in a large heap as games ask for it.

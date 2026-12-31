@@ -38,5 +38,10 @@
             android:launchMode="singleTop"
             android:windowSoftInputMode="stateHidden|adjustResize"
             android:theme="@style/Theme.AndroPC" />
+        <!-- Android may end this process, and nothing else with it. -->
+        <service
+            android:name=".play.RoomService"
+            android:exported="false"
+            android:process=":room" />
     </application>
 </manifest>

@@ -114,6 +114,10 @@ data class PlayOptions(
     val movedMemory: MovedMemory = MovedMemory.AUTOMATIC,
     /** Games get all graphics memory that they ask for at once, and not only when they use it, see engine/later.h. */
     val memoryAtOnce: Boolean = false,
+    /** Before a heavy game starts, Android has to pack or close what other apps have left in the memory, see [RoomService]. */
+    val makeRoom: Boolean = true,
+    /** The report then says what the graphics chip spends its time with, see [ChipTimes]. */
+    val chipTimes: Boolean = false,
 
     val driver: Driver = Driver.AUTOMATIC,
     val layer: Layer = Layer.AUTOMATIC,
@@ -288,11 +292,16 @@ data class PlayOptions(
         if (largestTexture == 0) graphicsCeiling(phoneMemory, auto)?.let { put("PLAYCREST_CEILING", "$it") }
     }
 
+    /** Whether a game with this [auto] should find more free memory than Android leaves by itself. */
+    fun makesRoom(phoneMemory: Long, auto: Set<AutoSetting>) = makeRoom && phoneMemory < PLENTY && auto.any {
+        it == AutoSetting.HEAVY_GAME || it == AutoSetting.LESS_MEMORY || it == AutoSetting.LEAST_MEMORY || it == AutoSetting.SMALLEST_TEXTURES
+    }
+
     fun toJson(): String = JSONObject()
         .put("pictureRows", rows).put("sharp", sharp).put("shape", shape.name).put("speedLimit", speedLimit).put("smooth", smooth).put("steady", steady)
         .put("filter", textureFilter).put("textureBias", textureBias).put("halfPrecision", halfPrecision)
         .put("tiles", tiles.name).put("shading", shading.name).put("quickReaction", quickReaction).put("card", card.name).put("toldMemory", videoMemory)
-        .put("largestTexture", largestTexture).put("pcMemory", pcMemory).put("movedMemory", movedMemory.name).put("memoryAtOnce", memoryAtOnce)
+        .put("largestTexture", largestTexture).put("pcMemory", pcMemory).put("movedMemory", movedMemory.name).put("memoryAtOnce", memoryAtOnce).put("makeRoom", makeRoom).put("chipTimes", chipTimes)
         .put("driver", driver.name).put("layer", layer.name).put("shaderThreads", shaderThreads).put("windows", windows.name)
         .put("translation", translation.name).put("translator", translator.name).put("cores", cores)
         .put("memoryOrder", details.memoryOrder).put("flags", details.flags).put("blocks", details.blocks)
@@ -409,6 +418,8 @@ data class PlayOptions(
                 pcMemory = number("pcMemory", usual.pcMemory) { it in PC_MEMORY || it == 0 },
                 movedMemory = o.choice("movedMemory", usual.movedMemory),
                 memoryAtOnce = o.optBoolean("memoryAtOnce", usual.memoryAtOnce),
+                makeRoom = o.optBoolean("makeRoom", usual.makeRoom),
+                chipTimes = o.optBoolean("chipTimes", usual.chipTimes),
                 // Up to 0.9.11 there was only one switch for it.
                 driver = o.choice("driver", if (o.optBoolean("olderDriver")) Driver.OLDER else usual.driver),
                 layer = o.choice("layer", usual.layer),

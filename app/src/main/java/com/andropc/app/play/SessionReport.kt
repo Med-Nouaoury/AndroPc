@@ -31,14 +31,27 @@ object SessionReport {
                 "${Build.MODEL}, Android ${Build.VERSION.RELEASE}",
                 howItEnded(context, file.lastModified())?.let { "Android ended the app: $it" },
                 sessionTable(file.readLines()),
+                before(context, gameId, file),
             ).joinToString("\n")
         } catch (_: IOException) {
             null
         }
     }
 
-    private fun last(context: Context, gameId: String): File? =
-        File(context.filesDir, SessionRecorder.FOLDER).listFiles { file -> file.name.endsWith("-$gameId.csv") }?.maxByOrNull { it.name }
+    /** The start before this one, when it was not long ago. A game that did not work the first time is best compared with itself. */
+    private fun before(context: Context, gameId: String, file: File): String? {
+        val earlier = sessions(context, gameId).filter { it.name < file.name }.maxByOrNull { it.name } ?: return null
+        fun start(of: File) = of.name.substringBefore('-').toLongOrNull()
+        val minutes = ((start(file) ?: return null) - (start(earlier) ?: return null)) / 60_000
+        if (minutes > 24 * 60) return null
+        val ended = howItEnded(context, earlier.lastModified())?.let { "\nAndroid ended the app: $it" }.orEmpty()
+        return "the start before, $minutes minutes earlier:$ended\n${shortTable(earlier.readLines())}"
+    }
+
+    private fun sessions(context: Context, gameId: String) =
+        File(context.filesDir, SessionRecorder.FOLDER).listFiles { file -> file.name.endsWith("-$gameId.csv") }.orEmpty()
+
+    private fun last(context: Context, gameId: String): File? = sessions(context, gameId).maxByOrNull { it.name }
 
     /** When Android closed the game during its last session because memory ran out, or null when it did not. */
     fun closedForMemory(context: Context, gameId: String): Long? {
@@ -50,7 +63,9 @@ object SessionReport {
 
     /** How the app ended shortly after the last line of a session was written at this [time]. Null while it still runs. */
     private fun endOf(context: Context, time: Long): ApplicationExitInfo? =
-        context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 0).lastOrNull { it.timestamp in time - 5_000..time + 60_000 }
+        context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 0)
+            // Only the app's own process: that of [RoomService] may end at any time.
+            .lastOrNull { it.processName == context.packageName && it.timestamp in time - 5_000..time + 60_000 }
 
     /** Why Android ended the app, or null when it did not. */
     private fun howItEnded(context: Context, time: Long): String? {
@@ -118,9 +133,23 @@ internal fun sessionTable(lines: List<String>): String {
     return out.toString().trimEnd()
 }
 
+/** The parts of [sessionTable] that two starts of a game can be compared by. */
+internal fun shortTable(lines: List<String>): String {
+    val whole = sessionTable(lines).lines()
+    val about = whole.first().let { line ->
+        listOfNotNull(line.substringBefore(", PlayOptions"), Regex("rows=\\d+").find(line)?.value, Regex("shape=\\w+").find(line)?.value, Regex("learned \\[.*?]").find(line)?.value).joinToString(", ")
+    }
+    val kept = listOf("made room", "ended after", "started again", "no picture yet", "no picture in", "graphics memory", "later memory", "sleeping memory")
+    val notes = whole.drop(1).filter { line -> kept.any(line::startsWith) || " s with pictures" in line }
+    // Of what comes again and again, only the last.
+    val short = notes.filterIndexed { i, line -> !line.contains(" memory after ") || notes.drop(i + 1).none { it.startsWith(line.substringBefore(" after ")) } }
+    val rows = whole.dropWhile { !it.startsWith("min pictures") }.takeWhile { !it.startsWith("last seconds") }.take(1 + 6)
+    return (listOf(about) + short + rows).joinToString("\n")
+}
+
 /** Some of these come again and again. Their start and their end tell enough. */
 private fun notes(about: List<String>): List<String> {
-    val kinds = listOf("no picture yet" to 1, "message" to 6, "graphics memory" to 1, "placed memory" to 1, "largest memory" to 0, "told memory" to 1, "later memory" to 1, "sleeping memory" to 1)
+    val kinds = listOf("no picture yet" to 1, "message" to 6, "graphics memory" to 1, "placed memory" to 1, "largest memory" to 0, "told memory" to 1, "later memory" to 1, "upload memory" to 0, "chip memory" to 0, "sleeping memory" to 1)
     val rest = about.filterNot { line -> kinds.any { (name, _) -> line.startsWith(name) } }
     return rest + kinds.flatMap { (name, first) ->
         val all = about.filter { it.startsWith(name) }

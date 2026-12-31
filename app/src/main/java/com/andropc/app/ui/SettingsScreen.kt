@@ -362,6 +362,7 @@ private fun GraphicsPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) 
             options.tiles,
         ) { onChange(options.copy(tiles = it)) }
         SwitchRow(stringResource(R.string.reaction), stringResource(R.string.reaction_about), options.quickReaction) { onChange(options.copy(quickReaction = it)) }
+        SwitchRow(stringResource(R.string.chip_times), stringResource(R.string.chip_times_about), options.chipTimes) { onChange(options.copy(chipTimes = it)) }
     }
     Panel(title = stringResource(R.string.graphics_told)) {
         ChoiceRow(
@@ -421,6 +422,7 @@ private fun MemoryPage(options: PlayOptions, onChange: (PlayOptions) -> Unit) {
             ),
             options.movedMemory,
         ) { onChange(options.copy(movedMemory = it)) }
+        SwitchRow(stringResource(R.string.room), stringResource(R.string.room_about), options.makeRoom) { onChange(options.copy(makeRoom = it)) }
     }
 }
 

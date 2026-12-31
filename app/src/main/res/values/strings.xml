@@ -99,6 +99,7 @@
     <string name="play_permission">Windows programs read the game\'s files directly. Android calls this “All files access”. Turn it on for Playcrest, then press Play again.</string>
     <string name="open_settings">Open settings</string>
     <string name="close">Close</string>
+    <string name="making_room">Making room in the phone\'s memory…</string>
     <string name="starting">Starting…</string>
     <string name="making_windows">Making the Windows folder, once only. This takes about a minute…</string>
     <string name="adding">Installing %1$s from the game\'s folder, once only…</string>
@@ -373,6 +374,10 @@
     <string name="pc_memory">PC memory</string>
     <string name="pc_memory_about">How much the game believes to have. Some take less when they see less.</string>
     <string name="pc_memory_auto">As much as the phone has, or 8 GB for a game that Android closed twice</string>
+    <string name="room">Make room before heavy games</string>
+    <string name="room_about">Android packs or closes other apps in the background before the game starts, for up to 12 seconds. Then a heavy game finds more memory in its first start.</string>
+    <string name="chip_times">Measure the graphics chip</string>
+    <string name="chip_times_about">The report after playing says what the chip spends its time with. Only for Playcrest\'s own driver, and it can cost a little speed.</string>
     <string name="moved">Unused memory</string>
     <string name="moved_about">Moves what a game does not use into a file on the phone. Strong starts sooner and can stutter. Off can make Android close heavy games.</string>
     <string name="moved_strong">Strong</string>

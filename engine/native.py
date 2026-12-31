@@ -314,6 +314,10 @@ def later(folder):
         # Without our layer beside it the test would pass as well, with the DirectX of this PC.
         works = done.returncode == 0 and "result=ok" in done.stdout and bool(takes) and int(takes[1]) < most
         works &= "Playcrest asked" in done.stderr and ("VK_EXT_descriptor_heap enabled" in done.stderr) != phone
+        # For the report of a session: how a game uses its large buffers for uploads.
+        uploads = re.findall(r"Playcrest upload:(.*)", done.stderr)
+        works &= any(re.search(r" 256MB.* copied [1-9]\d* from [1-9]", line) for line in uploads)
+        print("\n".join(uploads[-2:]))
         good &= works
         print(f"== lists as on {'a phone' if phone else 'this PC'}\n{done.stdout}" + ("" if works else done.stderr[-2500:]), flush=True)
     done = subprocess.run([str(where / "gfxtest64.exe"), "later", "touched"], cwd=where, capture_output=True, text=True, timeout=90,

@@ -303,6 +303,7 @@ private fun Loading(state: PlayState, title: String?, cover: Cover?) = Box(Modif
 private fun startText(state: PlayState) = when (state) {
     is PlayState.Installing -> stringResource(R.string.engine_installing, state.percent)
     PlayState.MakingWindows -> stringResource(R.string.making_windows)
+    PlayState.MakingRoom -> stringResource(R.string.making_room)
     is PlayState.Adding -> stringResource(R.string.adding, state.part.label)
     PlayState.Retrying -> stringResource(R.string.retrying)
     PlayState.Stopping -> stringResource(R.string.stopping)

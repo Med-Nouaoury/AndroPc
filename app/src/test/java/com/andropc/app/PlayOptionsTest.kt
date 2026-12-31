@@ -27,7 +27,7 @@ class PlayOptionsTest {
     private val changed = PlayOptions(
         rows = 720, sharp = true, steady = false, smooth = false, shape = PictureShape.CLASSIC, speedLimit = 40, textureFilter = 0, textureBias = -5, halfPrecision = true,
         tiles = Tiles.NEVER, shading = Shading.QUARTER, quickReaction = true, card = GraphicsCard.NVIDIA, videoMemory = 1024, largestTexture = 512,
-        pcMemory = 6144, movedMemory = MovedMemory.STRONG, memoryAtOnce = true, driver = Driver.OWN, layer = Layer.OPENGL, shaderThreads = 3,
+        pcMemory = 6144, movedMemory = MovedMemory.STRONG, memoryAtOnce = true, makeRoom = false, chipTimes = true, driver = Driver.OWN, layer = Layer.OPENGL, shaderThreads = 3,
         windows = WindowsVersion.WINDOWS_7, translator = Translator.OLDER, cores = 4, translation = Translation.OWN,
         details = TranslationDetails(3, 0, 1, quickReturns = false, exactRounding = true, exactNan = true, doublePrecision = true),
         volume = 35, soundDelay = SoundDelay.LONG, controls = Controls.KEYBOARD, buttonSize = 85, buttonOpacity = 50, mouseSpeed = 150,
