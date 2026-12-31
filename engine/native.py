@@ -323,7 +323,8 @@ def later(folder):
     # A large buffer gets 3 MB when they are copied into it.
     heap = [int(n) for n in re.findall(r"shadow: a heap of 25[67] pieces, announced (\d+):", done.stderr)]
     parts = re.findall(r"shadow: (.*) at \d+ KB, .* (\d+) pieces not announced", done.stderr)
-    works &= len(heap) == 2 and 8 <= heap[0] <= 20 and 4 <= heap[1] <= 5
+    # Then what a view of 3 MB shows, what comes after an address near the end, and everything when the chip finds addresses itself.
+    works &= len(heap) == 5 and 8 <= heap[0] <= 20 and 4 <= heap[1] <= 5 and 4 <= heap[2] <= 5 and heap[3] == 6 and heap[4] >= 256
     works &= {kind for kind, _ in parts} >= {"a picture", "tiles", "a copy"} and all(n == "0" for _, n in parts)
     print("\n".join(line for line in done.stderr.splitlines() if "shadow: a heap" in line)[:1500])
     good &= works

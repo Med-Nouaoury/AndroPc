@@ -7,6 +7,7 @@ import com.andropc.app.engine.waitIn
 import com.andropc.app.play.GraphicsMemory
 import com.andropc.app.play.PlacedMemory
 import com.andropc.app.play.Presses
+import com.andropc.app.play.LargestMemory
 import com.andropc.app.play.LaterMemory
 import com.andropc.app.play.SleepingMemory
 import com.andropc.app.play.megabytesIn
@@ -79,6 +80,11 @@ class SessionReportTest {
         PlacedMemory.read("info:vkd3d-proton: Playcrest placed: 4096 0/0 2048 512/90 1024 300/200")
         assertEquals(" 4096 0/0 2048 512/90 1024 300/200", PlacedMemory.said)
         PlacedMemory.forget()
+        LargestMemory.read("info:vkd3d-proton: Playcrest groups: 1024x1024x1/11 f98 g20-0 374/681/650; buffer39MB g4 546/14/0;")
+        assertEquals(" 1024x1024x1/11 f98 g20-0 374/681/650; buffer39MB g4 546/14/0;", LargestMemory.said)
+        LargestMemory.forget()
+        val long = sessionTable(lines + (1..5).map { "# largest memory after $it s: 1" }).lines().filter { it.startsWith("largest") }
+        assertEquals(listOf("largest memory after 4 s: 1", "largest memory after 5 s: 1"), long)
         LaterMemory.read("Playcrest later: given 131 of 1408 MB")
         assertEquals(" given 131 of 1408 MB", LaterMemory.said)
         LaterMemory.forget()

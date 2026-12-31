@@ -67,12 +67,13 @@ public:
         if (bad) return;
         chip();
         heaps();
-        if (onlyTouched) return;
+        if (onlyTouched) return itself();
         threads();
         // All of them, also when one has failed: a phone is asked only once in a while, and has to tell everything then.
         files();
         lists();
         again();
+        itself();
     }
 
 private:
@@ -373,6 +374,75 @@ private:
         }
         if (!check("after the large buffer", submit())) return;
         if (saves && !onlyTouched) check("a large buffer that is gone", used() - known < 16);
+        views(known);
+    }
+
+    // One that the chip's own programs may write to. Its memory comes with the views for that, and only as much as they show.
+    void views(double known) {
+        const UINT64 AT = 100 * MB + 64 * 1024, MANY = 3 * MB / 4;
+        ComPtr<ID3D12Resource> open;
+        ComPtr<ID3D12DescriptorHeap> seenByChip, plain;
+        D3D12_DESCRIPTOR_HEAP_DESC about{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+        if (!check("a view that the chip sees", device->CreateDescriptorHeap(&about, IID_PPV_ARGS(&seenByChip)))) return;
+        about.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+        if (!check("the same view", device->CreateDescriptorHeap(&about, IID_PPV_ARGS(&plain))) ||
+            !check("a large buffer to write to", buffer(WHOLE, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, open))) return;
+        const double empty = used() - known;
+        D3D12_UNORDERED_ACCESS_VIEW_DESC view{DXGI_FORMAT_R32_TYPELESS, D3D12_UAV_DIMENSION_BUFFER, {}};
+        view.Buffer = {AT / 4, UINT(MANY), 0, 0, D3D12_BUFFER_UAV_FLAG_RAW};
+        device->CreateUnorderedAccessView(open.Get(), nullptr, &view, seenByChip->GetCPUDescriptorHandleForHeapStart());
+        device->CreateUnorderedAccessView(open.Get(), nullptr, &view, plain->GetCPUDescriptorHandleForHeapStart());
+        ID3D12DescriptorHeap* heaps[] = {seenByChip.Get()};
+        list->SetDescriptorHeaps(1, heaps);
+        const UINT value[4] = {0x5a5a1234, 0x5a5a1234, 0x5a5a1234, 0x5a5a1234};
+        list->ClearUnorderedAccessViewUint(seenByChip->GetGPUDescriptorHandleForHeapStart(), plain->GetCPUDescriptorHandleForHeapStart(), open.Get(), value, 0, nullptr);
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Transition = {open.Get(), 0, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE};
+        list->ResourceBarrier(1, &barrier);
+        list->CopyBufferRegion(readable.Get(), 0, open.Get(), AT, 3 * MB);
+        list->CopyBufferRegion(readable.Get(), 4 * MB, open.Get(), 200 * MB, 3 * MB);
+        if (!check("write through a view", submit())) return;
+        const double part = used() - known;
+        UINT64 wrong = 0, others = 0;
+        for (UINT64 i = 0; i < MANY; i++) wrong += reinterpret_cast<const UINT*>(seen)[i] != value[0], others += reinterpret_cast<const UINT*>(seen + 4 * MB)[i] != 0;
+        check("what was written through it", onlyTouched || !wrong);
+        check("nothing where no view is", onlyTouched || !others);
+        printf("a large buffer to write to: takes %.0f MB empty, %.0f MB with a view of 3 MB\n", empty, part);
+        if (saves && !onlyTouched) check("a buffer to write to given later", empty < 16 && part < 24);
+    }
+
+    // When the chip itself reads where it should write to, nobody else can know, and from then on every such buffer has all its memory.
+    void itself() {
+        D3D12_ROOT_PARAMETER parameter{};
+        parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+        D3D12_ROOT_SIGNATURE_DESC layout{1, &parameter, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        ComPtr<ID3DBlob> bytes, error;
+        ComPtr<ID3D12RootSignature> root;
+        if (!check("its root signature text", D3D12SerializeRootSignature(&layout, D3D_ROOT_SIGNATURE_VERSION_1, &bytes, &error)) ||
+            !check("its root signature", device->CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(), IID_PPV_ARGS(&root)))) return;
+        // An address without a view first: it says where the chip may begin to write, and not how much.
+        ComPtr<ID3D12Resource> open;
+        const auto another = [&] { return check("another one to write to", buffer(WHOLE, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, open)); };
+        if (!another()) return;
+        list->SetComputeRootSignature(root.Get());
+        list->SetComputeRootUnorderedAccessView(0, open->GetGPUVirtualAddress() + 250 * MB);
+        if (!check("an address", submit())) return;
+        open.Reset();
+        if (!check("after the address", submit())) return;
+
+        const double before = used();
+        if (!another()) return;
+        const double empty = used() - before;
+        D3D12_INDIRECT_ARGUMENT_DESC arguments[2]{};
+        arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW;
+        arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+        const D3D12_COMMAND_SIGNATURE_DESC about{sizeof(D3D12_GPU_VIRTUAL_ADDRESS) + sizeof(D3D12_DISPATCH_ARGUMENTS) + 4, 2, arguments, 0};
+        ComPtr<ID3D12CommandSignature> signature;
+        // Not every driver can do it, but whoever asks for it may get it.
+        const HRESULT result = device->CreateCommandSignature(&about, root.Get(), IID_PPV_ARGS(&signature));
+        const double full = used() - before;
+        printf("addresses that the chip finds: %08lx, takes %.0f MB before, %.0f MB after\n", static_cast<unsigned long>(result), empty, full);
+        if (saves && !onlyTouched) check("all of it at once", empty < 16 && full > 240);
     }
 
     void files() {
@@ -427,7 +497,9 @@ private:
         UINT* memory = nullptr;
         if (!check("numbers", buffer(4096, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE, numbers)) ||
             !check("write numbers", numbers->Map(0, nullptr, reinterpret_cast<void**>(&memory))) ||
-            !check("results", buffer(4096, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, found))) return;
+            !check("results", buffer(WHOLE, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, found))) return;
+        // Near the end of a large one, so that only its address says where the chip writes.
+        const UINT64 FAR_AWAY = 250 * MB + 4096;
         for (UINT i = 0; i < 1024; i++) memory[i] = 1000 + i;
 
         D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 0, 1, 0};
@@ -469,12 +541,12 @@ private:
             list->SetPipelineState(reading.Get());
             list->SetComputeRoot32BitConstants(0, READS, places, 0);
             list->SetComputeRootDescriptorTable(1, heap->GetGPUDescriptorHandleForHeapStart());
-            list->SetComputeRootUnorderedAccessView(2, found->GetGPUVirtualAddress());
+            list->SetComputeRootUnorderedAccessView(2, found->GetGPUVirtualAddress() + FAR_AWAY);
             list->Dispatch(READS, 1, 1);
             D3D12_RESOURCE_BARRIER barrier{};
             barrier.Transition = {found.Get(), 0, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE};
             list->ResourceBarrier(1, &barrier);
-            list->CopyBufferRegion(readable.Get(), 0, found.Get(), 0, READS * 4);
+            list->CopyBufferRegion(readable.Get(), 0, found.Get(), FAR_AWAY, READS * 4);
             std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
             list->ResourceBarrier(1, &barrier);
             if (!check("read through the list", submit())) return;

@@ -4,6 +4,7 @@ import com.andropc.app.play.ChipStops
 import com.andropc.app.play.Complaints
 import com.andropc.app.play.GameMessage
 import com.andropc.app.play.GraphicsMemory
+import com.andropc.app.play.LargestMemory
 import com.andropc.app.play.PlacedMemory
 import com.andropc.app.play.LargeBuffers
 import com.andropc.app.play.LaterMemory
@@ -193,6 +194,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
                         output.add(it)
                         GraphicsMemory.read(it)
                         PlacedMemory.read(it)
+                        LargestMemory.read(it)
                         ToldMemory.read(it)
                         SleepingMemory.read(it)
                         LaterMemory.read(it)

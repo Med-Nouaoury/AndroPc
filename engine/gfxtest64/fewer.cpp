@@ -65,13 +65,14 @@ struct Shape {
     UINT16 layers, levels;
     Place place;
     bool mayBeSmaller;
+    D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE;
 
     UINT kind() const { return format == DXGI_FORMAT_R8G8B8A8_UNORM ? 2 : format == DXGI_FORMAT_BC5_UNORM ? 1 : 0; }
     UINT side() const { return kind() == 2 ? 1 : 4; }
     UINT bytes() const { return kind() == 2 ? 4 : format == DXGI_FORMAT_BC1_UNORM ? 8 : 16; }
     UINT longer() const { return std::max(width, height); }
     D3D12_RESOURCE_DESC about(UINT64 alignment = 0) const {
-        return {D3D12_RESOURCE_DIMENSION_TEXTURE2D, alignment, width, height, layers, levels, format, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_NONE};
+        return {D3D12_RESOURCE_DIMENSION_TEXTURE2D, alignment, width, height, layers, levels, format, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, flags};
     }
     // How many levels are left out by a limit alone.
     UINT less(UINT limit) const {
@@ -301,6 +302,8 @@ private:
             {"BC5 of 640x360", DXGI_FORMAT_BC5_UNORM, 640, 360, 1, 3, Place::SMALL_HEAP, true},
             {"BC1 of 1024 with two levels", DXGI_FORMAT_BC1_UNORM, 1024, 1024, 1, 2, Place::OWN, true},
             {"BC3 of 1024 with one level", DXGI_FORMAT_BC3_UNORM, 1024, 1024, 1, 1, Place::SMALL_HEAP, true},
+            {"BC1 of 1024 for two queues", DXGI_FORMAT_BC1_UNORM, 1024, 1024, 1, 11, Place::LARGE_HEAP, true, D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS},
+            {"BC3 of 1024x512 for two queues", DXGI_FORMAT_BC3_UNORM, 1024, 512, 1, 11, Place::OWN, true, D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS},
             {"plain colors of 1024", DXGI_FORMAT_R8G8B8A8_UNORM, 1024, 1024, 1, 11, Place::SMALL_HEAP, false},
         };
         constexpr UINT COUNT = UINT(sizeof(all) / sizeof(all[0]));
@@ -423,6 +426,16 @@ private:
             fill(shape, all[i].Get(), i, 0);
             turn(all[i].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             if (!submit("fill one")) return;
+            // Now and then one moves to a new place, with all its levels.
+            ComPtr<ID3D12Resource> moved;
+            if (i >= COUNT / 2 && i % 24 < 3) {
+                if (!create(shape, moved)) return;
+                turn(all[i].Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                list->CopyResource(moved.Get(), all[i].Get());
+                turn(moved.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                if (!submit("move one")) return;
+                all[i].Swap(moved);
+            }
             less[i] = lessOf(shape, all[i].Get());
         }
         const double takes = used() - before;
@@ -440,6 +453,7 @@ private:
         if (ceiling) {
             check("the first stay whole", !less[0] && !less[1] && !less[2]);
             check("later ones without one level", counts[0][1] > 20 && counts[1][1] > 20 && counts[2][1] > 20);
+            check("the last ones as well", less[COUNT - 4] == 1 && less[COUNT - 3] == 1 && less[COUNT - 2] == 1);
             check("never without two", !counts[0][2] && !counts[1][2] && !counts[2][2] && !counts[0][3] && !counts[1][3] && !counts[2][3]);
             if (saves) check("less memory with a ceiling", takes < plain * 0.8);
         } else if (!limit) {

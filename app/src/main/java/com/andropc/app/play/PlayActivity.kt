@@ -202,6 +202,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         GraphicsMemory.forget()
         ToldMemory.forget()
         PlacedMemory.forget()
+        LargestMemory.forget()
         SleepingMemory.forget()
         LaterMemory.forget()
         Presses.take()
