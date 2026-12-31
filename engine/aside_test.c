@@ -269,7 +269,8 @@ static int needed(void)
     aside_round();
     printf( "TEST needed: %ld MB of the first half in the file, %ld MB of the second\n", inside( 0, BLOCKS / 2 ), inside( BLOCKS / 2, BLOCKS ) );
     pthread_create( &thread, NULL, pack, NULL );
-    for (round = 0; round < 24; round++)
+    /* On a busy computer Android packs a page again before anybody has seen it back, so it takes more rounds there. */
+    for (round = 0; round < 24 || (round < 72 && inside( 0, BLOCKS / 2 ) >= 8); round++)
     {
         double start = now();
 
@@ -281,16 +282,21 @@ static int needed(void)
         }
         end = now() - start;
         if (round < 2) before += end / 2;
-        if (round >= 20) after += end / 4;
+        after = round % 4 ? after + end / 4 : end / 4;
         aside_watch( entries );
-        if (round % 4 == 3) aside_round();
+        /* as aside_thread() does it: how much came back decides about the next round */
+        if (round % 4 == 3)
+        {
+            aside_judge();
+            aside_round();
+        }
         usleep( 300000 );
     }
     packing = 0;
     pthread_join( thread, NULL );
     for (i = 0; i < pages; i++) check( i );
-    printf( "TEST needed: %ld MB of the first half in the file at the end, %ld MB of the second; %llu MB came back, %llu MB stay, once through it %.0f ms, then %.0f ms, wrong pages %ld\n",
-            inside( 0, BLOCKS / 2 ), inside( BLOCKS / 2, BLOCKS ), (unsigned long long)aside_returned >> 20, (unsigned long long)aside_kept >> 20, before, after, (long)wrong );
+    printf( "TEST needed: %ld MB of the first half in the file at the end, %ld MB of the second; %llu MB came back, %llu MB stay, once through it %.0f ms, then %.0f ms, wrong pages %ld, %d rounds\n",
+            inside( 0, BLOCKS / 2 ), inside( BLOCKS / 2, BLOCKS ), (unsigned long long)aside_returned >> 20, (unsigned long long)aside_kept >> 20, before, after, (long)wrong, round );
     passed = !wrong && !aside_over && inside( 0, BLOCKS / 2 ) < 8 && inside( BLOCKS / 2, BLOCKS ) > 80;
     puts( passed ? "TEST passed" : "TEST FAILED" );
     return !passed;

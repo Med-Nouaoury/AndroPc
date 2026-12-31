@@ -493,7 +493,9 @@ def edit(wine):
         "                data->alert_fd = fd = reply->handle;\n"))
     wine.change("dlls/ntdll/unix/unix_private.h", (
         "extern int inproc_device_fd;\n",
-        "extern int inproc_device_fd;\nextern void map_inproc_objects(void);\nextern void start_aside(void);\nextern void drop_inproc_object( int obj );\n"))
+        "extern int inproc_device_fd;\nextern void map_inproc_objects(void);\nextern void start_aside(void);\nextern void drop_inproc_object( int obj );\n"
+        "/* AndroPC: bytes of memory that programs are told of at most, or 0 */\nstatic inline ULONG64 told_memory(void)\n{\n"
+        "    const char *text = getenv( \"PLAYCREST_PC_MEMORY\" );\n    return text ? strtoull( text, NULL, 10 ) << 20 : 0;\n}\n"))
     exec_start = "static inline int mprotect_exec( void *base, size_t size, int unix_prot )\n{\n"
     fault_start = "/***********************************************************************\n *           virtual_handle_fault\n"
     decommit = "    if (host_start < host_end) anon_mmap_fixed( host_start, host_end - host_start, PROT_NONE, 0 );\n"
@@ -510,6 +512,16 @@ def edit(wine):
         (fault_start, ASIDE_PLAIN.replace("@CACHE@", CACHE) + fault_start),
         ("            if ((vprot & VPROT_WRITEWATCH) || is_write_watch_range( page, 1 ))\n",
          "            if ((vprot & VPROT_WRITEWATCH) || is_write_watch_range( page, 1 ) || aside_touched( page ))\n"))
+    # A phone shares its memory with Android and the graphics chip, and has no 11 GB for a game. Large games take their buffers after what
+    # Windows tells them. Where one was closed for that, the app has Windows tell of a PC with less.
+    wine.change("dlls/ntdll/unix/virtual.c", (
+        "        ULONG64 total = (ULONG64)sinfo.totalram * sinfo.mem_unit;\n",
+        "        ULONG64 total = (ULONG64)sinfo.totalram * sinfo.mem_unit, most = told_memory();\n\n        if (most && total > most) total = most;\n"))
+    wine.change("dlls/ntdll/unix/system.c", (
+        "            if (mem_available) freeram = mem_available;\n",
+        "            if (mem_available) freeram = mem_available;\n"
+        "            if (told_memory() && totalram > told_memory())\n            {\n                totalram = told_memory();\n"
+        "                freeram = min( freeram, totalram );\n            }\n"))
     # Linux refuses to write where a program could, for a moment. Wine tries again with the lock, but not everywhere.
     refused = "    if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;\n"
     wine.change("dlls/ntdll/unix/virtual.c", *(

@@ -319,6 +319,11 @@ def later(folder):
     done = subprocess.run([str(where / "gfxtest64.exe"), "later", "touched"], cwd=where, capture_output=True, text=True, timeout=90,
                           env={**os.environ, "PLAYCREST_LATER": "1", "PLAYCREST_SHADOW": "1", "PLAYCREST_ONE_KIND": "1", "DXVK_LOG_PATH": "none"})
     works = done.returncode == 0 and "result=ok" in done.stdout and "pieces there before" in done.stdout
+    # Of the heap of 256 MB for the chip only what was placed in it is announced, and all of that before it is used.
+    heap = re.search(r"shadow: a heap of 25[67] pieces, announced (\d+):", done.stderr)
+    parts = re.findall(r"shadow: (a picture|tiles) at .* (\d+) pieces not announced", done.stderr)
+    works &= bool(heap) and 8 <= int(heap[1]) <= 20 and {kind for kind, _ in parts} >= {"a picture", "tiles"} and all(n == "0" for _, n in parts)
+    print("\n".join(line for line in done.stderr.splitlines() if "shadow: a heap" in line)[:1500])
     good &= works
     print(f"== what the chip writes to\n{done.stdout}" + ("" if works else done.stderr[-2500:]), flush=True)
     print("PASSED" if good else "FAILED", flush=True)

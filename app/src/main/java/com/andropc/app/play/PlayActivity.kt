@@ -201,6 +201,7 @@ class PlayViewModel(app: Application) : AndroidViewModel(app) {
         gameId = game
         GraphicsMemory.forget()
         ToldMemory.forget()
+        PlacedMemory.forget()
         SleepingMemory.forget()
         LaterMemory.forget()
         Presses.take()

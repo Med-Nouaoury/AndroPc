@@ -311,6 +311,82 @@ static void test_many(void)
     for (i = 0; i < made; i++) end_place( places[i] );
 }
 
+/* Half of the threads ask for whole parts, as for what only the chip uses, and the others touch pieces of them meanwhile. */
+static void *open_parts( void *argument )
+{
+    struct job *job = argument;
+    int i;
+
+    for (i = 0; i < job->tries; i++)
+    {
+        const size_t at = (size_t)rand_r( &job->seed ) % job->place->size;
+        const size_t size = 1 + (size_t)rand_r( &job->seed ) % (9 * MB);
+        size_t piece;
+
+        /* A part may reach past the end, and then has the last piece as well. */
+        if (at / (10 * MB) % 3 == 0) continue; /* nobody uses these */
+        if (at / (10 * MB) != (at + size - 1) / (10 * MB) && at + size < job->place->size) continue;
+        if (job->stop)
+        {
+            if (!later_fill_part( job->place, at, size )) bad++;
+            for (piece = at / LATER_PIECE; piece * LATER_PIECE < at + size && piece * LATER_PIECE < job->place->size; piece++)
+                if (!__atomic_load_n( &job->place->pieces[piece], __ATOMIC_ACQUIRE )) bad++;
+        }
+        else ((volatile uint64_t *)job->place->start)[at / 8] = mark( at / 8 );
+    }
+    return NULL;
+}
+
+static void test_parts(void)
+{
+    struct job jobs[THREADS] = { 0 };
+    struct later_place *place;
+    size_t i, inside, part, given = 0, wrong = 0, joined = 0;
+    int turn;
+
+    for (turn = 0; turn < 20; turn++)
+    {
+        if (!(place = new_place( 300 * (size_t)MB + 49152 ))) break;
+        for (i = 0; i < THREADS; i++)
+        {
+            jobs[i].place = place;
+            jobs[i].seed = (unsigned int)(turn * THREADS + i) + 1;
+            jobs[i].tries = 300;
+            jobs[i].stop = i % 2;
+            pthread_create( &jobs[i].thread, NULL, open_parts, &jobs[i] );
+        }
+        for (i = 0; i < THREADS; i++) pthread_join( jobs[i].thread, NULL );
+        for (i = 0; i * LATER_PIECE < place->size; i++)
+        {
+            const size_t size = place->size - i * LATER_PIECE < LATER_PIECE ? place->size - i * LATER_PIECE : LATER_PIECE;
+            const uint32_t name = later_made( place, i * LATER_PIECE + 100, &inside, &part );
+            size_t first = i;
+
+            if (place->pieces[i]) given += size;
+            if (place->pieces[i] == LATER_JOINED) joined++;
+            while (place->pieces[first] == LATER_JOINED) first--;
+            if (name != place->pieces[first] || inside != (i - first) * LATER_PIECE + 100 || !part || i * LATER_PIECE + 100 + part > place->size) wrong++;
+            if (i / 10 % 3 == 0 && i < 300 && place->pieces[i]) wrong++;
+        }
+        for (i = 0; i < place->size / 8; i += 64)
+            if (((const uint64_t *)chip_of( place )->view)[i] && ((const uint64_t *)chip_of( place )->view)[i] != mark( i )) wrong++;
+        if (given != place->given || given != later.given) wrong++;
+        given = 0;
+        end_place( place );
+    }
+    CHECK( "whole parts at once", turn == 20 && !wrong && joined > 100 );
+    if (!(place = new_place( 40 * MB ))) return;
+    chip_of( place )->fail = 1;
+    CHECK( "no memory for a part", !later_fill_part( place, 3 * MB, 9 * MB ) && !place->given );
+    CHECK( "nothing made there", !later_made( place, 5 * MB, &inside, &part ) && part == MB && !inside );
+    chip_of( place )->fail = 0;
+    CHECK( "a part of 36 MB", later_fill_part( place, 4 * MB, ~(size_t)0 ) && place->given == 36 * MB && chip_of( place )->made == 3 );
+    CHECK( "what was made for it", later_made( place, 21 * MB + 5, &inside, &part ) == 2 && inside == MB + 5 && part == 15 * MB - 5 );
+    CHECK( "a part after the end", later_fill_part( place, 40 * MB, MB ) && place->given == 36 * MB );
+    CHECK( "written there", can_write( place->start + 39 * MB ) && chip_of( place )->view[39 * MB] == 1 );
+    end_place( place );
+}
+
 static double now(void)
 {
     struct timespec time;
@@ -359,6 +435,7 @@ int main( int count, char **words )
             test_other_faults();
             test_changes();
             test_many();
+            test_parts();
             {
                 struct later_place *place = new_place( 200 * (size_t)MB );
                 const double start = now();

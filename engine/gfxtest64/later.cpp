@@ -66,6 +66,7 @@ public:
         event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (bad) return;
         chip();
+        heaps();
         if (onlyTouched) return;
         threads();
         // All of them, also when one has failed: a phone is asked only once in a while, and has to tell everything then.
@@ -278,6 +279,73 @@ private:
         check("a single word", both[0] == 0x12345678 && both[1] == 0x9abcdef0);
         printf("a heap by another name: takes %.0f MB empty, %.0f MB more with what the chip wrote\n", empty - before, after - empty);
         if (saves) check("another name given later", empty - before < 16);
+    }
+
+    // Games take large heaps for the chip long before they use them. Whatever is placed in one has to have memory: a picture, a
+    // buffer, and tiles of a larger thing.
+    void heaps() {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS can{};
+        if (!check("what the card can do", device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &can, sizeof(can)))) return;
+        const bool both = can.ResourceHeapTier >= D3D12_RESOURCE_HEAP_TIER_2, tiled = both && can.TiledResourcesTier >= D3D12_TILED_RESOURCES_TIER_1;
+        constexpr UINT64 SIZE = 3 * MB, TILE = 65536, PICTURE = 10 * MB - TILE, BUFFER = 50 * MB - TILE, TILES = 100 * MB - 2 * TILE;
+        constexpr UINT ROW = 4096, COUNT = 40;
+        D3D12_HEAP_DESC about{WHOLE, {D3D12_HEAP_TYPE_DEFAULT}, 0, both ? D3D12_HEAP_FLAG_NONE : D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES};
+        ComPtr<ID3D12Resource> marks;
+        UINT64* words = nullptr;
+        if (!check("marks for heaps", buffer(SIZE, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE, marks)) ||
+            !check("write them", marks->Map(0, nullptr, reinterpret_cast<void**>(&words)))) return;
+        for (UINT64 i = 0; i < SIZE / 8; i++) words[i] = mark(i * 5 + 1);
+        const double before = used();
+        {
+            ComPtr<ID3D12Heap> heap;
+            if (!check("a heap for the chip", device->CreateHeap(&about, IID_PPV_ARGS(&heap)))) return;
+            const double empty = used();
+            ComPtr<ID3D12Resource> picture, plain, large;
+            const D3D12_RESOURCE_DESC flat{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 512, 600, 1, 1, DXGI_FORMAT_R32G32_UINT, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_NONE};
+            D3D12_RESOURCE_DESC line{D3D12_RESOURCE_DIMENSION_BUFFER, 0, SIZE, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE};
+            if (!check("a picture in it", device->CreatePlacedResource(heap.Get(), PICTURE, &flat, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&picture)))) return;
+            if (both && !check("a buffer for the chip", device->CreatePlacedResource(heap.Get(), BUFFER, &line, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&plain)))) return;
+            if (tiled) {
+                line.Width = 16 * MB;
+                if (!check("a buffer of tiles", device->CreateReservedResource(&line, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&large)))) return;
+                // Every second tile of it, from tiles of the heap that lie side by side.
+                std::vector<D3D12_TILED_RESOURCE_COORDINATE> where(COUNT);
+                std::vector<D3D12_TILE_REGION_SIZE> one(COUNT);
+                for (UINT i = 0; i < COUNT; i++) where[i].X = i * 2, one[i].NumTiles = 1;
+                const UINT from = UINT(TILES / TILE), count = COUNT;
+                queue->UpdateTileMappings(large.Get(), COUNT, where.data(), one.data(), heap.Get(), 1, nullptr, &from, &count, D3D12_TILE_MAPPING_FLAG_NONE);
+            }
+            const double part = used();
+            const D3D12_PLACED_SUBRESOURCE_FOOTPRINT rows{0, {flat.Format, 512, 600, 1, ROW}};
+            D3D12_TEXTURE_COPY_LOCATION image{picture.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}}, source{marks.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}}, target{readable.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+            source.PlacedFootprint = target.PlacedFootprint = rows;
+            list->CopyTextureRegion(&image, 0, 0, 0, &source, nullptr);
+            if (both) list->CopyBufferRegion(plain.Get(), 0, marks.Get(), 0, SIZE);
+            for (UINT i = 0; tiled && i < COUNT; i++) list->CopyBufferRegion(large.Get(), i * 2 * TILE, marks.Get(), i * TILE, TILE);
+            D3D12_RESOURCE_BARRIER barrier{};
+            for (ID3D12Resource* one : {picture.Get(), plain.Get(), large.Get()}) {
+                if (!one) continue;
+                barrier.Transition = {one, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE};
+                list->ResourceBarrier(1, &barrier);
+            }
+            list->CopyTextureRegion(&target, 0, 0, 0, &image, nullptr);
+            if (both) list->CopyBufferRegion(readable.Get(), 4 * MB, plain.Get(), 0, SIZE);
+            for (UINT i = 0; tiled && i < COUNT; i++) list->CopyBufferRegion(readable.Get(), 8 * MB + i * TILE, large.Get(), i * 2 * TILE, TILE);
+            if (!check("use what is placed", submit())) return;
+            // With the stand-in of missing_test.cpp that shows what is touched, nothing arrives.
+            const BYTE* wanted = reinterpret_cast<const BYTE*>(words);
+            UINT64 wrong = 0;
+            for (UINT64 row = 0; row < 600; row++) wrong += memcmp(seen + row * ROW, wanted + row * ROW, ROW) != 0;
+            check("a placed picture", onlyTouched || !wrong);
+            check("a placed buffer", onlyTouched || !both || !memcmp(seen + 4 * MB, wanted, SIZE));
+            check("placed tiles", onlyTouched || !tiled || !memcmp(seen + 8 * MB, wanted, COUNT * TILE));
+            printf("a heap for the chip: takes %.0f MB empty, %.0f MB more with a picture%s%s\n", empty - before, part - empty, both ? ", a buffer" : "", tiled ? ", tiles" : "");
+            if (saves && !onlyTouched) check("a heap given later", empty - before < 16 && part - empty > 1 && part - empty < 32);
+        }
+        // DirectX may keep a heap until the next commands are done.
+        if (!check("after the heap", submit())) return;
+        printf("after the heap: %.0f MB more\n", used() - before);
+        if (saves && !onlyTouched) check("a heap that is gone", used() - before < 16);
     }
 
     void files() {

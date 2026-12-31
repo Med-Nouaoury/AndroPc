@@ -80,6 +80,12 @@ class PlayOptionsTest {
         fun after(setting: AutoSetting, options: PlayOptions = PlayOptions()) = options.graphicsConfig(11_900_000_000, auto = setOf(setting)).single { it.startsWith("dxgi.maxDeviceMemory = ") }
         assertEquals("dxgi.maxDeviceMemory = 2560", after(AutoSetting.LESS_MEMORY))
         assertEquals("dxgi.maxDeviceMemory = 2048", after(AutoSetting.LEAST_MEMORY))
+        val least = setOf(AutoSetting.LEAST_MEMORY)
+        assertTrue("dxgi.maxSharedMemory = 4096" in PlayOptions().graphicsConfig(11_900_000_000, auto = least))
+        assertEquals(8192, PlayOptions.toldMemory(11_900_000_000, least))
+        assertEquals("a game that was never closed", null, PlayOptions.toldMemory(11_900_000_000, setOf(AutoSetting.LESS_MEMORY)))
+        assertEquals("never more than there is", null, PlayOptions.toldMemory(7_900_000_000, least))
+        assertEquals("a phone with plenty", null, PlayOptions.toldMemory(16_500_000_000, least))
         assertEquals("dxgi.maxDeviceMemory = 4096", after(AutoSetting.LEAST_MEMORY, PlayOptions(videoMemory = 4096)))
         for ((memory, frees) in listOf(7_600_000_000 to true, 11_900_000_000 to true, 15_900_000_000 to false)) {
             assertEquals(frees, "dxvk.trackPipelineLifetime = True" in PlayOptions().graphicsConfig(memory))

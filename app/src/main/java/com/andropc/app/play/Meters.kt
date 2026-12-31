@@ -7,6 +7,7 @@ import android.os.BatteryManager
 import android.os.PowerManager
 import android.system.Os
 import android.system.OsConstants
+import com.andropc.app.engine.waitsForCores
 import com.andropc.app.engine.workOfPrograms
 import java.io.File
 import java.io.IOException
@@ -35,6 +36,8 @@ data class Numbers(
     val read: Double? = null,
     /** MB per second that came from the phone's storage, also for memory that engine/aside.h has put there. */
     val stored: Double? = null,
+    /** Percent of one core that the game's threads together would have used as well, had a core been free. See [waitsForCores]. */
+    val waits: Int? = null,
 )
 
 /** Measures what happens between one call of [read] and the next. */
@@ -44,6 +47,7 @@ class Meters(private val context: Context) {
     private var frames = Screen.frames()
     private var between = Screen.between()
     private var work = workOfPrograms()
+    private var waits = waitsForCores()
     private var heat: Int? = null
     private var heatAsked = 0L
 
@@ -53,6 +57,7 @@ class Meters(private val context: Context) {
         val framesNow = Screen.frames()
         val betweenNow = Screen.between()
         val workNow = workOfPrograms()
+        val waitsNow = waitsForCores()
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         // Android does not answer more than once a second.
         if (now - heatAsked >= HEAT_PAUSE) {
@@ -72,11 +77,14 @@ class Meters(private val context: Context) {
             fetched = ((workNow.fetched - work.fetched) / seconds).takeIf { it >= 0 }?.toInt(),
             read = ((workNow.read - work.read) / seconds / 1e6).takeIf { it >= 0 && workNow.read > 0 },
             stored = ((workNow.stored - work.stored) / seconds / 1e6).takeIf { it >= 0 && workNow.read > 0 },
+            // Below 0 when threads ended.
+            waits = ((waitsNow - waits) / seconds * 100).takeIf { it >= 0 && waitsNow > 0 }?.toInt(),
         )
         time = now
         frames = framesNow
         between = betweenNow
         work = workNow
+        waits = waitsNow
         return numbers
     }
 
@@ -85,6 +93,21 @@ class Meters(private val context: Context) {
 
         /** In percent, or null when the phone does not tell. */
         fun chipBusy(): Int? = gpuFiles.firstNotNullOfOrNull(::busyPercent)
+
+        /** How fast Android lets the fastest core run now, in percent of what it can, or null when the phone does not tell. */
+        fun coreLimit(): Int? {
+            fun fastest(name: String) = (0 until 16).maxOfOrNull { core ->
+                try {
+                    File("/sys/devices/system/cpu/cpu$core/cpufreq/$name").readText().trim().toInt()
+                } catch (_: IOException) {
+                    0
+                } catch (_: NumberFormatException) {
+                    0
+                }
+            } ?: 0
+            val most = fastest("cpuinfo_max_freq")
+            return if (most > 0) (fastest("scaling_max_freq") * 100L / most).toInt().takeIf { it > 0 } else null
+        }
 
         /** In MHz, or null when the phone does not tell. Only Adreno chips do. */
         fun chipClock(): Int? = try {

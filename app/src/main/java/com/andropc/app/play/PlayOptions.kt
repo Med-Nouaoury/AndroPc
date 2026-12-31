@@ -210,6 +210,8 @@ data class PlayOptions(
         // The layer tells a game of less than this as long as it takes more in all, see engine/native/dxvk.patch.
         val usual = if (AutoSetting.LEAST_MEMORY in auto) told * 2 / 3 else if (AutoSetting.LESS_MEMORY in auto) told * 5 / 6 else told
         add("dxgi.maxDeviceMemory = ${if (videoMemory > 0) videoMemory else usual}")
+        // Windows calls half of a PC's memory its graphics card's as well. Games make their buffers for new pictures larger with it.
+        toldMemory(phoneMemory, auto)?.let { add("dxgi.maxSharedMemory = ${it / 2}") }
         // Our own, see engine/native/dxvk.patch.
         textureLimit(auto, phoneMemory)?.let { add("d3d11.maxTextureSize = $it") }
         val named = if (card == GraphicsCard.AUTOMATIC && AutoSetting.PC_CARD in auto) GraphicsCard.AMD else card
@@ -294,6 +296,16 @@ data class PlayOptions(
             in 10.0..<PLENTY / 1e9 -> 3072
             else -> MOST_VIDEO_MEMORY
         }
+
+        /**
+         * How much memory Windows tells games of, in MB, or null for all that the phone has. Android and the graphics chip take a
+         * large part of it, which a game cannot know. So one that Android has closed for memory more than once gets to see a PC with
+         * 8 GB, the least that large games ask for.
+         */
+        fun toldMemory(phoneMemory: Long, auto: Set<AutoSetting>): Int? =
+            SMALL_PC.takeIf { AutoSetting.LEAST_MEMORY in auto && phoneMemory in SMALL_PC * 1_048_576L..<PLENTY }
+
+        private const val SMALL_PC = 8192
 
         val BUTTON_SIZE = 70..115
         val BUTTON_OPACITY = 20..100

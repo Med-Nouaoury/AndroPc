@@ -5,11 +5,13 @@
 // refuse a device for no reason that it tells, as a phone's driver did: "49.1 1000286000" are a switch and a whole structure, and
 // the name of an extension is that. With PLAYCREST_ONE_KIND all of the PC's memory looks like the chip's own, as on a phone.
 // With PLAYCREST_SHADOW it shows a program its later memory (engine/later.h) as empty places that fill up 1 MB at a time when they
-// are touched. The chip does not see what is written there, so that is only to find out what gets touched.
+// are touched. The chip does not see what is written there, so that is only to find out what gets touched. Of heaps that only the chip
+// uses it writes down which pieces were announced, and says when something was put where nothing had been.
 #define NOMINMAX
 #include <windows.h>
 #include <atomic>
 #include <mutex>
+#include <set>
 #include <stdio.h>
 #include <string>
 #define VK_NO_PROTOTYPES
@@ -181,11 +183,17 @@ struct Shadow {
     VkDeviceMemory memory;
     size_t size;
     char* start;
+    std::set<size_t> announced;
 };
 std::vector<Shadow> shadows;
 std::mutex shadowsLock;
 PFN_vkAllocateMemory allocateReal;
 PFN_vkMapMemory mapReal;
+PFN_vkFlushMappedMemoryRanges announceReal;
+PFN_vkFreeMemory freeReal;
+PFN_vkBindImageMemory2 bindReal;
+PFN_vkGetImageMemoryRequirements needsReal;
+PFN_vkQueueBindSparse tilesReal;
 
 LONG CALLBACK touched(EXCEPTION_POINTERS* what) {
     if (what->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
@@ -209,7 +217,7 @@ VkResult VKAPI_CALL allocateLater(VkDevice device, const VkMemoryAllocateInfo* i
     }
     const VkResult result = allocateReal(device, info, allocator, out);
     std::lock_guard<std::mutex> lock(shadowsLock);
-    if (result == VK_SUCCESS && later && info->allocationSize >= 4 << 20) shadows.push_back({*out, static_cast<size_t>(info->allocationSize), nullptr});
+    if (result == VK_SUCCESS && later && info->allocationSize >= 4 << 20) shadows.push_back({*out, static_cast<size_t>(info->allocationSize), nullptr, {}});
     return result;
 }
 
@@ -224,6 +232,70 @@ VkResult VKAPI_CALL mapLater(VkDevice device, VkDeviceMemory memory, VkDeviceSiz
     return mapReal(device, memory, offset, size, flags, out);
 }
 
+// With the lock.
+Shadow* shadowOf(VkDeviceMemory memory) {
+    for (auto one = shadows.rbegin(); one != shadows.rend(); ++one) if (one->memory == memory) return &*one;
+    return nullptr;
+}
+
+VkResult VKAPI_CALL announce(VkDevice device, uint32_t count, const VkMappedMemoryRange* ranges) {
+    std::lock_guard<std::mutex> lock(shadowsLock);
+    for (uint32_t i = 0; i < count; i++) {
+        Shadow* one = shadowOf(ranges[i].memory);
+        if (!one) {
+            const VkResult result = announceReal(device, 1, ranges + i);
+            if (result != VK_SUCCESS) return result;
+            continue;
+        }
+        if (ranges[i].offset + ranges[i].size > one->size) fprintf(stderr, "shadow: announced past the end\n");
+        for (VkDeviceSize piece = ranges[i].offset / kPiece; piece * kPiece < ranges[i].offset + ranges[i].size; piece++) one->announced.insert(piece);
+    }
+    return VK_SUCCESS;
+}
+
+void putThere(const char* what, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size) {
+    std::lock_guard<std::mutex> lock(shadowsLock);
+    const Shadow* one = shadowOf(memory);
+    if (!one || one->start) return;
+    size_t missing = 0;
+    for (VkDeviceSize piece = offset / kPiece; piece * kPiece < offset + size; piece++) missing += !one->announced.count(piece);
+    fprintf(stderr, "shadow: %s at %llu KB, %llu KB, %zu pieces not announced\n", what, offset >> 10, size >> 10, missing);
+}
+
+VkResult VKAPI_CALL bindImages(VkDevice device, uint32_t count, const VkBindImageMemoryInfo* infos) {
+    for (uint32_t i = 0; i < count; i++) {
+        VkMemoryRequirements needs{};
+        needsReal(device, infos[i].image, &needs);
+        putThere("a picture", infos[i].memory, infos[i].memoryOffset, needs.size);
+    }
+    return bindReal(device, count, infos);
+}
+
+VkResult VKAPI_CALL bindTiles(VkQueue queue, uint32_t count, const VkBindSparseInfo* infos, VkFence fence) {
+    for (uint32_t i = 0; i < count; i++) {
+        for (uint32_t j = 0; j < infos[i].bufferBindCount; j++) {
+            const auto& all = infos[i].pBufferBinds[j];
+            for (uint32_t k = 0; k < all.bindCount; k++) if (all.pBinds[k].memory) putThere("tiles", all.pBinds[k].memory, all.pBinds[k].memoryOffset, all.pBinds[k].size);
+        }
+    }
+    return tilesReal(queue, count, infos, fence);
+}
+
+void VKAPI_CALL freeLater(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks* allocator) {
+    {
+        std::lock_guard<std::mutex> lock(shadowsLock);
+        for (size_t i = 0; i < shadows.size(); i++) {
+            if (shadows[i].memory != memory || shadows[i].start) continue;
+            fprintf(stderr, "shadow: a heap of %zu pieces, announced %zu:", shadows[i].size / kPiece, shadows[i].announced.size());
+            for (size_t piece : shadows[i].announced) fprintf(stderr, " %zu", piece);
+            fprintf(stderr, "\n");
+            shadows.erase(shadows.begin() + static_cast<std::ptrdiff_t>(i));
+            break;
+        }
+    }
+    freeReal(device, memory, allocator);
+}
+
 PFN_vkVoidFunction VKAPI_CALL inDevice(VkDevice device, const char* name) {
     if (getenv("PLAYCREST_SHADOW")) {
         static const void* handler = AddVectoredExceptionHandler(1, touched);
@@ -235,6 +307,17 @@ PFN_vkVoidFunction VKAPI_CALL inDevice(VkDevice device, const char* name) {
             mapReal = reinterpret_cast<PFN_vkMapMemory>(findInDevice(device, name));
             return reinterpret_cast<PFN_vkVoidFunction>(mapLater);
         }
+#define HOOK(function, real, ours)                                                    \
+    if (handler && !strcmp(name, #function)) {                                        \
+        real = reinterpret_cast<PFN_##function>(findInDevice(device, name));          \
+        return reinterpret_cast<PFN_vkVoidFunction>(ours);                            \
+    }
+        needsReal = reinterpret_cast<PFN_vkGetImageMemoryRequirements>(findInDevice(device, "vkGetImageMemoryRequirements"));
+        HOOK(vkFlushMappedMemoryRanges, announceReal, announce)
+        HOOK(vkFreeMemory, freeReal, freeLater)
+        HOOK(vkBindImageMemory2, bindReal, bindImages)
+        HOOK(vkQueueBindSparse, tilesReal, bindTiles)
+#undef HOOK
     }
     if (auto own = lent::ofDevice(name)) return own;
     return findInDevice(device, name);

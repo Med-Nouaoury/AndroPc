@@ -757,6 +757,8 @@ class Windows(
         "DXVK_LOG_PATH" to "none",
         "VKD3D_SHADER_CACHE_PATH" to windowsPath(SHADER_FOLDER),
         ASIDE to if (keepsMemory.exists()) "off" else "",
+        // In MB, read by Wine's core, see engine/quickwait.py.
+        "PLAYCREST_PC_MEMORY" to PlayOptions.toldMemory(phoneMemory, auto)?.toString().orEmpty(),
         "WINEDEBUG" to "err+all,fixme-all,+timestamp,+pid$debug",
         // Web pages, menus and the crash window are not part of the app.
         "WINEDLLOVERRIDES" to "mshtml,winemenubuilder.exe,winedbg.exe=d" + (if (dotnet) "" else ";mscoree=d") +

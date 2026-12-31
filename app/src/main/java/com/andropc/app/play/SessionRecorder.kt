@@ -30,6 +30,9 @@ open class MemoryNotes(private val mark: String) {
 /** Our DirectX layers: what the graphics memory is taken for. */
 object GraphicsMemory : MemoryNotes("Playcrest memory:")
 
+/** Our DirectX 12 layer: what lies in the graphics memory, textures by their longer side. */
+object PlacedMemory : MemoryNotes("Playcrest placed:")
+
 /** The same layers: how much graphics memory the game was last told it may use, and how much it takes. */
 object ToldMemory : MemoryNotes("Playcrest budget:")
 
@@ -91,7 +94,7 @@ class SessionRecorder(private val context: Context) {
                 (System.currentTimeMillis() - start) / 1000, numbers.pictures, numbers.between, numbers.cpu, numbers.gpu, Meters.chipClock(),
                 numbers.heat?.let { "%.2f".format(java.util.Locale.ROOT, it / 100f) }, numbers.temperature,
                 watts?.let { "%.2f".format(java.util.Locale.ROOT, it) }, orders.limit, orders.shading.ordinal,
-            ).plus(memory.take(3)).plus(numbers.fetched).plus(memory.drop(3)).plus(Presses.take()).plus(read(numbers.read)).plus(read(numbers.stored)).joinToString(",") { it?.toString() ?: "" },
+            ).plus(memory.take(3)).plus(numbers.fetched).plus(memory.drop(3)).plus(Presses.take()).plus(read(numbers.read)).plus(read(numbers.stored)).plus(numbers.waits).plus(Meters.coreLimit()).joinToString(",") { it?.toString() ?: "" },
         ).append('\n')
         addNotes()
     }
@@ -126,7 +129,7 @@ class SessionRecorder(private val context: Context) {
     /** What the engine and the game's log have told since the last time. */
     private fun addNotes(end: Boolean = false) {
         for (text in Complaints.take(end)) lines.append("# message after ${(System.currentTimeMillis() - start) / 1000} s: $text\n")
-        for ((name, notes) in listOf("graphics" to GraphicsMemory, "told" to ToldMemory, "later" to LaterMemory, "sleeping" to SleepingMemory)) {
+        for ((name, notes) in listOf("graphics" to GraphicsMemory, "placed" to PlacedMemory, "told" to ToldMemory, "later" to LaterMemory, "sleeping" to SleepingMemory)) {
             val new = notes.said?.takeIf { it != said[notes] } ?: continue
             said[notes] = new
             lines.append("# $name memory after ${(System.currentTimeMillis() - start) / 1000} s:$new\n")
@@ -183,7 +186,7 @@ class SessionRecorder(private val context: Context) {
 
     companion object {
         const val FOLDER = "sessions"
-        private const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics,fetched,own,packed,reserved,presses,read,stored"
+        private const val COLUMNS = "second,pictures,between,cpu,chip,clock,headroom,battery,watts,limit,shading,free,swap,graphics,fetched,own,packed,reserved,presses,read,stored,waits,cores"
         private const val KEPT = 30
     }
 }

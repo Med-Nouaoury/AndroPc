@@ -14,7 +14,7 @@ index fa299e3..4ac0903 100644
  
  #ifdef _WIN32
 diff --git a/libs/vkd3d/command.c b/libs/vkd3d/command.c
-index c97af6a..5118e76 100644
+index c97af6a..a5bd368 100644
 --- a/libs/vkd3d/command.c
 +++ b/libs/vkd3d/command.c
 @@ -9505,6 +9505,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_CopyBufferRegion(d3d12_command_
@@ -92,6 +92,32 @@ index c97af6a..5118e76 100644
          mode = modes ? modes[i] : D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
  
          if (!vk_pipeline_stage_from_wbi_mode(mode, &stage))
+@@ -23709,6 +23721,7 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_UpdateTileMappings(ID3D12CommandQueu
+     VkDeviceSize heap_offset;
+     uint32_t *bound_tiles;
+     unsigned int i;
++    VkDeviceSize given_start = 0, given_end = 0;
+ 
+     TRACE("iface %p, resource %p, region_count %u, region_coords %p, "
+             "region_sizes %p, heap %p, range_count %u, range_flags %p, heap_range_offsets %p, "
+@@ -23843,6 +23856,17 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_UpdateTileMappings(ID3D12CommandQueu
+                         goto fail;
+                     }
+ 
++                    /* Playcrest: see playcrest_give_part(). Whole MB at once, because that is what the driver gives. */
++                    if (heap_offset < given_start || heap_offset + VKD3D_TILE_SIZE > given_end)
++                    {
++                        given_start = heap_offset & ~(VkDeviceSize)0xfffff;
++                        given_end = min(given_start + 0x100000, memory_heap->desc.SizeInBytes);
++                        if (!playcrest_give_part(res->device, &memory_heap->allocation,
++                                memory_heap->allocation.realignment_offset + given_start, given_end - given_start))
++                            goto fail;
++                    }
++                    playcrest_count_placed(res->device, PLAYCREST_RESOURCE_TILES, VKD3D_TILE_SIZE, true);
++
+                     bind->vk_memory = memory_heap->allocation.device_allocation.vk_memory;
+                     bind->vk_offset = memory_heap->allocation.offset + memory_heap->allocation.realignment_offset + heap_offset;
+                 }
 diff --git a/libs/vkd3d/device.c b/libs/vkd3d/device.c
 index 53da50d..a6cebe5 100644
 --- a/libs/vkd3d/device.c
@@ -167,7 +193,7 @@ index 53da50d..a6cebe5 100644
      {
          uint32_t i;
 diff --git a/libs/vkd3d/heap.c b/libs/vkd3d/heap.c
-index 341e3e5..e1b9ed6 100644
+index 341e3e5..b3b4cc8 100644
 --- a/libs/vkd3d/heap.c
 +++ b/libs/vkd3d/heap.c
 @@ -77,6 +77,9 @@ static void d3d12_heap_destroy(struct d3d12_heap *heap)
@@ -180,20 +206,72 @@ index 341e3e5..e1b9ed6 100644
      d3d_destruction_notifier_free(&heap->destruction_notifier);
  
  #ifdef VKD3D_ENABLE_BREADCRUMBS
+@@ -339,6 +342,10 @@ static HRESULT d3d12_heap_init(struct d3d12_heap *heap, struct d3d12_device *dev
+     if (!(alloc_info.heap_desc.Flags & D3D12_HEAP_FLAG_DENY_BUFFERS))
+         alloc_info.extra_allocation_flags |= VKD3D_ALLOCATION_FLAG_REQUIRE_ALIGNED_GPU_ADDRESS;
+ 
++    /* Playcrest: see playcrest_give_part() */
++    if (device->memory_info.gives_later && !host_address)
++        alloc_info.extra_allocation_flags |= VKD3D_ALLOCATION_FLAG_IN_PARTS;
++
+     if (!VKD3D_CONFIG_FLAG_IS_SET(DAMAGE_NOT_ZEROED_ALLOCATIONS))
+     {
+         /* Unfortunately, we cannot trust CREATE_NOT_ZEROED to actually do anything.
 diff --git a/libs/vkd3d/memory.c b/libs/vkd3d/memory.c
-index 4184f92..bb97bff 100644
+index 4184f92..60338b5 100644
 --- a/libs/vkd3d/memory.c
 +++ b/libs/vkd3d/memory.c
-@@ -897,6 +897,63 @@ static void vkd3d_report_memory_budget(struct d3d12_device *device)
+@@ -897,6 +897,112 @@ static void vkd3d_report_memory_budget(struct d3d12_device *device)
      }
  }
  
++void playcrest_count_placed(struct d3d12_device *device, enum playcrest_resource_kind kind, uint64_t size, bool more)
++{
++    struct vkd3d_memory_info *info = &device->memory_info;
++
++    pthread_mutex_lock(&info->kinds_lock);
++    if (more)
++    {
++        info->placed[kind].size += size;
++        info->placed[kind].count++;
++    }
++    else
++    {
++        info->placed[kind].size -= min(info->placed[kind].size, size);
++        info->placed[kind].count -= min(info->placed[kind].count, 1u);
++    }
++    pthread_mutex_unlock(&info->kinds_lock);
++}
++
++/* Playcrest: games take heaps for the chip in advance, one of them 1.2 GB before its first picture. Our own driver leaves such a
++ * heap empty and gives memory where something is about to be placed. The program cannot see this memory, so touching it as in
++ * playcrest_touch() is not possible. It is announced with a call that has no other effect here, and only our driver knows.
++ * What was given once stays until the heap goes: a game may place something else there and expect the old contents. */
++bool playcrest_give_part(struct d3d12_device *device, const struct vkd3d_memory_allocation *allocation, VkDeviceSize offset, VkDeviceSize size)
++{
++    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
++    VkMappedMemoryRange range;
++    VkResult vr;
++
++    if (!allocation->given_in_parts || !size)
++        return true;
++
++    range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
++    range.pNext = NULL;
++    range.memory = allocation->device_allocation.vk_memory;
++    range.offset = allocation->offset + offset;
++    range.size = size;
++    if ((vr = VK_CALL(vkFlushMappedMemoryRanges(device->vk_device, 1, &range))) < 0)
++        ERR("Playcrest heap: no memory for %"PRIu64" KB, vr %d.\n", size >> 10, vr);
++    return vr >= 0;
++}
++
 +/* Playcrest: tells the app now and then what a game's memory is taken for, as our DirectX 11 layer does. */
 +void playcrest_count_memory(struct d3d12_device *device, enum playcrest_memory_kind kind, uint64_t size, bool more)
 +{
 +    struct vkd3d_memory_info *info = &device->memory_info;
-+    uint64_t now, step, mb[PLAYCREST_MEMORY_KINDS], inner;
-+    uint32_t count[PLAYCREST_MEMORY_KINDS], i;
++    uint64_t now, step, mb[PLAYCREST_MEMORY_KINDS], placed[PLAYCREST_RESOURCE_KINDS], inner;
++    uint32_t count[PLAYCREST_MEMORY_KINDS], things[PLAYCREST_RESOURCE_KINDS], i;
 +    bool tell;
 +
 +    pthread_mutex_lock(&info->kinds_lock);
@@ -221,6 +299,11 @@ index 4184f92..bb97bff 100644
 +            mb[i] = info->kinds[i].size >> 20;
 +            count[i] = info->kinds[i].count;
 +        }
++        for (i = 0; i < PLAYCREST_RESOURCE_KINDS; i++)
++        {
++            placed[i] = info->placed[i].size >> 20;
++            things[i] = info->placed[i].count;
++        }
 +    }
 +    pthread_mutex_unlock(&info->kinds_lock);
 +
@@ -232,6 +315,9 @@ index 4184f92..bb97bff 100644
 +                mb[PLAYCREST_MEMORY_BUFFERS], count[PLAYCREST_MEMORY_BUFFERS], mb[PLAYCREST_MEMORY_UPLOAD], count[PLAYCREST_MEMORY_UPLOAD],
 +                mb[PLAYCREST_MEMORY_READBACK], count[PLAYCREST_MEMORY_READBACK],
 +                mb[PLAYCREST_MEMORY_ALL] - min(mb[PLAYCREST_MEMORY_ALL], inner), mb[PLAYCREST_MEMORY_ASLEEP], count[PLAYCREST_MEMORY_ASLEEP]);
++        INFO("Playcrest placed: 4096 %"PRIu64"/%u 2048 %"PRIu64"/%u 1024 %"PRIu64"/%u 512 %"PRIu64"/%u 256 %"PRIu64"/%u smaller %"PRIu64"/%u drawn %"PRIu64"/%u buffers %"PRIu64"/%u tiles %"PRIu64"/%u\n",
++                placed[0], things[0], placed[1], things[1], placed[2], things[2], placed[3], things[3], placed[4], things[4],
++                placed[5], things[5], placed[6], things[6], placed[7], things[7], placed[8], things[8]);
 +    }
 +}
 +
@@ -248,7 +334,7 @@ index 4184f92..bb97bff 100644
  void vkd3d_free_device_memory(struct d3d12_device *device, const struct vkd3d_device_memory_allocation *allocation)
  {
      const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
-@@ -910,6 +967,7 @@ void vkd3d_free_device_memory(struct d3d12_device *device, const struct vkd3d_de
+@@ -910,6 +1016,7 @@ void vkd3d_free_device_memory(struct d3d12_device *device, const struct vkd3d_de
      }
  
      VK_CALL(vkFreeMemory(device->vk_device, allocation->vk_memory, NULL));
@@ -256,7 +342,7 @@ index 4184f92..bb97bff 100644
      rebar_budget = !!(device->memory_info.rebar_budget_mask & (1u << allocation->vk_memory_type));
  
      if (rebar_budget || VKD3D_CONFIG_FLAG_IS_SET(LOG_MEMORY_BUDGET))
-@@ -1157,6 +1215,7 @@ static HRESULT vkd3d_try_allocate_device_memory(struct d3d12_device *device,
+@@ -1157,6 +1264,7 @@ static HRESULT vkd3d_try_allocate_device_memory(struct d3d12_device *device,
  
      allocation->vk_memory_type = allocate_info.memoryTypeIndex;
      allocation->size = size;
@@ -264,7 +350,7 @@ index 4184f92..bb97bff 100644
      return S_OK;
  }
  
-@@ -1352,6 +1411,8 @@ static void vkd3d_memory_allocation_free(const struct vkd3d_memory_allocation *a
+@@ -1352,6 +1460,8 @@ static void vkd3d_memory_allocation_free(const struct vkd3d_memory_allocation *a
      if (allocation->flags & VKD3D_ALLOCATION_FLAG_GLOBAL_BUFFER)
          VK_CALL(vkDestroyBuffer(device->vk_device, allocation->resource.vk_buffer, NULL));
  
@@ -273,7 +359,7 @@ index 4184f92..bb97bff 100644
      vkd3d_free_device_memory(device, &allocation->device_allocation);
  }
  
-@@ -1524,6 +1585,16 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
+@@ -1524,6 +1634,22 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
              flags_info.flags |= VK_MEMORY_ALLOCATE_ZERO_INITIALIZE_BIT_EXT;
      }
  
@@ -286,11 +372,17 @@ index 4184f92..bb97bff 100644
 +        allocation->given_later = true;
 +        flags_info.flags |= PLAYCREST_MEMORY_ALLOCATE_LATER_BIT;
 +    }
++    if ((info->flags & VKD3D_ALLOCATION_FLAG_IN_PARTS) && allocation->heap_type == D3D12_HEAP_TYPE_DEFAULT && !host_ptr && !info->pNext &&
++            !(info->heap_flags & D3D12_HEAP_FLAG_ALLOW_WRITE_WATCH) && !(type_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
++    {
++        allocation->given_in_parts = true;
++        flags_info.flags |= PLAYCREST_MEMORY_ALLOCATE_LATER_BIT;
++    }
 +
      if (allocation->resource.vk_buffer && request_bda)
      {
          allocation->flags |= VKD3D_ALLOCATION_FLAG_GPU_ADDRESS;
-@@ -1604,6 +1675,8 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
+@@ -1604,6 +1730,8 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
          return hr;
      }
  
@@ -299,7 +391,7 @@ index 4184f92..bb97bff 100644
      /* Map memory if the allocation was requested to be host-visible,
       * but do not map if the allocation was meant to be device-local
       * since that may negatively impact performance. */
-@@ -1624,6 +1697,8 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
+@@ -1624,6 +1752,8 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
              vkd3d_memory_allocation_free(allocation, device, allocator);
              return hresult_from_vk_result(vr);
          }
@@ -309,20 +401,48 @@ index 4184f92..bb97bff 100644
  
      /* Bind memory to global or dedicated buffer as needed */
 diff --git a/libs/vkd3d/resource.c b/libs/vkd3d/resource.c
-index b95ca81..0ffce09 100644
+index b95ca81..ab82884 100644
 --- a/libs/vkd3d/resource.c
 +++ b/libs/vkd3d/resource.c
-@@ -3940,6 +3940,9 @@ static void d3d12_resource_destroy(struct d3d12_resource *resource, struct d3d12
+@@ -3931,6 +3931,25 @@ void d3d12_resource_decref_retained(struct d3d12_resource *resource)
+     d3d12_resource_decref(resource);
+ }
+ 
++/* Playcrest: for the report of a session. */
++static void playcrest_count_resource(struct d3d12_resource *resource, struct d3d12_device *device)
++{
++    const UINT64 longer = max(resource->desc.Width, (UINT64)resource->desc.Height);
++    enum playcrest_resource_kind kind;
++
++    if (resource->mem.heap_type != D3D12_HEAP_TYPE_DEFAULT)
++        return;
++    if (d3d12_resource_is_buffer(resource))
++        kind = PLAYCREST_RESOURCE_BUFFER;
++    else if (resource->desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
++        kind = PLAYCREST_RESOURCE_DRAWN;
++    else
++        kind = longer >= 4096 ? PLAYCREST_RESOURCE_4096 : longer >= 2048 ? PLAYCREST_RESOURCE_2048 : longer >= 1024 ? PLAYCREST_RESOURCE_1024 :
++                longer >= 512 ? PLAYCREST_RESOURCE_512 : longer >= 256 ? PLAYCREST_RESOURCE_256 : PLAYCREST_RESOURCE_SMALLER;
++    playcrest_count_placed(device, kind, resource->mem.resource.size, true);
++    resource->playcrest_counted = 1 + kind;
++}
++
+ static void d3d12_resource_destroy(struct d3d12_resource *resource, struct d3d12_device *device)
+ {
+     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
+@@ -3940,6 +3959,11 @@ static void d3d12_resource_destroy(struct d3d12_resource *resource, struct d3d12
  
      d3d_destruction_notifier_free(&resource->destruction_notifier);
  
 +    if (resource->playcrest_asleep)
 +        playcrest_count_memory(device, PLAYCREST_MEMORY_ASLEEP, resource->mem.resource.size, false);
++    if (resource->playcrest_counted)
++        playcrest_count_placed(device, resource->playcrest_counted - 1, resource->mem.resource.size, false);
 +
      vkd3d_view_map_destroy(&resource->view_map, resource->device);
  
      vkd3d_descriptor_debug_unregister_cookie(device->descriptor_qa_global_info, resource->res.cookie);
-@@ -4505,6 +4508,9 @@ HRESULT d3d12_resource_create_committed(struct d3d12_device *device, const D3D12
+@@ -4505,6 +4529,9 @@ HRESULT d3d12_resource_create_committed(struct d3d12_device *device, const D3D12
          object->res.va = object->mem.resource.va;
      }
  
@@ -332,16 +452,37 @@ index b95ca81..0ffce09 100644
      object->priority.allows_dynamic_residency = 
          device->device_info.pageable_device_memory_features.pageableDeviceLocalMemory &&
          object->mem.chunk == NULL /* not suballocated */ &&
-@@ -4695,6 +4701,8 @@ HRESULT d3d12_resource_create_placed(struct d3d12_device *device, const D3D12_RE
+@@ -4513,6 +4540,7 @@ HRESULT d3d12_resource_create_committed(struct d3d12_device *device, const D3D12
+     vkd3d_queue_timeline_trace_register_instantaneous(&device->queue_timeline_trace,
+             VKD3D_QUEUE_TIMELINE_TRACE_STATE_TYPE_COMMITTED_RESOURCE_ALLOCATION, object->res.cookie.index);
+ 
++    playcrest_count_resource(object, device);
+     *resource = object;
+     return S_OK;
+ 
+@@ -4695,6 +4723,13 @@ HRESULT d3d12_resource_create_placed(struct d3d12_device *device, const D3D12_RE
      }
  
      vkd3d_memory_allocation_slice(&object->mem, &heap->allocation, heap_offset, required_size);
 +    if (d3d12_resource_is_texture(object) || (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
 +        playcrest_chip_writes(&object->mem, 0, required_size);
++    if (!playcrest_give_part(device, &object->mem, 0, required_size))
++    {
++        hr = E_OUTOFMEMORY;
++        goto fail;
++    }
  
      if (d3d12_resource_is_texture(object))
      {
-@@ -5303,6 +5311,40 @@ bool vkd3d_create_acceleration_structure_view(struct d3d12_device *device, const
+@@ -4759,6 +4794,7 @@ HRESULT d3d12_resource_create_placed(struct d3d12_device *device, const D3D12_RE
+         vkd3d_breadcrumb_tracer_register_placed_resource(heap, object, heap_offset, required_size);
+ #endif
+ 
++    playcrest_count_resource(object, device);
+     *resource = object;
+     return S_OK;
+ 
+@@ -5303,6 +5339,40 @@ bool vkd3d_create_acceleration_structure_view(struct d3d12_device *device, const
      return true;
  }
  
@@ -382,7 +523,7 @@ index b95ca81..0ffce09 100644
  #define VKD3D_VIEW_RAW_BUFFER 0x1
  #define VKD3D_VIEW_BUFFER_SRV 0x2
  
-@@ -5320,6 +5362,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_heap_byte_offset(struct
+@@ -5320,6 +5390,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_heap_byte_offset(struct
          size = resource->desc.Width - offset;
      view->va = resource->res.va + offset;
      view->range = size;
@@ -390,7 +531,7 @@ index b95ca81..0ffce09 100644
      view->dxgi_format = raw ? DXGI_FORMAT_UNKNOWN : view_format;
      view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
  }
-@@ -5336,6 +5379,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_heap(struct d3d12_device
+@@ -5336,6 +5407,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_heap(struct d3d12_device
  
      view->va = resource->res.va + offset * element_size;
      view->range = size * element_size;
@@ -398,7 +539,7 @@ index b95ca81..0ffce09 100644
      view->dxgi_format = raw ? DXGI_FORMAT_UNKNOWN : view_format;
      view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
  }
-@@ -5355,6 +5399,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_legacy_byte_offset(struc
+@@ -5355,6 +5427,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_legacy_byte_offset(struc
      /* Validating the inputs is left to outer entry point. */
      view->va = resource->res.va + offset;
      view->range = size;
@@ -406,7 +547,7 @@ index b95ca81..0ffce09 100644
      view->dxgi_format = view_format;
      view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
  
-@@ -5376,6 +5421,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_legacy(struct d3d12_devi
+@@ -5376,6 +5449,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_legacy(struct d3d12_devi
  
      view->va = resource->res.va + offset * element_size;
      view->range = size * element_size;
@@ -414,7 +555,7 @@ index b95ca81..0ffce09 100644
      view->dxgi_format = view_format;
      view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
  
-@@ -9020,6 +9066,38 @@ void d3d12_descriptor_heap_inc_ref(struct d3d12_descriptor_heap *heap)
+@@ -9020,6 +9094,38 @@ void d3d12_descriptor_heap_inc_ref(struct d3d12_descriptor_heap *heap)
      InterlockedIncrement(&heap->internal_refcount);
  }
  
@@ -453,7 +594,7 @@ index b95ca81..0ffce09 100644
  void d3d12_descriptor_heap_dec_ref(struct d3d12_descriptor_heap *heap)
  {
      unsigned int refcount = InterlockedDecrement(&heap->internal_refcount);
-@@ -9028,7 +9106,7 @@ void d3d12_descriptor_heap_dec_ref(struct d3d12_descriptor_heap *heap)
+@@ -9028,7 +9134,7 @@ void d3d12_descriptor_heap_dec_ref(struct d3d12_descriptor_heap *heap)
      {
          d3d12_descriptor_heap_cleanup(heap);
          vkd3d_private_store_destroy(&heap->private_store);
@@ -462,7 +603,7 @@ index b95ca81..0ffce09 100644
      }
  }
  
-@@ -9172,6 +9250,19 @@ CONST_VTBL struct ID3D12DescriptorHeapVtbl d3d12_descriptor_heap_vtbl =
+@@ -9172,6 +9278,19 @@ CONST_VTBL struct ID3D12DescriptorHeapVtbl d3d12_descriptor_heap_vtbl =
      d3d12_descriptor_heap_GetGPUDescriptorHandleForHeapStart,
  };
  
@@ -482,7 +623,7 @@ index b95ca81..0ffce09 100644
  static HRESULT d3d12_descriptor_heap_create_descriptor_heap(struct d3d12_descriptor_heap *descriptor_heap)
  {
      const struct vkd3d_vk_device_procs *vk_procs = &descriptor_heap->device->vk_procs;
-@@ -9306,16 +9397,14 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_heap(struct d3d12_descrip
+@@ -9306,16 +9425,14 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_heap(struct d3d12_descrip
      }
      else
      {
@@ -502,7 +643,7 @@ index b95ca81..0ffce09 100644
      }
  
      descriptor_heap->descriptor_buffer.size = alloc_size;
-@@ -9459,7 +9548,7 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_buffer(struct d3d12_descr
+@@ -9459,7 +9576,7 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_buffer(struct d3d12_descr
          property_flags = device->memory_info.descriptor_heap_memory_properties;
  
          if (FAILED(hr = vkd3d_allocate_internal_buffer_memory(device, descriptor_heap->descriptor_buffer.vk_buffer,
@@ -511,7 +652,7 @@ index b95ca81..0ffce09 100644
                  &descriptor_heap->descriptor_buffer.device_allocation)))
          {
              VK_CALL(vkDestroyBuffer(device->vk_device, descriptor_heap->descriptor_buffer.vk_buffer, NULL));
-@@ -9482,10 +9571,7 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_buffer(struct d3d12_descr
+@@ -9482,10 +9599,7 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_buffer(struct d3d12_descr
      }
      else
      {
@@ -523,7 +664,7 @@ index b95ca81..0ffce09 100644
          {
              ERR("Failed to allocate host descriptor buffer.\n");
              return E_OUTOFMEMORY;
-@@ -9507,6 +9593,16 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_buffer(struct d3d12_descr
+@@ -9507,6 +9621,16 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_buffer(struct d3d12_descr
          dst = descriptor_heap->descriptor_buffer.host_allocation + src_null_payload_offsets[i];
          size = src_null_payload_sizes[i];
  
@@ -540,7 +681,7 @@ index b95ca81..0ffce09 100644
          for (j = 0; j < descriptor_count; j++)
          {
              memcpy(dst, src, size);
-@@ -9809,7 +9905,8 @@ static HRESULT d3d12_descriptor_heap_init_data_buffer(struct d3d12_descriptor_he
+@@ -9809,7 +9933,8 @@ static HRESULT d3d12_descriptor_heap_init_data_buffer(struct d3d12_descriptor_he
          property_flags = device->memory_info.descriptor_heap_memory_properties;
  
          if (FAILED(hr = vkd3d_allocate_internal_buffer_memory(device, descriptor_heap->vk_buffer,
@@ -550,7 +691,7 @@ index b95ca81..0ffce09 100644
              return hr;
  
          if ((vr = VK_CALL(vkMapMemory(device->vk_device, descriptor_heap->device_allocation.vk_memory,
-@@ -10240,6 +10337,7 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
+@@ -10240,6 +10365,7 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
      unsigned int num_descriptors_pot = 0;
      size_t required_size;
      size_t alignment;
@@ -558,7 +699,7 @@ index b95ca81..0ffce09 100644
      HRESULT hr;
  
  #ifndef VKD3D_NO_TRACE_MESSAGES
-@@ -10334,15 +10432,20 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
+@@ -10334,15 +10460,20 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
          alignment = D3D12_DESC_ALIGNMENT;
      }
  
@@ -583,7 +724,7 @@ index b95ca81..0ffce09 100644
  
      if (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV || desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
      {
-@@ -10446,7 +10549,7 @@ void d3d12_descriptor_heap_cleanup(struct d3d12_descriptor_heap *descriptor_heap
+@@ -10446,7 +10577,7 @@ void d3d12_descriptor_heap_cleanup(struct d3d12_descriptor_heap *descriptor_heap
      VK_CALL(vkDestroyDescriptorPool(device->vk_device, descriptor_heap->vk_descriptor_pool, NULL));
  
      if (!descriptor_heap->descriptor_buffer.device_allocation.vk_memory)
@@ -592,7 +733,7 @@ index b95ca81..0ffce09 100644
      vkd3d_free_device_memory(device, &descriptor_heap->descriptor_buffer.device_allocation);
      VK_CALL(vkDestroyBuffer(device->vk_device, descriptor_heap->descriptor_buffer.vk_buffer, NULL));
  
-@@ -11087,6 +11190,7 @@ void vkd3d_memory_info_cleanup(struct vkd3d_memory_info *info,
+@@ -11087,6 +11218,7 @@ void vkd3d_memory_info_cleanup(struct vkd3d_memory_info *info,
          struct d3d12_device *device)
  {
      pthread_mutex_destroy(&info->budget_lock);
@@ -600,7 +741,7 @@ index b95ca81..0ffce09 100644
  }
  
  static uint32_t vkd3d_memory_info_filter_sysmem_memory_types(struct d3d12_device *device,
-@@ -11152,6 +11256,21 @@ HRESULT vkd3d_memory_info_init(struct vkd3d_memory_info *info,
+@@ -11152,6 +11284,21 @@ HRESULT vkd3d_memory_info_init(struct vkd3d_memory_info *info,
  
      if (pthread_mutex_init(&info->budget_lock, NULL) != 0)
          return E_OUTOFMEMORY;
@@ -623,10 +764,19 @@ index b95ca81..0ffce09 100644
      buffer_requirement_info.sType = VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS;
      buffer_requirement_info.pNext = NULL;
 diff --git a/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/vkd3d_private.h
-index 058cad1..32e33e7 100644
+index 058cad1..0be4858 100644
 --- a/libs/vkd3d/vkd3d_private.h
 +++ b/libs/vkd3d/vkd3d_private.h
-@@ -863,6 +863,9 @@ struct vkd3d_unique_resource
+@@ -799,6 +799,8 @@ enum vkd3d_allocation_flag
+     VKD3D_ALLOCATION_FLAG_INTERNAL_SCRATCH  = (1u << 6),
+     VKD3D_ALLOCATION_FLAG_ALLOW_IMAGE_SUBALLOCATION  = (1u << 7),
+     VKD3D_ALLOCATION_FLAG_REQUIRE_ALIGNED_GPU_ADDRESS = (1u << 8),
++    /* Playcrest: a heap whose memory comes where something is placed, see playcrest_give_part(). */
++    VKD3D_ALLOCATION_FLAG_IN_PARTS          = (1u << 9),
+ };
+ 
+ #define VKD3D_MEMORY_CHUNK_SIZE (VKD3D_VA_BLOCK_SIZE * 8)
+@@ -863,6 +865,9 @@ struct vkd3d_unique_resource
      /* This is used to handle views when we cannot bind it to a
       * specific ID3D12Resource, i.e. RTAS. Only allocated as needed. */
      struct vkd3d_view_map *view_map;
@@ -636,17 +786,19 @@ index 058cad1..32e33e7 100644
  };
  
  struct vkd3d_device_memory_allocation
-@@ -891,6 +894,9 @@ struct vkd3d_memory_allocation
+@@ -891,6 +896,11 @@ struct vkd3d_memory_allocation
      uint32_t realignment_offset;
  
      struct vkd3d_memory_chunk *chunk;
 +
 +    /* Playcrest: the driver was asked to give it piece by piece, see PLAYCREST_MEMORY_ALLOCATE_LATER_BIT. */
 +    bool given_later;
++    /* The same for a heap that only the chip uses, see playcrest_give_part(). */
++    bool given_in_parts;
  };
  
  static inline void vkd3d_memory_allocation_slice(struct vkd3d_memory_allocation *dst,
-@@ -907,6 +913,33 @@ static inline void vkd3d_memory_allocation_slice(struct vkd3d_memory_allocation
+@@ -907,6 +917,33 @@ static inline void vkd3d_memory_allocation_slice(struct vkd3d_memory_allocation
          dst->cpu_address = void_ptr_offset(dst->cpu_address, offset);
  }
  
@@ -680,7 +832,7 @@ index 058cad1..32e33e7 100644
  struct vkd3d_memory_free_range
  {
      VkDeviceSize offset;
-@@ -1049,6 +1082,7 @@ struct d3d12_heap
+@@ -1049,6 +1086,7 @@ struct d3d12_heap
  
      D3D12_HEAP_DESC desc;
      struct vkd3d_memory_allocation allocation;
@@ -688,15 +840,16 @@ index 058cad1..32e33e7 100644
  
      priority_info priority;
  
-@@ -1189,6 +1223,7 @@ struct d3d12_resource
+@@ -1189,6 +1227,8 @@ struct d3d12_resource
      D3D12_HEAP_FLAGS heap_flags;
      UINT64 placed_alignment;
      struct vkd3d_memory_allocation mem;
 +    LONG playcrest_asleep;
++    unsigned int playcrest_counted; /* 1 + enum playcrest_resource_kind, or 0 */
      struct vkd3d_memory_allocation private_mem;
      struct vkd3d_unique_resource res;
      D3DKMT_HANDLE kmt_local;
-@@ -1662,6 +1697,7 @@ struct d3d12_descriptor_heap
+@@ -1662,6 +1702,7 @@ struct d3d12_descriptor_heap
      uint64_t gpu_va;
      D3D12_DESCRIPTOR_HEAP_DESC desc;
      D3D12_CPU_DESCRIPTOR_HANDLE cpu_va;
@@ -704,7 +857,7 @@ index 058cad1..32e33e7 100644
  
      struct
      {
-@@ -1671,6 +1707,7 @@ struct d3d12_descriptor_heap
+@@ -1671,6 +1712,7 @@ struct d3d12_descriptor_heap
          VkDeviceSize reserved_offset;
          struct vkd3d_device_memory_allocation device_allocation;
          uint8_t *host_allocation;
@@ -712,7 +865,7 @@ index 058cad1..32e33e7 100644
          VkDeviceSize offsets[VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS];
      } descriptor_buffer;
  
-@@ -4698,6 +4735,18 @@ struct vkd3d_memory_info_domain
+@@ -4698,6 +4740,34 @@ struct vkd3d_memory_info_domain
      uint32_t rt_ds_type_mask;
  };
  
@@ -728,10 +881,26 @@ index 058cad1..32e33e7 100644
 +    PLAYCREST_MEMORY_KINDS,
 +};
 +
++/* What lies in the memory that only the chip uses. Textures by their longer side. */
++enum playcrest_resource_kind
++{
++    PLAYCREST_RESOURCE_4096,
++    PLAYCREST_RESOURCE_2048,
++    PLAYCREST_RESOURCE_1024,
++    PLAYCREST_RESOURCE_512,
++    PLAYCREST_RESOURCE_256,
++    PLAYCREST_RESOURCE_SMALLER,
++    PLAYCREST_RESOURCE_DRAWN,
++    PLAYCREST_RESOURCE_BUFFER,
++    /* Not what is there now, but all that was ever put into resources made of tiles. */
++    PLAYCREST_RESOURCE_TILES,
++    PLAYCREST_RESOURCE_KINDS,
++};
++
  struct vkd3d_memory_info
  {
      /* Includes normal system memory, but also resizable BAR memory.
-@@ -4726,10 +4775,29 @@ struct vkd3d_memory_info
+@@ -4726,10 +4796,31 @@ struct vkd3d_memory_info
      /* Only used for debug logging. */
      VkDeviceSize type_current[VK_MAX_MEMORY_TYPES];
  
@@ -741,7 +910,7 @@ index 058cad1..32e33e7 100644
 +    {
 +        uint64_t size;
 +        uint32_t count;
-+    } kinds[PLAYCREST_MEMORY_KINDS];
++    } kinds[PLAYCREST_MEMORY_KINDS], placed[PLAYCREST_RESOURCE_KINDS];
 +    uint64_t kinds_step;
 +    uint64_t kinds_told_ns;
 +
@@ -753,6 +922,8 @@ index 058cad1..32e33e7 100644
  };
  
 +void playcrest_count_memory(struct d3d12_device *device, enum playcrest_memory_kind kind, uint64_t size, bool more);
++void playcrest_count_placed(struct d3d12_device *device, enum playcrest_resource_kind kind, uint64_t size, bool more);
++bool playcrest_give_part(struct d3d12_device *device, const struct vkd3d_memory_allocation *allocation, VkDeviceSize offset, VkDeviceSize size);
 +
 +/* Playcrest: asks our own driver for such memory, in VkMemoryAllocateFlagsInfo. What the graphics chip writes to is touched first.
 + * It is not a flag of Vulkan, so no other driver may see it. */
@@ -761,3 +932,15 @@ index 058cad1..32e33e7 100644
  HRESULT vkd3d_memory_info_init(struct vkd3d_memory_info *info,
          struct d3d12_device *device);
  void vkd3d_memory_info_cleanup(struct vkd3d_memory_info *info,
+diff --git a/libs/vkd3d/vulkan_procs.h b/libs/vkd3d/vulkan_procs.h
+index af2a893..32ff422 100644
+--- a/libs/vkd3d/vulkan_procs.h
++++ b/libs/vkd3d/vulkan_procs.h
+@@ -160,6 +160,7 @@ VK_DEVICE_PFN(vkDeviceWaitIdle)
+ VK_DEVICE_PFN(vkEndCommandBuffer)
+ VK_DEVICE_PFN(vkFreeCommandBuffers)
+ VK_DEVICE_PFN(vkFreeDescriptorSets)
++VK_DEVICE_PFN(vkFlushMappedMemoryRanges)
+ VK_DEVICE_PFN(vkFreeMemory)
+ VK_DEVICE_PFN(vkGetBufferDeviceAddress)
+ VK_DEVICE_PFN(vkGetBufferMemoryRequirements)

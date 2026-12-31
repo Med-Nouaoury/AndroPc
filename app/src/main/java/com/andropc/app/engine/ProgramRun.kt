@@ -4,6 +4,7 @@ import com.andropc.app.play.ChipStops
 import com.andropc.app.play.Complaints
 import com.andropc.app.play.GameMessage
 import com.andropc.app.play.GraphicsMemory
+import com.andropc.app.play.PlacedMemory
 import com.andropc.app.play.LargeBuffers
 import com.andropc.app.play.LaterMemory
 import com.andropc.app.play.SleepingMemory
@@ -63,6 +64,23 @@ fun runningPrograms(): List<String> = programs { process, state, work ->
 data class Work(val seconds: Double, val fetched: Long, val read: Long = 0, val stored: Long = 0) {
     operator fun plus(other: Work) = Work(seconds + other.seconds, fetched + other.fetched, read + other.read, stored + other.stored)
 }
+
+/**
+ * How long the threads of a game had work and waited for a processor core, in seconds, all of them together. When Android closes
+ * and starts its own programs again and again, because memory is short, they take the cores, and no other number shows it.
+ */
+fun waitsForCores(): Double = programs { process, _, _ ->
+    File(process, "task").listFiles().orEmpty().sumOf { thread ->
+        try {
+            waitIn(File(thread, "schedstat").readText())
+        } catch (_: IOException) {
+            0L // It ended meanwhile.
+        }
+    }
+}.sum() / 1e9
+
+/** From a thread's "schedstat": how long it ran, how long it waited, both in nanoseconds, and how often. */
+internal fun waitIn(schedstat: String): Long = schedstat.trim().split(' ').getOrNull(1)?.toLongOrNull() ?: 0
 
 /** That of all processes in [runningPrograms] together. */
 fun workOfPrograms(): Work = programs { process, _, work -> readBy(process).let { work.copy(read = readIn(it), stored = readIn(it, "read_bytes")) } }.fold(Work(0.0, 0), Work::plus)
@@ -174,6 +192,7 @@ class ProgramRun(val exitCode: Int?, val milliseconds: Long, val output: String)
                         if (leaveOut?.invoke(it) == true) return@forEachLine
                         output.add(it)
                         GraphicsMemory.read(it)
+                        PlacedMemory.read(it)
                         ToldMemory.read(it)
                         SleepingMemory.read(it)
                         LaterMemory.read(it)

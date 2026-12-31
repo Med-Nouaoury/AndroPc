@@ -33,6 +33,8 @@
 #define LATER_PIECE ((size_t)1 << 20)
 #define LATER_PLACES 512
 #define LATER_AGAIN 2000 /* how often one address may be asked for again before the fault is someone else's */
+#define LATER_RUN 16 /* pieces that are made as one at most */
+#define LATER_JOINED UINT32_MAX /* such a piece was made as one with the piece before it */
 
 struct later_place
 {
@@ -40,7 +42,7 @@ struct later_place
     size_t    size;
     size_t    given;    /* bytes that have memory now */
     void     *owner;    /* for later_give() */
-    uint32_t *pieces;   /* what later_give() called each piece, 0 as long as there is none */
+    uint32_t *pieces;   /* what later_give() called each piece, 0 as long as there is none, or LATER_JOINED */
 };
 
 /* Makes a piece, for the chip and at this address for the processor. Returns a number that is not 0, or 0 if there is no
@@ -118,6 +120,59 @@ static bool later_fill( struct later_place *place, size_t piece )
     later.given += size;
     later_tell();
     return true;
+}
+
+/* A whole part at once, for memory that only the chip uses. Whoever asks for it knows what will be used of it, so nobody has to
+ * touch it first, and what lies side by side is made as one. Returns false when there is no memory left. */
+static bool later_fill_part( struct later_place *place, size_t offset, size_t size )
+{
+    const size_t last = (place->size - 1) / LATER_PIECE;
+    size_t piece = offset / LATER_PIECE, end;
+    sigset_t mask;
+    bool fine = true;
+
+    if (!size || offset >= place->size) return true;
+    end = size > place->size - offset ? last + 1 : (offset + size - 1) / LATER_PIECE + 1;
+    while (fine && piece < end)
+    {
+        size_t count = 0, bytes, i;
+
+        later_lock( &mask );
+        while (piece < end && place->pieces[piece]) piece++;
+        while (piece + count < end && count < LATER_RUN && !place->pieces[piece + count]) count++;
+        if (count)
+        {
+            bytes = place->size - piece * LATER_PIECE < count * LATER_PIECE ? place->size - piece * LATER_PIECE : count * LATER_PIECE;
+            if ((fine = (place->pieces[piece] = later_give( place, piece * LATER_PIECE, bytes )) != 0))
+            {
+                for (i = 1; i < count; i++) place->pieces[piece + i] = LATER_JOINED;
+                place->given += bytes;
+                later.given += bytes;
+                later_tell();
+            }
+        }
+        later_unlock( &mask );
+        piece += count;
+    }
+    return fine;
+}
+
+/* What was made for [offset]: its name, where in it that is, and how many bytes from there on belong to it. 0 if nothing is there. */
+static uint32_t later_made( struct later_place *place, size_t offset, size_t *inside, size_t *size )
+{
+    const size_t pieces = (place->size + LATER_PIECE - 1) / LATER_PIECE;
+    size_t first = offset / LATER_PIECE, after = first + 1;
+    uint32_t name;
+    sigset_t mask;
+
+    later_lock( &mask );
+    while (first && place->pieces[first] == LATER_JOINED) first--;
+    name = place->pieces[first];
+    while (after < pieces && place->pieces[after] == LATER_JOINED) after++;
+    later_unlock( &mask );
+    *inside = offset - first * LATER_PIECE;
+    *size = (after * LATER_PIECE < place->size ? after * LATER_PIECE : place->size) - offset;
+    return name;
 }
 
 static inline bool later_maybe( uintptr_t address, size_t size )

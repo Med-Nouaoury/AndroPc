@@ -181,6 +181,13 @@ kgsl_bo_init_later(struct tu_device *dev, struct vk_object_base *base, struct tu
    return true;
 }
 
+/* For what only the chip uses: our DirectX 12 layer says which part of a game's heap is about to be used. */
+bool
+tu_later_open(struct tu_bo *bo, uint64_t offset, uint64_t size)
+{
+   return later_fill_part(bo->later, offset, MIN2(size, bo->size));
+}
+
 /* After the place itself is gone. */
 static void
 kgsl_later_finish(struct later_place *place)
@@ -188,7 +195,7 @@ kgsl_later_finish(struct later_place *place)
    struct kgsl_later *how = static_cast<struct kgsl_later *>(place->owner);
    for (size_t i = 0; i * LATER_PIECE < place->size; i++) {
       struct kgsl_gpumem_free_id free_req = { .id = place->pieces[i] };
-      if (free_req.id)
+      if (free_req.id && free_req.id != LATER_JOINED)
          safe_ioctl(how->chip, IOCTL_KGSL_GPUMEM_FREE_ID, &free_req);
    }
    vk_memory_budget_sub(how->budget, 0, place->given);
@@ -481,7 +488,10 @@ CHANGES = [
      "         vk_memory_budget_sub(device->physical_device->memory_budget, 0,\n                              mem->bo->size);\n      tu_bo_finish(device, mem->bo);\n"),
     ("src/freedreno/vulkan/tu_knl_kgsl.cc", "static uint32_t\nkgsl_align_flag(uint64_t align)\n", LATER + "static uint32_t\nkgsl_align_flag(uint64_t align)\n"),
     ("src/freedreno/vulkan/tu_knl_kgsl.cc", "   if (flags & TU_BO_ALLOC_SHAREABLE) {\n",
-     "   if (flags & TU_BO_ALLOC_LATER) {\n      if (!client_iova && !lazy_vma && kgsl_bo_init_later(dev, base, out_bo, size, mem_property, name))\n         return VK_SUCCESS;\n"
+     "   if (flags & TU_BO_ALLOC_LATER) {\n"
+     "      const int cached = dev->physical_device->preferred_uncached_as_cached_index;\n"
+     "      const VkMemoryPropertyFlags kind = mem_property == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && cached >= 0 ? dev->physical_device->memory.types[cached] : mem_property;\n"
+     "      if (!client_iova && !lazy_vma && kgsl_bo_init_later(dev, base, out_bo, size, kind, name))\n         return VK_SUCCESS;\n"
      "      flags = static_cast<enum tu_bo_alloc_flags>(flags & ~TU_BO_ALLOC_LATER);\n   }\n\n"
      "   if (flags & TU_BO_ALLOC_SHAREABLE) {\n"),
     ("src/freedreno/vulkan/tu_knl_kgsl.cc", "   if (bo->map) {\n      TU_RMV(bo_unmap, dev, bo);\n",
@@ -489,6 +499,31 @@ CHANGES = [
      "   if (bo->map) {\n      TU_RMV(bo_unmap, dev, bo);\n"),
     ("src/freedreno/vulkan/tu_knl_kgsl.cc", "   memset(bo, 0, sizeof(*bo));\n\n   safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);\n}",
      "   memset(bo, 0, sizeof(*bo));\n\n   safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);\n   if (place)\n      kgsl_later_finish(place);\n}"),
+    # A heap that only the chip uses is not touched by the program. Our DirectX 12 layer announces what is about to be used of it, with a call
+    # that has nothing else to do there. Parts of such a heap can also be put into another resource (tiles). The kernel only takes real
+    # memory for that and not a place, so the driver looks up what was made for each part.
+    ("src/freedreno/vulkan/tu_knl.h", "struct tu_bo {\n", "/* Playcrest, see tu_knl_kgsl.cc */\nbool\ntu_later_open(struct tu_bo *bo, uint64_t offset, uint64_t size);\n\nstruct tu_bo {\n"),
+    ("src/freedreno/vulkan/tu_device.cc", "   return sync_cache(_device, TU_MEM_SYNC_CACHE_TO_GPU, memoryRangeCount,\n",
+     "   for (uint32_t i = 0; i < memoryRangeCount; i++) {\n"
+     "      VK_FROM_HANDLE(tu_device_memory, mem, pMemoryRanges[i].memory);\n"
+     "      if (mem->bo->later && !tu_later_open(mem->bo, pMemoryRanges[i].offset, pMemoryRanges[i].size))\n"
+     "         return VK_ERROR_OUT_OF_DEVICE_MEMORY; /* Playcrest */\n"
+     "   }\n"
+     "   return sync_cache(_device, TU_MEM_SYNC_CACHE_TO_GPU, memoryRangeCount,\n"),
+    ("src/freedreno/vulkan/tu_knl_kgsl.cc", "   struct kgsl_gpumem_bind_range range = {\n      .child_offset = bo_offset,\n      .target_offset = vma_offset,\n",
+     "   if (bo && bo->later) { /* Playcrest */\n"
+     "      if (!later_fill_part(bo->later, bo_offset, size))\n"
+     "         kgsl_later_refused(size, \"no memory for tiles\");\n"
+     "      while (size) {\n"
+     "         size_t inside, part;\n"
+     "         const uint32_t made = later_made(bo->later, bo_offset, &inside, &part);\n"
+     "         part = MIN2(part, size);\n"
+     "         struct kgsl_gpumem_bind_range one = {\n            .child_offset = made ? inside : 0,\n            .target_offset = vma_offset,\n            .length = part,\n"
+     "            .child_id = made,\n            .op = made ? KGSL_GPUMEM_RANGE_OP_BIND : KGSL_GPUMEM_RANGE_OP_UNBIND,\n         };\n"
+     "         util_dynarray_append(&submit->ranges, one);\n"
+     "         bo_offset += part;\n         vma_offset += part;\n         size -= part;\n"
+     "      }\n      return;\n   }\n\n"
+     "   struct kgsl_gpumem_bind_range range = {\n      .child_offset = bo_offset,\n      .target_offset = vma_offset,\n"),
     # Programs announce what they wrote, also in coherent memory, where there is nothing to do. The driver walked through all of it.
     ("src/freedreno/vulkan/tu_device.cc", "      tu_bo_sync_cache(device, mem->bo, ranges[i].offset, ranges[i].size, op);",
      "      if (mem->bo->cached_non_coherent)\n         tu_bo_sync_cache(device, mem->bo, ranges[i].offset, ranges[i].size, op);"),

@@ -3,7 +3,9 @@ package com.andropc.app
 import com.andropc.app.engine.ProgramRun
 import com.andropc.app.engine.ownMemoryIn
 import com.andropc.app.engine.readIn
+import com.andropc.app.engine.waitIn
 import com.andropc.app.play.GraphicsMemory
+import com.andropc.app.play.PlacedMemory
 import com.andropc.app.play.Presses
 import com.andropc.app.play.LaterMemory
 import com.andropc.app.play.SleepingMemory
@@ -27,9 +29,9 @@ class SessionReportTest {
         assertEquals("app 0.8.2, rows 600", report[0])
         assertEquals("120 s with pictures, 26 per second, 50% of it below 28, 100% below 38", report[1])
         assertEquals(report[2].split(' ').size, report[3].split(' ').size)
-        assertEquals("0 30 30 0 20 90 900 50 30 9.0 30 0 3000 2000 2500 10 2900 900 512 - - -", report[3])
+        assertEquals("0 30 30 0 20 90 900 50 30 9.0 30 0 3000 2000 2500 10 2900 900 512 - - - - -", report[3])
         // Without power, because the phone was plugged in.
-        assertEquals("1 22 20 100 25 99 700 - 35 - 30 1 481 100 2619 5000 3119 1400 512 - - -", report[4])
+        assertEquals("1 22 20 100 25 99 700 - 35 - 30 1 481 100 2619 5000 3119 1400 512 - - - - -", report[4])
         assertEquals("119: 24 481 100 2619 5000 3119 1400", report.last())
         assertEquals(12, report.dropWhile { !it.startsWith("last seconds") }.size - 1)
     }
@@ -52,8 +54,8 @@ class SessionReportTest {
         assertTrue("nothing was pressed: perhaps nobody played yet" in report { 0 })
         val played = report { if (it in 70..80) 2 else 0 }
         assertTrue(played.joinToString("\n"), "22 presses in 11 of these seconds, from 70 s to 80 s" in played)
-        assertTrue(played.single { it.startsWith("0 30") }.endsWith(" 512 0 2.5 30.5"))
-        assertTrue(played.single { it.startsWith("1 30") }.endsWith(" 512 22 2.5 30.5"))
+        assertTrue(played.single { it.startsWith("0 30") }.endsWith(" 512 0 2.5 30.5 - -"))
+        assertTrue(played.single { it.startsWith("1 30") }.endsWith(" 512 22 2.5 30.5 - -"))
         assertEquals(1500L, readIn("rchar: 1500\nwchar: 20\nread_bytes: 4096\n"))
         assertEquals(4096L, readIn("rchar: 1500\nwchar: 20\nread_bytes: 4096\n", "read_bytes"))
         assertEquals(0L, readIn(""))
@@ -74,10 +76,30 @@ class SessionReportTest {
         SleepingMemory.read("Playcrest aside: moved 640 refused 2")
         SleepingMemory.read("info:  Playcrest memory: taken 512 used 400")
         assertEquals(" moved 640 refused 2", SleepingMemory.said)
+        PlacedMemory.read("info:vkd3d-proton: Playcrest placed: 4096 0/0 2048 512/90 1024 300/200")
+        assertEquals(" 4096 0/0 2048 512/90 1024 300/200", PlacedMemory.said)
+        PlacedMemory.forget()
         LaterMemory.read("Playcrest later: given 131 of 1408 MB")
         assertEquals(" given 131 of 1408 MB", LaterMemory.said)
         LaterMemory.forget()
         assertEquals(null, LaterMemory.said)
+    }
+
+    @Test
+    fun readsHowLongAThreadWaited() {
+        assertEquals(2_000_000_000L, waitIn("523456789 2000000000 4123\n"))
+        assertEquals(0L, waitIn(""))
+    }
+
+    /** Up to 0.9.10 they were not written down. */
+    @Test
+    fun showsHowLongTheGameWaitedForACore() {
+        val seconds = listOf("100,100", "500,66").mapIndexed { i, end -> "$i,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10,1,1,1,0,1.0,1.0,$end" }
+        val table = sessionTable(listOf("# a", "$names,presses,read,stored,waits,cores") + seconds).lines()
+        val row = table[table.indexOfFirst { it.startsWith("min ") } + 1]
+        assertTrue(table.first { it.startsWith("min ") }.endsWith(" waits cores"))
+        assertTrue(row, row.endsWith(" 300 66"))
+        assertTrue(sessionTable(listOf("# a", names, "0,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10,1,1,1")).contains(" - -\n"))
     }
 
     @Test

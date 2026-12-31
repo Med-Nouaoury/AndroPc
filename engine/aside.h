@@ -48,10 +48,12 @@
 #define ASIDE_PIECE      (256u << 10) /* moved at a time */
 #define ASIDE_SHORTEST   (64u << 10)  /* less is not worth an area of its own */
 #define ASIDE_NEEDED     2            /* times that memory comes back before it stays */
+#define ASIDE_STAYS      3            /* so many looks in a row that find something of a part in memory bring it back as well */
 #define ASIDE_REST       12           /* rounds that it has to stay packed then before it is moved again */
 #define ASIDE_MOST       16           /* rounds that all memory has to stay packed at most before it is moved */
 #define ASIDE_FEW        (8u << 20)   /* bytes that may come back without a consequence */
-#define ASIDE_FIRST      (64u << 20)  /* bytes that the first rounds move at most, and every round after much came back */
+#define ASIDE_FIRST      (256u << 20) /* bytes that the first round moves at most */
+#define ASIDE_LEAST      (64u << 20)  /* the same for a round after much came back */
 #define ASIDE_FASTEST    (512u << 20) /* bytes that a round moves at most */
 #define ASIDE_BATCH      (8u << 20)   /* written out at a time */
 #define ASIDE_AREAS      40000        /* pieces with a border; Linux allows 65530 areas for all purposes */
@@ -76,6 +78,7 @@ struct aside_region
     uint64_t  touched[ASIDE_WORDS];   /* pages that were read-only for a moment at some time */
     uint64_t  seen[ASIDE_WORDS];      /* moved pages that were in memory again at the last look; only for the thread */
     uint8_t   returns[ASIDE_PARTS];   /* how often something in a part came back */
+    uint8_t   stays[ASIDE_PARTS];     /* looks in a row that found something of a part in memory again */
     uint8_t   rest[ASIDE_PARTS];      /* rounds that a part has to stay packed before it is moved */
     uint8_t   still[ASIDE_PARTS];     /* rounds that a part has been packed as a whole */
 };
@@ -446,6 +449,7 @@ static void aside_watch( uint64_t *entries )
             uint8_t needed[4096 * 4096 / ASIDE_PART];
             char *from = NULL;
             uint64_t any = 0;
+            int present = 0;
 
             for (page = first; page < first + step; page += 64) any |= region->moved[page / 64];
             if (!any || pread( aside_map, entries, step * parts * 8, (off_t)((uintptr_t)(base + first * aside_page) / aside_entry * 8) ) != (ssize_t)(step * parts * 8))
@@ -456,12 +460,13 @@ static void aside_watch( uint64_t *entries )
                 const size_t part = page / part_pages;
                 int back = 0;
 
-                if (page % part_pages == 0) fresh = 0;
+                if (page % part_pages == 0) fresh = present = 0;
                 if (aside_get( region->moved, page ))
                 {
                     /* from the file into memory, or written since and ordinary again; a page that nobody has touched has no entry */
                     for (k = 0; k < parts; k++) back |= entries[(page - first) * parts + k] >> 62 != 0;
                     if (back && !aside_get( region->seen, page )) fresh++;
+                    present |= back;
                     aside_set( region->seen, page, 1, back );
                 }
                 if (page % part_pages != part_pages - 1) continue;
@@ -470,7 +475,10 @@ static void aside_watch( uint64_t *entries )
                     aside_returned += fresh * aside_page;
                     if (region->returns[part] < 255) region->returns[part]++;
                 }
-                if (region->returns[part] < ASIDE_NEEDED || (!aside_all && aside_borders >= ASIDE_AREAS)) continue;
+                /* What is thrown out and fetched back between two looks is there at both. */
+                region->stays[part] = !present ? 0 : region->stays[part] < 255 ? region->stays[part] + 1 : 255;
+                if ((region->returns[part] < ASIDE_NEEDED && region->stays[part] < ASIDE_STAYS) || (!aside_all && aside_borders >= ASIDE_AREAS)) continue;
+                region->stays[part] = 0;
                 needed[(page - first) / part_pages] = 1;
                 if (aside_all) region->returns[part] = 0;
                 else region->rest[part] = ASIDE_REST;
@@ -505,7 +513,7 @@ static void aside_judge(void)
     if (back > ASIDE_FEW && back > out / 4)
     {
         aside_need = aside_need * 2 < ASIDE_MOST ? aside_need * 2 : ASIDE_MOST;
-        aside_most = ASIDE_FIRST;
+        aside_most = ASIDE_LEAST;
     }
     else
     {
