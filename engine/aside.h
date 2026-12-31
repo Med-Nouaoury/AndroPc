@@ -9,6 +9,14 @@
  * them back when the program does; what the program writes becomes ordinary memory again, by itself. So a thread looks for
  * memory that was packed at two rounds in a row, copies it to a file that nobody else sees, and puts the file in its place.
  *
+ * Packed does not always mean unused. When a game needs more than there is, Android packs what the game needs again a moment later.
+ * From the packed part that takes about ten microseconds a page, from the file ten times as long, with a thread standing still each
+ * time. One game with too little memory waited for thousands of pages per second, with its processor and graphics chip idle. So
+ * the thread also looks at what comes back. Memory that was needed twice becomes ordinary memory again at once, and has to
+ * stay packed for three minutes without a break before it is moved another time. And when much of what was moved comes back,
+ * everything else has to stay packed longer as well, up to four minutes, until little comes back. A round moves little at
+ * first, and more only when that did no harm: in one game a single round of a minute had moved 2 GB before anyone looked.
+ *
  * The program goes on meanwhile and may write at any time. So the copy is made first, without holding up anyone. Then the
  * pages are made read-only for a moment, compared with the copy byte by byte, and exchanged in one step, or left alone if
  * they differ. A thread that writes in this moment waits in Wine's handler for faults until it is over (aside_touched).
@@ -33,11 +41,18 @@
 #include <sys/statfs.h>
 #include <unistd.h>
 
+#define ASIDE_LOOK       3            /* seconds between two looks at what came back */
 #define ASIDE_WAIT       15           /* seconds between two rounds */
 #define ASIDE_PAUSE      200000       /* microseconds after every batch */
 #define ASIDE_WORTH      (64l << 10)  /* kB that a program must have packed */
 #define ASIDE_PIECE      (256u << 10) /* moved at a time */
 #define ASIDE_SHORTEST   (64u << 10)  /* less is not worth an area of its own */
+#define ASIDE_NEEDED     2            /* times that memory comes back before it stays */
+#define ASIDE_REST       12           /* rounds that it has to stay packed then before it is moved again */
+#define ASIDE_MOST       16           /* rounds that all memory has to stay packed at most before it is moved */
+#define ASIDE_FEW        (8u << 20)   /* bytes that may come back without a consequence */
+#define ASIDE_FIRST      (64u << 20)  /* bytes that the first rounds move at most, and every round after much came back */
+#define ASIDE_FASTEST    (512u << 20) /* bytes that a round moves at most */
 #define ASIDE_BATCH      (8u << 20)   /* written out at a time */
 #define ASIDE_AREAS      40000        /* pieces with a border; Linux allows 65530 areas for all purposes */
 #define ASIDE_LARGEST    (6ull << 30) /* bytes in the file */
@@ -48,6 +63,8 @@
 #define ASIDE_REGION     ((size_t)1 << ASIDE_BITS)
 #define ASIDE_REGIONS    2048
 #define ASIDE_WORDS      (ASIDE_REGION / 4096 / 64)
+#define ASIDE_PART       (64u << 10)  /* what comes back is counted for so much together */
+#define ASIDE_PARTS      (ASIDE_REGION / ASIDE_PART)
 
 struct aside_region
 {
@@ -57,6 +74,10 @@ struct aside_region
     uint64_t  packed[ASIDE_WORDS];    /* pages that were packed at the last round; only for the thread */
     uint64_t  moved[ASIDE_WORDS];     /* pages that the file is mapped to, unless they were given back since */
     uint64_t  touched[ASIDE_WORDS];   /* pages that were read-only for a moment at some time */
+    uint64_t  seen[ASIDE_WORDS];      /* moved pages that were in memory again at the last look; only for the thread */
+    uint8_t   returns[ASIDE_PARTS];   /* how often something in a part came back */
+    uint8_t   rest[ASIDE_PARTS];      /* rounds that a part has to stay packed before it is moved */
+    uint8_t   still[ASIDE_PARTS];     /* rounds that a part has been packed as a whole */
 };
 
 static struct aside_region *aside_table[ASIDE_REGIONS * 2]; /* by number, the next free place after a collision */
@@ -65,10 +86,12 @@ static size_t aside_page;       /* bytes in a page */
 static size_t aside_entry;      /* bytes that one entry in "pagemap" is for; an emulator can have several in a page */
 static int aside_file = -1, aside_map = -1;
 static int aside_full, aside_over; /* no more in this round, or ever */
+static size_t aside_most = ASIDE_FIRST, aside_left; /* bytes that a round may move now, and what is left of them in this one */
 static int aside_all;              /* for tests: every page counts as unused, at once and always */
 static char *aside_copy;
-static uint64_t aside_written, aside_moved, aside_refused, aside_waits;
+static uint64_t aside_written, aside_moved, aside_refused, aside_waits, aside_returned, aside_kept;
 static unsigned int aside_borders;
+static unsigned int aside_need = 1; /* rounds that memory has to stay packed now before it is moved */
 
 static struct aside_region *aside_find( const void *address, int make )
 {
@@ -153,16 +176,21 @@ static void aside_each( char *base, size_t size, void (*act)( char *, size_t ) )
     }
 }
 
-static void aside_take_back( char *base, size_t size )
+static int aside_bring( char *base, size_t size )
 {
     char *new = mmap( NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0 );
 
-    if (new == MAP_FAILED) return;
+    if (new == MAP_FAILED) return 0;
     mprotect( base, size, PROT_READ );
     memcpy( new, base, size );
     /* in one step, so that nobody sees anything else in between */
-    if (mremap( new, size, size, MREMAP_MAYMOVE | MREMAP_FIXED, base ) != base) munmap( new, size );
+    if (mremap( new, size, size, MREMAP_MAYMOVE | MREMAP_FIXED, base ) == base) return 1;
+    munmap( new, size );
+    mprotect( base, size, PROT_READ | PROT_WRITE );
+    return 0;
 }
+
+static void aside_take_back( char *base, size_t size ) { aside_bring( base, size ); }
 
 static void aside_empty( char *base, size_t size )
 {
@@ -180,13 +208,25 @@ static void aside_reset( void *base, size_t size ) { aside_each( base, size, asi
 /* The area is not there any more. Something else can come to its place, even memory of the graphics chip. */
 static void aside_forget( void *base, size_t size )
 {
-    uintptr_t number = (uintptr_t)base >> ASIDE_BITS, last = ((uintptr_t)base + size - 1) >> ASIDE_BITS;
+    uintptr_t number = (uintptr_t)base >> ASIDE_BITS, last = ((uintptr_t)base + size - 1) >> ASIDE_BITS, start = (uintptr_t)base;
     struct aside_region *region;
 
     aside_each( base, size, NULL );
     /* large areas are only reserved, so this is short */
     if (aside_count && size) for (; number <= last && last - number < 65536; number++)
-        if ((region = aside_find( (void *)(number << ASIDE_BITS), 0 ))) __atomic_add_fetch( &region->changes, 1, __ATOMIC_RELEASE );
+    {
+        uintptr_t end = number == last ? (uintptr_t)base + size : (number + 1) << ASIDE_BITS;
+
+        if ((region = aside_find( (void *)(number << ASIDE_BITS), 0 )))
+        {
+            size_t part = (start & (ASIDE_REGION - 1)) / ASIDE_PART, count = (((end - 1) & (ASIDE_REGION - 1)) / ASIDE_PART) + 1 - part;
+
+            __atomic_add_fetch( &region->changes, 1, __ATOMIC_RELEASE );
+            memset( region->returns + part, 0, count );
+            memset( region->rest + part, 0, count );
+        }
+        start = end;
+    }
 }
 
 /* Bytes of the file that the storage holds. */
@@ -236,7 +276,11 @@ static size_t aside_move( struct aside_region *region, unsigned int changes, cha
             }
         }
         else mprotect( base, size, PROT_READ | PROT_WRITE );
-        if (moved) aside_set( region->moved, first, count, 1 );
+        if (moved)
+        {
+            aside_set( region->moved, first, count, 1 );
+            aside_set( region->seen, first, count, 0 );
+        }
     }
     aside_unlock();
     if (moved) aside_moved += size;
@@ -272,7 +316,7 @@ static void aside_stretch( struct aside_region *region, char *base, size_t size,
 {
     if (size < ASIDE_SHORTEST) return;
     aside_borders++;
-    while (size && !aside_over && !aside_full)
+    while (size && !aside_over && !aside_full && aside_left)
     {
         size_t piece = size < ASIDE_PIECE ? size : ASIDE_PIECE;
 
@@ -281,6 +325,7 @@ static void aside_stretch( struct aside_region *region, char *base, size_t size,
             batch->parts[batch->count].offset = region->offset + ((uintptr_t)base & (ASIDE_REGION - 1));
             batch->parts[batch->count++].size = piece;
             batch->size += piece;
+            if (!aside_all) aside_left -= piece < aside_left ? piece : aside_left;
         }
         if (batch->size >= ASIDE_BATCH || batch->count == sizeof(batch->parts) / sizeof(batch->parts[0]))
         {
@@ -302,7 +347,9 @@ static void aside_look( char *base, char *end, struct aside_batch *batch, uint64
     {
         struct aside_region *region = aside_find( base, 0 );
         size_t left = ASIDE_REGION - ((uintptr_t)base & (ASIDE_REGION - 1)), pages, i, k;
+        const size_t part_pages = ASIDE_PART / aside_page;
         char *from = NULL;
+        int quiet = 1;
         ssize_t got;
 
         if (left > (size_t)(end - base)) left = end - base;
@@ -324,7 +371,9 @@ static void aside_look( char *base, char *end, struct aside_batch *batch, uint64
                 aside_unlock();
                 if (!region) return;
             }
-            if (packed && aside_get( region->packed, aside_index( base ) + i ))
+            /* a round that may not move any more still looks at everything */
+            if (packed && aside_left && aside_get( region->packed, aside_index( base ) + i ) && !region->rest[(aside_index( base ) + i) / part_pages] &&
+                (aside_need == 1 || region->still[(aside_index( base ) + i) / part_pages] >= aside_need))
             {
                 if (!from) from = base + i * aside_page;
             }
@@ -333,9 +382,135 @@ static void aside_look( char *base, char *end, struct aside_batch *batch, uint64
                 aside_stretch( region, from, base + i * aside_page - from, batch );
                 from = NULL;
             }
-            if (region && i < pages) aside_set( region->packed, aside_index( base ) + i, 1, packed );
+            if (region && i < pages)
+            {
+                size_t page = aside_index( base ) + i;
+
+                aside_set( region->packed, page, 1, packed );
+                quiet &= packed;
+                if (page % part_pages == part_pages - 1 || i + 1 == pages)
+                {
+                    uint8_t *rest = &region->rest[page / part_pages], *still = &region->still[page / part_pages];
+
+                    if (!quiet) *still = 0;
+                    else if (*still < 255) ++*still;
+                    if (*rest && !quiet) *rest = ASIDE_REST;
+                    else if (*rest && !--*rest) region->returns[page / part_pages] = 0;
+                    quiet = 1;
+                }
+            }
         }
         base += pages * aside_page;
+    }
+}
+
+/* Makes ordinary memory again of what is needed, at most ASIDE_PIECE bytes in one region that were moved. */
+static void aside_return( struct aside_region *region, unsigned int changes, char *base, size_t size )
+{
+    size_t first = aside_index( base ), count = size / aside_page, i;
+
+    /* first into memory, because nobody else can go on with the lock */
+    if (pread( aside_file, aside_copy, size, region->offset + ((uintptr_t)base & (ASIDE_REGION - 1)) ) != (ssize_t)size) return;
+    aside_lock();
+    for (i = 0; i < count && aside_get( region->moved, first + i ); i++) /* nothing */;
+    if (i == count && region->changes == changes && aside_plain( base, size ) == size && aside_bring( base, size ))
+    {
+        aside_set( region->moved, first, count, 0 );
+        aside_set( region->seen, first, count, 0 );
+        aside_set( region->packed, first, count, 0 );
+        aside_kept += size;
+        aside_borders++;
+    }
+    aside_unlock();
+}
+
+/* Looks at what was moved, and brings back what is needed again and again. */
+static void aside_watch( uint64_t *entries )
+{
+    const size_t parts = aside_page / aside_entry, part_pages = ASIDE_PART / aside_page, step = 4096 / parts;
+    unsigned int i;
+
+    for (i = 0; i < ASIDE_REGIONS * 2 && !aside_over; i++)
+    {
+        struct aside_region *region = __atomic_load_n( &aside_table[i], __ATOMIC_ACQUIRE );
+        const size_t pages = ASIDE_REGION / aside_page;
+        unsigned int changes;
+        size_t first, page, k, fresh = 0;
+        char *base;
+
+        if (!region) continue;
+        base = (char *)(region->number << ASIDE_BITS);
+        changes = __atomic_load_n( &region->changes, __ATOMIC_ACQUIRE );
+        for (first = 0; first < pages; first += step)
+        {
+            uint8_t needed[4096 * 4096 / ASIDE_PART];
+            char *from = NULL;
+            uint64_t any = 0;
+
+            for (page = first; page < first + step; page += 64) any |= region->moved[page / 64];
+            if (!any || pread( aside_map, entries, step * parts * 8, (off_t)((uintptr_t)(base + first * aside_page) / aside_entry * 8) ) != (ssize_t)(step * parts * 8))
+                continue;
+            memset( needed, 0, sizeof(needed) );
+            for (page = first; page < first + step; page++)
+            {
+                const size_t part = page / part_pages;
+                int back = 0;
+
+                if (page % part_pages == 0) fresh = 0;
+                if (aside_get( region->moved, page ))
+                {
+                    /* from the file into memory, or written since and ordinary again; a page that nobody has touched has no entry */
+                    for (k = 0; k < parts; k++) back |= entries[(page - first) * parts + k] >> 62 != 0;
+                    if (back && !aside_get( region->seen, page )) fresh++;
+                    aside_set( region->seen, page, 1, back );
+                }
+                if (page % part_pages != part_pages - 1) continue;
+                if (fresh)
+                {
+                    aside_returned += fresh * aside_page;
+                    if (region->returns[part] < 255) region->returns[part]++;
+                }
+                if (region->returns[part] < ASIDE_NEEDED || (!aside_all && aside_borders >= ASIDE_AREAS)) continue;
+                needed[(page - first) / part_pages] = 1;
+                if (aside_all) region->returns[part] = 0;
+                else region->rest[part] = ASIDE_REST;
+            }
+            /* what lies beside each other goes in one step, which leaves fewer areas */
+            for (page = first; page <= first + step; page++)
+            {
+                char *at = base + page * aside_page;
+                const int moved = page < first + step && needed[(page - first) / part_pages] && aside_get( region->moved, page );
+
+                if (from && (!moved || at - from == ASIDE_PIECE))
+                {
+                    aside_return( region, changes, from, at - from );
+                    from = NULL;
+                }
+                if (moved && !from) from = at;
+            }
+        }
+    }
+}
+
+/* Moving memory that the program needs again does harm. So the more of it comes back, the longer the rest has to wait. */
+static void aside_judge(void)
+{
+    static uint64_t moved, returned, out, back;
+
+    /* the last rounds count most */
+    out = out * 3 / 4 + aside_moved - moved;
+    back = back * 3 / 4 + aside_returned - returned;
+    moved = aside_moved;
+    returned = aside_returned;
+    if (back > ASIDE_FEW && back > out / 4)
+    {
+        aside_need = aside_need * 2 < ASIDE_MOST ? aside_need * 2 : ASIDE_MOST;
+        aside_most = ASIDE_FIRST;
+    }
+    else
+    {
+        if (aside_need > 1) aside_need--;
+        if (!aside_left && aside_most < ASIDE_FASTEST) aside_most *= 2;
     }
 }
 
@@ -370,6 +545,7 @@ static void aside_round(void)
     }
     if (file) fclose( file );
     aside_full = !aside_room();
+    aside_left = aside_most;
     if (batch && entries && !aside_full)
     {
         for (i = 0; i < count; i++) aside_look( areas[i].base, areas[i].end, batch, entries );
@@ -438,26 +614,28 @@ static int aside_short(void)
 
 static void *aside_thread( void *folder )
 {
-    uint64_t said = 0;
+    uint64_t said = 0, *entries = malloc( 4096 * 8 );
+    unsigned int looks = 0;
     int ready = 0;
 
     pthread_setname_np( pthread_self(), "aside" );
+    if (!entries) return NULL;
     for (;;)
     {
         if (aside_all) usleep( 100000 );
-        else
-        {
-            sleep( ASIDE_WAIT );
-            if (!aside_short() || aside_packed() < ASIDE_WORTH) continue;
-        }
+        else sleep( ASIDE_LOOK );
+        if (aside_moved) aside_watch( entries );
+        if (!aside_all && (++looks % (ASIDE_WAIT / ASIDE_LOOK) || !aside_short() || aside_packed() < ASIDE_WORTH)) continue;
         if (!ready && !(ready = aside_prepare( folder ))) return NULL;
+        if (!aside_all) aside_judge();
         aside_round();
-        if (aside_moved >= said + (32u << 20) || (aside_over && said != ~0ull))
+        if (aside_moved + aside_kept >= said + (32u << 20) || (aside_over && said != ~0ull))
         {
-            said = aside_over ? ~0ull : aside_moved;
-            fprintf( stderr, "Playcrest aside: moved %llu refused %llu file %llu packed %ld borders %u waits %llu%s\n", (unsigned long long)aside_moved >> 20,
-                     (unsigned long long)aside_refused >> 20, (unsigned long long)aside_held() >> 20, aside_packed() >> 10, aside_borders,
-                     (unsigned long long)aside_waits, aside_over ? " stopped" : "" );
+            said = aside_over ? ~0ull : aside_moved + aside_kept;
+            fprintf( stderr, "Playcrest aside: moved %llu refused %llu file %llu packed %ld borders %u waits %llu returned %llu kept %llu wait %u%s\n",
+                     (unsigned long long)aside_moved >> 20, (unsigned long long)aside_refused >> 20, (unsigned long long)aside_held() >> 20,
+                     aside_packed() >> 10, aside_borders, (unsigned long long)aside_waits, (unsigned long long)aside_returned >> 20,
+                     (unsigned long long)aside_kept >> 20, aside_need, aside_over ? " stopped" : "" );
         }
         if (aside_over) return NULL;
     }

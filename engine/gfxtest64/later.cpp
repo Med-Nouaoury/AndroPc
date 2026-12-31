@@ -48,6 +48,9 @@ UINT64 mark(UINT64 word) { return (word + 1) * 0x9e3779b97f4a7c15ull; }
 
 class Later {
 public:
+    // Only whether what the chip writes to is there before: with a driver that shows it, see PLAYCREST_SHADOW in native/missing_test.cpp.
+    bool onlyTouched = false;
+
     void go(IDXGIAdapter1* adapter) {
         char value[8]{};
         saves = GetEnvironmentVariableA("PLAYCREST_LATER", value, sizeof(value)) == 1 && value[0] == '1';
@@ -62,6 +65,8 @@ public:
             !check("read", readable->Map(0, nullptr, reinterpret_cast<void**>(&seen)))) return;
         event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (bad) return;
+        chip();
+        if (onlyTouched) return;
         threads();
         // All of them, also when one has failed: a phone is asked only once in a while, and has to tell everything then.
         files();
@@ -111,6 +116,9 @@ private:
         D3D12_RESOURCE_DESC about{D3D12_RESOURCE_DIMENSION_BUFFER, 0, size, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, flags};
         return device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &about, state, nullptr, IID_PPV_ARGS(out.ReleaseAndGetAddressOf()));
     }
+
+    // A heap that is like one for uploads, but by another name: the chip may write there too.
+    static D3D12_HEAP_PROPERTIES otherName() { return {D3D12_HEAP_TYPE_CUSTOM, D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE, D3D12_MEMORY_POOL_L0, 0, 0}; }
 
     HRESULT submit() {
         HRESULT result = list->Close();
@@ -189,6 +197,87 @@ private:
         printf("256 MB to write: takes %.0f MB empty, %.0f MB two thirds used, %.0f MB full\n", empty - before, part - before, full - before);
         check("counted once", full - before > 240 && full - before < 300);
         if (saves) check("given later", empty - before < 16 && part - before > 100 && part - before < 200);
+    }
+
+    // The chip writes in all the ways that DirectX has to where nobody has written, in a large heap as games ask for it.
+    void chip() {
+        D3D12_HEAP_DESC about{WHOLE, otherName(), 0, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS};
+        ComPtr<ID3D12Heap> heap;
+        ComPtr<ID3D12Resource> ours, marks, picture, whole, open;
+        ComPtr<ID3D12QueryHeap> times;
+        ComPtr<ID3D12GraphicsCommandList2> more;
+        const double before = used();
+        D3D12_RESOURCE_DESC shape{D3D12_RESOURCE_DIMENSION_BUFFER, 0, WHOLE, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE};
+        BYTE *memory = nullptr, *copy = nullptr, *written4 = nullptr, *words = nullptr;
+        if (!check("a heap by another name", device->CreateHeap(&about, IID_PPV_ARGS(&heap))) ||
+            !check("a buffer in it", device->CreatePlacedResource(heap.Get(), 0, &shape, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&ours))) ||
+            !check("write to it", ours->Map(0, nullptr, reinterpret_cast<void**>(&memory)))) return;
+        const double empty = used();
+        const D3D12_HEAP_PROPERTIES other = otherName(), usual{D3D12_HEAP_TYPE_DEFAULT};
+        shape.Width = 8 * MB;
+        if (!check("a whole one", device->CreateCommittedResource(&other, D3D12_HEAP_FLAG_NONE, &shape, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&whole))) ||
+            !check("write to the whole one", whole->Map(0, nullptr, reinterpret_cast<void**>(&copy))) ||
+            !check("marks", buffer(8 * MB, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE, marks)) ||
+            !check("write marks", marks->Map(0, nullptr, reinterpret_cast<void**>(&words)))) return;
+        shape.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        if (!check("an open one", device->CreateCommittedResource(&other, D3D12_HEAP_FLAG_NONE, &shape, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&open))) ||
+            !check("write to the open one", open->Map(0, nullptr, reinterpret_cast<void**>(&written4)))) return;
+        for (UINT64 i = 0; i < MB; i++) reinterpret_cast<UINT64*>(words)[i] = mark(i);
+        D3D12_RESOURCE_DESC flat{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 512, 600, 1, 1, DXGI_FORMAT_R32G32_UINT, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_NONE};
+        const D3D12_QUERY_HEAP_DESC two{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2, 0};
+        if (!check("a picture", device->CreateCommittedResource(&usual, D3D12_HEAP_FLAG_NONE, &flat, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&picture))) ||
+            !check("times", device->CreateQueryHeap(&two, IID_PPV_ARGS(&times))) || !check("commands", list.As(&more))) return;
+
+        // Each at a place of its own that crosses from one piece of 1 MB into the next.
+        const UINT64 COPY = 10 * MB - 64, TIMES = 50 * MB - 8, WORD = 71 * MB - 4, PICTURE = 91 * MB - 1024, ROW = 4096;
+        list->CopyBufferRegion(ours.Get(), COPY, marks.Get(), 0, 3 * MB);
+        list->CopyResource(whole.Get(), marks.Get());
+        const D3D12_PLACED_SUBRESOURCE_FOOTPRINT from{0, {flat.Format, 512, 600, 1, UINT(ROW)}}, to{PICTURE, {flat.Format, 512, 600, 1, UINT(ROW)}};
+        D3D12_TEXTURE_COPY_LOCATION image{picture.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}}, source{marks.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}}, target{ours.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+        source.PlacedFootprint = from, target.PlacedFootprint = to;
+        list->CopyTextureRegion(&image, 0, 0, 0, &source, nullptr);
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Transition = {picture.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE};
+        list->ResourceBarrier(1, &barrier);
+        list->CopyTextureRegion(&target, 0, 0, 0, &image, nullptr);
+        list->EndQuery(times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
+        list->EndQuery(times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+        list->ResolveQueryData(times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, ours.Get(), TIMES);
+        const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER word[2] = {{ours->GetGPUVirtualAddress() + WORD, 0x12345678}, {ours->GetGPUVirtualAddress() + WORD + 4, 0x9abcdef0}};
+        more->WriteBufferImmediate(2, word, nullptr);
+        if (!check("the chip writes", submit())) return;
+
+        if (onlyTouched) {
+            const auto there = [](const BYTE* at) {
+                MEMORY_BASIC_INFORMATION known{};
+                return VirtualQuery(at, &known, sizeof(known)) && known.State == MEM_COMMIT;
+            };
+            UINT pieces = 0;
+            for (UINT64 at = 0; at < WHOLE; at += MB) pieces += there(memory + at);
+            printf("the chip writes: %u pieces there before\n", pieces);
+            check("a copied part", there(memory + COPY) && there(memory + COPY + MB) && there(memory + COPY + 2 * MB) && there(memory + COPY + 3 * MB - 1));
+            check("times that are kept", there(memory + TIMES) && there(memory + TIMES + 15));
+            check("a single word", there(memory + WORD) && there(memory + WORD + 7));
+            check("a picture's rows", there(memory + PICTURE) && there(memory + PICTURE + MB) && there(memory + PICTURE + 2 * MB) && there(memory + PICTURE + 600 * ROW - 1));
+            // The heap may begin a little inside of a piece.
+            check("nothing else", pieces >= 9 && pieces <= 14);
+            for (UINT64 at = 0; at < 8 * MB; at += MB) check("all of the whole one", there(copy + at)), check("all of the open one", there(written4 + at));
+            return;
+        }
+        const double after = used();
+        UINT64 wrong = memcmp(memory + COPY, words, 3 * MB) != 0;
+        check("a copied part", !wrong);
+        check("a whole copy", !memcmp(copy, words, 8 * MB));
+        for (UINT64 row = 0; row < 600; row++) wrong += memcmp(memory + PICTURE + row * ROW, words + row * ROW, ROW) != 0;
+        check("a picture's rows", !wrong);
+        UINT64 time[2]{};
+        memcpy(time, memory + TIMES, sizeof(time));
+        check("times that are kept", time[0] && time[1] >= time[0]);
+        UINT both[2]{};
+        memcpy(both, memory + WORD, sizeof(both));
+        check("a single word", both[0] == 0x12345678 && both[1] == 0x9abcdef0);
+        printf("a heap by another name: takes %.0f MB empty, %.0f MB more with what the chip wrote\n", empty - before, after - empty);
+        if (saves) check("another name given later", empty - before < 16);
     }
 
     void files() {
@@ -346,8 +435,10 @@ private:
 
 }  // namespace
 
-int testLater(IDXGIAdapter1* adapter) {
-    Later().go(adapter);
+int testLater(IDXGIAdapter1* adapter, bool onlyTouched) {
+    Later later;
+    later.onlyTouched = onlyTouched;
+    later.go(adapter);
     printf("later=%s\n", bad ? "failed" : "ok");
     return bad;
 }

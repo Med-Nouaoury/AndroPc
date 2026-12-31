@@ -96,7 +96,7 @@ internal fun sessionTable(lines: List<String>): String {
             else "${shown(rows.all("presses").sum())} presses in ${pressed.size} of these seconds, from ${shown(pressed.first()["second"])} s to ${shown(pressed.last()["second"])} s\n",
         )
     }
-    out.append("min pictures lowest slow% cpu chip mhz heat battery watts limit shading free swap graphics fetched own packed reserved presses read\n")
+    out.append("min pictures lowest slow% cpu chip mhz heat battery watts limit shading free swap graphics fetched own packed reserved presses read stored\n")
     rows.groupBy { it["second"]!!.toInt() / step }.forEach { (part, some) ->
         val pictures = some.all("pictures")
         out.append(
@@ -106,7 +106,7 @@ internal fun sessionTable(lines: List<String>): String {
                 shown(some.last()["limit"]), shown(some.last()["shading"]), shown(some.all("free").minOrNull()), shown(some.all("swap").minOrNull()),
                 shown(some.all("graphics").maxOrNull()), shown(some.all("fetched").mean()), shown(some.all("own").maxOrNull()),
                 shown(some.all("packed").maxOrNull()), shown(some.last()["reserved"]),
-                some.all("presses").let { if (it.isEmpty()) "-" else shown(it.sum()) }, some.all("read").mean()?.let { "%.1f".format(Locale.ROOT, it) } ?: "-",
+                some.all("presses").let { if (it.isEmpty()) "-" else shown(it.sum()) }, some.all("read").mean()?.let { "%.1f".format(Locale.ROOT, it) } ?: "-", some.all("stored").mean()?.let { "%.1f".format(Locale.ROOT, it) } ?: "-",
             ).joinToString(" "),
         ).append('\n')
     }

@@ -27,9 +27,9 @@ class SessionReportTest {
         assertEquals("app 0.8.2, rows 600", report[0])
         assertEquals("120 s with pictures, 26 per second, 50% of it below 28, 100% below 38", report[1])
         assertEquals(report[2].split(' ').size, report[3].split(' ').size)
-        assertEquals("0 30 30 0 20 90 900 50 30 9.0 30 0 3000 2000 2500 10 2900 900 512 - -", report[3])
+        assertEquals("0 30 30 0 20 90 900 50 30 9.0 30 0 3000 2000 2500 10 2900 900 512 - - -", report[3])
         // Without power, because the phone was plugged in.
-        assertEquals("1 22 20 100 25 99 700 - 35 - 30 1 481 100 2619 5000 3119 1400 512 - -", report[4])
+        assertEquals("1 22 20 100 25 99 700 - 35 - 30 1 481 100 2619 5000 3119 1400 512 - - -", report[4])
         assertEquals("119: 24 481 100 2619 5000 3119 1400", report.last())
         assertEquals(12, report.dropWhile { !it.startsWith("last seconds") }.size - 1)
     }
@@ -48,13 +48,14 @@ class SessionReportTest {
     /** On 2026-12-30 a game stayed in its loading screen, and the report looked as if somebody had played it. */
     @Test
     fun tellsLoadingFromPlaying() {
-        fun report(presses: (Int) -> Int) = sessionTable(listOf("# a", "$names,presses,read") + (0 until 120).map { "$it,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10,2900,900,512,${presses(it)},2.5" }).lines()
+        fun report(presses: (Int) -> Int) = sessionTable(listOf("# a", "$names,presses,read,stored") + (0 until 120).map { "$it,30,30,20,90,900,0.50,30,9.00,30,0,3000,2000,2500,10,2900,900,512,${presses(it)},2.5,30.5" }).lines()
         assertTrue("nothing was pressed: perhaps nobody played yet" in report { 0 })
         val played = report { if (it in 70..80) 2 else 0 }
         assertTrue(played.joinToString("\n"), "22 presses in 11 of these seconds, from 70 s to 80 s" in played)
-        assertTrue(played.single { it.startsWith("0 30") }.endsWith(" 512 0 2.5"))
-        assertTrue(played.single { it.startsWith("1 30") }.endsWith(" 512 22 2.5"))
+        assertTrue(played.single { it.startsWith("0 30") }.endsWith(" 512 0 2.5 30.5"))
+        assertTrue(played.single { it.startsWith("1 30") }.endsWith(" 512 22 2.5 30.5"))
         assertEquals(1500L, readIn("rchar: 1500\nwchar: 20\nread_bytes: 4096\n"))
+        assertEquals(4096L, readIn("rchar: 1500\nwchar: 20\nread_bytes: 4096\n", "read_bytes"))
         assertEquals(0L, readIn(""))
         Presses.take()
         listOf(true, false, true).forEach(Presses::add)

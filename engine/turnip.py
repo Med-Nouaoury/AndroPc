@@ -119,6 +119,16 @@ later_give(struct later_place *place, size_t offset, size_t size)
    return piece.id;
 }
 
+/* Then the memory comes as before, all at once. A game that was slow for that reason once looked as if this did not help. */
+static bool
+kgsl_later_refused(uint64_t size, const char *why)
+{
+   static int said;
+   if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 8)
+      fprintf(stderr, "Playcrest later: refused %u MB, %s\\n", (unsigned)(size >> 20), why);
+   return false;
+}
+
 static bool
 kgsl_bo_init_later(struct tu_device *dev, struct vk_object_base *base, struct tu_bo **out_bo, uint64_t size,
                    VkMemoryPropertyFlags mem_property, const char *name)
@@ -126,14 +136,14 @@ kgsl_bo_init_later(struct tu_device *dev, struct vk_object_base *base, struct tu
    const int chip = dev->physical_device->local_fd;
    const VkMemoryPropertyFlags good = VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
    if (!dev->physical_device->has_sparse || (mem_property & good) != good)
-      return false;
+      return kgsl_later_refused(size, "another kind");
 
    struct kgsl_gpuobj_alloc whole = {
       .size = size,
       .flags = KGSL_MEMFLAGS_VBO | (20 << KGSL_MEMALIGN_SHIFT), /* at whole MB */
    };
    if (safe_ioctl(chip, IOCTL_KGSL_GPUOBJ_ALLOC, &whole))
-      return false;
+      return kgsl_later_refused(size, "no place");
    struct kgsl_gpumem_get_info info = { .id = whole.id };
    struct kgsl_later *how = static_cast<struct kgsl_later *>(calloc(1, sizeof(*how)));
    struct later_place *place = NULL;
@@ -148,7 +158,7 @@ kgsl_bo_init_later(struct tu_device *dev, struct vk_object_base *base, struct tu
       struct kgsl_gpuobj_free free_req = { .id = whole.id };
       safe_ioctl(chip, IOCTL_KGSL_GPUOBJ_FREE, &free_req);
       free(how);
-      return false;
+      return kgsl_later_refused(size, "no room in the list");
    }
 
    struct tu_bo *bo = tu_device_lookup_bo(dev, whole.id);

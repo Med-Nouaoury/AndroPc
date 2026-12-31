@@ -293,7 +293,8 @@ def budget(folder):
 
 def later(folder):
     """What a DirectX 12 game writes into large buffers and long lists arrives, see gfxtest64/later.cpp. The PC's driver gives all
-    memory at once, so this shows that nothing is lost, and that a list for the processor takes only what is used of it."""
+    memory at once, so this shows that nothing is lost, and that a list for the processor takes only what is used of it. And what
+    the chip writes to is there before it does, for which missing_test.cpp shows memory that is not."""
     core, good = build("vkd3d", pc=True), True
     # With lists as this PC has them, and then as on a phone, whose driver lacks what missing_test.cpp hides.
     for phone in False, True:
@@ -315,6 +316,11 @@ def later(folder):
         works &= "Playcrest asked" in done.stderr and ("VK_EXT_descriptor_heap enabled" in done.stderr) != phone
         good &= works
         print(f"== lists as on {'a phone' if phone else 'this PC'}\n{done.stdout}" + ("" if works else done.stderr[-2500:]), flush=True)
+    done = subprocess.run([str(where / "gfxtest64.exe"), "later", "touched"], cwd=where, capture_output=True, text=True, timeout=90,
+                          env={**os.environ, "PLAYCREST_LATER": "1", "PLAYCREST_SHADOW": "1", "PLAYCREST_ONE_KIND": "1", "DXVK_LOG_PATH": "none"})
+    works = done.returncode == 0 and "result=ok" in done.stdout and "pieces there before" in done.stdout
+    good &= works
+    print(f"== what the chip writes to\n{done.stdout}" + ("" if works else done.stderr[-2500:]), flush=True)
     print("PASSED" if good else "FAILED", flush=True)
     return good
 

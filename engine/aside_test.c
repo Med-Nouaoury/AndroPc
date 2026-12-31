@@ -1,7 +1,8 @@
 /* Tests aside.h on Android with a program that does everything at once to memory that is being moved: threads check and
  * rewrite pages, add to counters without any lock, let Linux write into them, make them executable, and give them back.
  * One lost write or one wrong byte fails the test. With the argument "all", every page counts as unused, so that moves and
- * writes collide as often as possible. Without it, only what Android has packed is moved, as in a game. */
+ * writes collide as often as possible. Without it, only what Android has packed is moved, as in a game. With "needed", half of the
+ * memory is needed again and again while Android keeps packing all of it: that half has to come back and stay, the rest not. */
 #define _GNU_SOURCE
 #include <stdatomic.h>
 #include <stdint.h>
@@ -218,17 +219,97 @@ static void *change( void *arg )
     return NULL;
 }
 
+/* MB of blocks [first] to [last] that are in the file. */
+static long inside( size_t first, size_t last )
+{
+    size_t i, sum = 0;
+
+    for (i = first * BLOCK / page; i < last * BLOCK / page; i++)
+    {
+        const struct aside_region *region = aside_find( memory + i * page, 0 );
+
+        if (region) sum += aside_get( region->moved, aside_index( memory + i * page ));
+    }
+    return sum * page >> 20;
+}
+
+static atomic_int packing = 1;
+
+static void *pack( void *arg )
+{
+    (void)arg;
+    while (packing)
+    {
+        madvise( memory, (size_t)BLOCKS * BLOCK, MADV_PAGEOUT );
+        usleep( 700000 );
+    }
+    return NULL;
+}
+
+static int needed(void)
+{
+    const size_t half = pages / 2;
+    uint64_t *entries = malloc( 4096 * 8 );
+    pthread_t thread;
+    unsigned int seed = 5;
+    size_t *order = malloc( half * sizeof(*order) ), i;
+    double before = 0, after = 0, end;
+    int round, passed;
+
+    for (i = 0; i < half; i++) order[i] = i;
+    for (i = half - 1; i; i--)
+    {
+        size_t k = ((size_t)rand_r( &seed ) * 7919 + rand_r( &seed )) % (i + 1), other = order[i];
+
+        order[i] = order[k];
+        order[k] = other;
+    }
+    madvise( memory, (size_t)BLOCKS * BLOCK, MADV_PAGEOUT );
+    aside_round();
+    aside_round();
+    printf( "TEST needed: %ld MB of the first half in the file, %ld MB of the second\n", inside( 0, BLOCKS / 2 ), inside( BLOCKS / 2, BLOCKS ) );
+    pthread_create( &thread, NULL, pack, NULL );
+    for (round = 0; round < 24; round++)
+    {
+        double start = now();
+
+        /* half of it reads, half writes */
+        for (i = 0; i < half; i++)
+        {
+            check( order[i] );
+            if (order[i] & 1) fill( order[i], versions[order[i]] + 1 );
+        }
+        end = now() - start;
+        if (round < 2) before += end / 2;
+        if (round >= 20) after += end / 4;
+        aside_watch( entries );
+        if (round % 4 == 3) aside_round();
+        usleep( 300000 );
+    }
+    packing = 0;
+    pthread_join( thread, NULL );
+    for (i = 0; i < pages; i++) check( i );
+    printf( "TEST needed: %ld MB of the first half in the file at the end, %ld MB of the second; %llu MB came back, %llu MB stay, once through it %.0f ms, then %.0f ms, wrong pages %ld\n",
+            inside( 0, BLOCKS / 2 ), inside( BLOCKS / 2, BLOCKS ), (unsigned long long)aside_returned >> 20, (unsigned long long)aside_kept >> 20, before, after, (long)wrong );
+    passed = !wrong && !aside_over && inside( 0, BLOCKS / 2 ) < 8 && inside( BLOCKS / 2, BLOCKS ) > 80;
+    puts( passed ? "TEST passed" : "TEST FAILED" );
+    return !passed;
+}
+
 int main( int count, char **arguments )
 {
     pthread_t threads[THREADS], changing;
     struct sigaction action = { .sa_sigaction = fault, .sa_flags = SA_SIGINFO };
     int seconds = count > 2 ? atoi( arguments[2] ) : 20, rounds = 0, passed;
+    uint64_t *entries = malloc( 4096 * 8 );
     uint64_t sum = 0, back = 0;
     long lost = 0, before, packed;
     double end, longest_round = 0;
     size_t i, k;
 
     aside_all = count > 1 && !strcmp( arguments[1], "all" );
+    /* This is about whether moving is right. When it is worth it, aside_judge() decides, and nobody asks it here. */
+    aside_most = ASIDE_FASTEST;
     page = sysconf( _SC_PAGESIZE );
     pages = (size_t)BLOCKS * BLOCK / page;
     versions = calloc( pages, sizeof(*versions) );
@@ -244,6 +325,7 @@ int main( int count, char **arguments )
     if (!aside_prepare( "/data/local/tmp" )) return puts( "TEST FAILED: cannot start" ), 1;
     printf( "TEST pages of %zu bytes, %zu for an entry, %s\n", aside_page, aside_entry, aside_all ? "every page counts as unused" : "only packed pages" );
 
+    if (count > 1 && !strcmp( arguments[1], "needed" )) return needed();
     if (!aside_all)
     {
         /* first what a game does most of the time: nothing with most of its memory */
@@ -266,6 +348,7 @@ int main( int count, char **arguments )
 
         if (!aside_all) madvise( memory + rounds % 4 * ((size_t)BLOCKS / 4 * BLOCK), (size_t)BLOCKS / 4 * BLOCK, MADV_PAGEOUT );
         aside_round();
+        aside_watch( entries );
         if (now() - start > longest_round) longest_round = now() - start;
     }
     stop = 1;
@@ -279,6 +362,7 @@ int main( int count, char **arguments )
     for (i = 0; i < ASIDE_REGIONS * 2; i++) if (aside_table[i]) for (k = 0; k < ASIDE_WORDS; k++) back += __builtin_popcountll( aside_table[i]->moved[k] );
     printf( "TEST %d rounds, %llu MB moved, %llu MB refused, file %llu MB, %llu MB in it now, borders %u%s\n", rounds, (unsigned long long)aside_moved >> 20,
             (unsigned long long)aside_refused >> 20, (unsigned long long)aside_held() >> 20, (unsigned long long)back * page >> 20, aside_borders, aside_over ? ", stopped" : "" );
+    printf( "TEST %llu MB came back, %llu MB stay\n", (unsigned long long)aside_returned >> 20, (unsigned long long)aside_kept >> 20 );
     printf( "TEST %ld additions, %ld pages checked, %ld read by Linux, %ld blocks given back, %ld made executable\n", (long)added, (long)checks, (long)reads, (long)returned, (long)ran );
     printf( "TEST %ld writes had to wait, the longest for %ld us, wrong pages %ld, lost additions %ld\n", (long)faults, (long)longest, (long)wrong,
             (long)added - (long)sum - lost );

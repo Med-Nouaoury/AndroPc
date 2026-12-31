@@ -33,6 +33,8 @@ data class Numbers(
     val fetched: Int? = null,
     /** MB per second that the game has read from its files. While it loads, this says whether it goes on. */
     val read: Double? = null,
+    /** MB per second that came from the phone's storage, also for memory that engine/aside.h has put there. */
+    val stored: Double? = null,
 )
 
 /** Measures what happens between one call of [read] and the next. */
@@ -69,6 +71,7 @@ class Meters(private val context: Context) {
             between = ((betweenNow - between) / seconds + 0.5).toInt(),
             fetched = ((workNow.fetched - work.fetched) / seconds).takeIf { it >= 0 }?.toInt(),
             read = ((workNow.read - work.read) / seconds / 1e6).takeIf { it >= 0 && workNow.read > 0 },
+            stored = ((workNow.stored - work.stored) / seconds / 1e6).takeIf { it >= 0 && workNow.read > 0 },
         )
         time = now
         frames = framesNow

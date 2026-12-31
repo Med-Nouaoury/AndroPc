@@ -4,9 +4,12 @@
 // needed, and it stops the program when something gets through that such a driver would not understand. PLAYCREST_REFUSE makes it
 // refuse a device for no reason that it tells, as a phone's driver did: "49.1 1000286000" are a switch and a whole structure, and
 // the name of an extension is that. With PLAYCREST_ONE_KIND all of the PC's memory looks like the chip's own, as on a phone.
+// With PLAYCREST_SHADOW it shows a program its later memory (engine/later.h) as empty places that fill up 1 MB at a time when they
+// are touched. The chip does not see what is written there, so that is only to find out what gets touched.
 #define NOMINMAX
 #include <windows.h>
 #include <atomic>
+#include <mutex>
 #include <stdio.h>
 #include <string>
 #define VK_NO_PROTOTYPES
@@ -172,7 +175,67 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice physical, const VkDeviceCreate
     return result;
 }
 
+constexpr VkMemoryAllocateFlags kLater = 0x40000000;
+constexpr size_t kPiece = 1 << 20;
+struct Shadow {
+    VkDeviceMemory memory;
+    size_t size;
+    char* start;
+};
+std::vector<Shadow> shadows;
+std::mutex shadowsLock;
+PFN_vkAllocateMemory allocateReal;
+PFN_vkMapMemory mapReal;
+
+LONG CALLBACK touched(EXCEPTION_POINTERS* what) {
+    if (what->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    char* at = reinterpret_cast<char*>(what->ExceptionRecord->ExceptionInformation[1]);
+    std::lock_guard<std::mutex> lock(shadowsLock);
+    for (auto& one : shadows) {
+        if (!one.start || at < one.start || at >= one.start + one.size) continue;
+        const size_t piece = static_cast<size_t>(at - one.start) / kPiece * kPiece;
+        if (VirtualAlloc(one.start + piece, std::min(kPiece, one.size - piece), MEM_COMMIT, PAGE_READWRITE)) return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+VkResult VKAPI_CALL allocateLater(VkDevice device, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks* allocator, VkDeviceMemory* out) {
+    bool later = false;
+    for (auto* at = static_cast<const VkBaseInStructure*>(info->pNext); at; at = at->pNext) {
+        if (at->sType != VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO) continue;
+        auto* flags = const_cast<VkMemoryAllocateFlagsInfo*>(reinterpret_cast<const VkMemoryAllocateFlagsInfo*>(at));
+        later |= flags->flags & kLater;
+        flags->flags &= ~kLater;  // no other driver knows it
+    }
+    const VkResult result = allocateReal(device, info, allocator, out);
+    std::lock_guard<std::mutex> lock(shadowsLock);
+    if (result == VK_SUCCESS && later && info->allocationSize >= 4 << 20) shadows.push_back({*out, static_cast<size_t>(info->allocationSize), nullptr});
+    return result;
+}
+
+VkResult VKAPI_CALL mapLater(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void** out) {
+    std::lock_guard<std::mutex> lock(shadowsLock);
+    for (auto one = shadows.rbegin(); one != shadows.rend(); ++one) {
+        if (one->memory != memory) continue;
+        if (!one->start) one->start = static_cast<char*>(VirtualAlloc(nullptr, one->size, MEM_RESERVE, PAGE_READWRITE));
+        *out = one->start + offset;
+        return one->start ? VK_SUCCESS : VK_ERROR_MEMORY_MAP_FAILED;
+    }
+    return mapReal(device, memory, offset, size, flags, out);
+}
+
 PFN_vkVoidFunction VKAPI_CALL inDevice(VkDevice device, const char* name) {
+    if (getenv("PLAYCREST_SHADOW")) {
+        static const void* handler = AddVectoredExceptionHandler(1, touched);
+        if (handler && !strcmp(name, "vkAllocateMemory")) {
+            allocateReal = reinterpret_cast<PFN_vkAllocateMemory>(findInDevice(device, name));
+            return reinterpret_cast<PFN_vkVoidFunction>(allocateLater);
+        }
+        if (handler && !strcmp(name, "vkMapMemory")) {
+            mapReal = reinterpret_cast<PFN_vkMapMemory>(findInDevice(device, name));
+            return reinterpret_cast<PFN_vkVoidFunction>(mapLater);
+        }
+    }
     if (auto own = lent::ofDevice(name)) return own;
     return findInDevice(device, name);
 }

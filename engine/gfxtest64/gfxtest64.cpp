@@ -31,7 +31,7 @@ using Microsoft::WRL::ComPtr;
 int testPace(IDXGIAdapter1* adapter, const char* ways);
 int testAlone(IDXGIAdapter1* adapter, const char* without);  // pace.cpp
 int testTextures(IDXGIAdapter1* adapter);
-int testLater(IDXGIAdapter1* adapter);
+int testLater(IDXGIAdapter1* adapter, bool onlyTouched);
 
 namespace {
 
@@ -553,7 +553,7 @@ int main(int count, char** words) {
         if (!textures && !pace && !later) tellScreens(adapter.Get());
         fflush(stdout);
         if (textures) failures += testTextures(adapter.Get());
-        else if (later) failures += testLater(adapter.Get());
+        else if (later) failures += testLater(adapter.Get(), count > 2 && !strcmp(words[2], "touched"));
         else if (pace && count > 2 && !strcmp(words[2], "alone")) failures += testAlone(adapter.Get(), count > 3 ? words[3] : nullptr);
         else if (pace) failures += testPace(adapter.Get(), count > 2 ? words[2] : nullptr);
         else if (twelve) Test12().go(window, factory.Get(), adapter.Get());
