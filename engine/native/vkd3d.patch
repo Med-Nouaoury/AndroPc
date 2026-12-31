@@ -231,7 +231,7 @@ index 4184f92..0ec2955 100644
          if (!(type_mask & (1u << chunk->allocation.device_allocation.vk_memory_type)))
              continue;
 diff --git a/libs/vkd3d/resource.c b/libs/vkd3d/resource.c
-index b95ca81..2f05639 100644
+index b95ca81..b57058b 100644
 --- a/libs/vkd3d/resource.c
 +++ b/libs/vkd3d/resource.c
 @@ -3940,6 +3940,9 @@ static void d3d12_resource_destroy(struct d3d12_resource *resource, struct d3d12
@@ -443,7 +443,17 @@ index b95ca81..2f05639 100644
          for (j = 0; j < descriptor_count; j++)
          {
              memcpy(dst, src, size);
-@@ -10240,6 +10331,7 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
+@@ -9809,7 +9900,8 @@ static HRESULT d3d12_descriptor_heap_init_data_buffer(struct d3d12_descriptor_he
+         property_flags = device->memory_info.descriptor_heap_memory_properties;
+ 
+         if (FAILED(hr = vkd3d_allocate_internal_buffer_memory(device, descriptor_heap->vk_buffer,
+-                property_flags, 0, &descriptor_heap->device_allocation)))
++                property_flags, device->memory_info.gives_later ? PLAYCREST_MEMORY_ALLOCATE_LATER_BIT : 0,
++                &descriptor_heap->device_allocation)))
+             return hr;
+ 
+         if ((vr = VK_CALL(vkMapMemory(device->vk_device, descriptor_heap->device_allocation.vk_memory,
+@@ -10240,6 +10332,7 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
      unsigned int num_descriptors_pot = 0;
      size_t required_size;
      size_t alignment;
@@ -451,7 +461,7 @@ index b95ca81..2f05639 100644
      HRESULT hr;
  
  #ifndef VKD3D_NO_TRACE_MESSAGES
-@@ -10334,15 +10426,20 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
+@@ -10334,15 +10427,20 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
          alignment = D3D12_DESC_ALIGNMENT;
      }
  
@@ -476,7 +486,7 @@ index b95ca81..2f05639 100644
  
      if (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV || desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
      {
-@@ -10446,7 +10543,7 @@ void d3d12_descriptor_heap_cleanup(struct d3d12_descriptor_heap *descriptor_heap
+@@ -10446,7 +10544,7 @@ void d3d12_descriptor_heap_cleanup(struct d3d12_descriptor_heap *descriptor_heap
      VK_CALL(vkDestroyDescriptorPool(device->vk_device, descriptor_heap->vk_descriptor_pool, NULL));
  
      if (!descriptor_heap->descriptor_buffer.device_allocation.vk_memory)
@@ -485,7 +495,7 @@ index b95ca81..2f05639 100644
      vkd3d_free_device_memory(device, &descriptor_heap->descriptor_buffer.device_allocation);
      VK_CALL(vkDestroyBuffer(device->vk_device, descriptor_heap->descriptor_buffer.vk_buffer, NULL));
  
-@@ -11087,6 +11184,7 @@ void vkd3d_memory_info_cleanup(struct vkd3d_memory_info *info,
+@@ -11087,6 +11185,7 @@ void vkd3d_memory_info_cleanup(struct vkd3d_memory_info *info,
          struct d3d12_device *device)
  {
      pthread_mutex_destroy(&info->budget_lock);
@@ -493,7 +503,7 @@ index b95ca81..2f05639 100644
  }
  
  static uint32_t vkd3d_memory_info_filter_sysmem_memory_types(struct d3d12_device *device,
-@@ -11152,6 +11250,21 @@ HRESULT vkd3d_memory_info_init(struct vkd3d_memory_info *info,
+@@ -11152,6 +11251,21 @@ HRESULT vkd3d_memory_info_init(struct vkd3d_memory_info *info,
  
      if (pthread_mutex_init(&info->budget_lock, NULL) != 0)
          return E_OUTOFMEMORY;

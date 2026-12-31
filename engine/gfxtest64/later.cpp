@@ -63,9 +63,10 @@ public:
         event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (bad) return;
         threads();
+        // All of them, also when one has failed: a phone is asked only once in a while, and has to tell everything then.
         files();
-        if (!bad) lists();
-        if (!bad) again();
+        lists();
+        again();
     }
 
 private:
@@ -81,14 +82,14 @@ private:
     UINT64 last = 0;
     bool saves = false;
 
-    // MB of graphics memory that this program has.
+    // MB of graphics memory that this program has. A phone has one memory for everything, and names it twice: as the card's and
+    // as the rest. It counts once here.
     double used() {
-        double sum = 0;
-        for (int i = 0; card && i < 2; i++) {
-            DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-            if (SUCCEEDED(card->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP(i), &info))) sum += double(info.CurrentUsage) / MB;
-        }
-        return sum;
+        DXGI_QUERY_VIDEO_MEMORY_INFO own{}, rest{};
+        if (!card || FAILED(card->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &own))) return 0;
+        const bool two = SUCCEEDED(card->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &rest)) &&
+                         (rest.AvailableForReservation != own.AvailableForReservation || rest.CurrentUsage != own.CurrentUsage);
+        return double(own.CurrentUsage + (two ? rest.CurrentUsage : 0)) / MB;
     }
 
     // MB of ordinary memory that it really uses.
@@ -186,6 +187,7 @@ private:
         const double full = used();
         compare("after it was read", ours.Get(), true);
         printf("256 MB to write: takes %.0f MB empty, %.0f MB two thirds used, %.0f MB full\n", empty - before, part - before, full - before);
+        check("counted once", full - before > 240 && full - before < 300);
         if (saves) check("given later", empty - before < 16 && part - before > 100 && part - before < 200);
     }
 
@@ -315,13 +317,21 @@ private:
     // Memory that is given back has to come free, and new memory has to be empty again.
     void again() {
         const double before = used();
-        for (int round = 0; round < 20 && !bad; round++) {
+        const int known = bad;
+        double slowest = 0, sum = 0;
+        for (int round = 0; round < 20 && bad == known; round++) {
             ComPtr<ID3D12Resource> ours;
             UINT64* memory = nullptr;
             if (!check("a new buffer", buffer(SLICE, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE, ours)) ||
                 !check("write to it", ours->Map(0, nullptr, reinterpret_cast<void**>(&memory)))) return;
             const UINT64 at = UINT64(round * 7 % 64) * MB / 8 + round;
+            LARGE_INTEGER start, end, second;
+            QueryPerformanceFrequency(&second);
+            QueryPerformanceCounter(&start);
             memory[at] = mark(round);
+            QueryPerformanceCounter(&end);
+            const double took = double(end.QuadPart - start.QuadPart) * 1e6 / double(second.QuadPart);
+            slowest = std::max(slowest, took), sum += took;
             if (!fetch(ours.Get(), 0, SLICE)) return;
             const UINT64* words = reinterpret_cast<const UINT64*>(seen);
             UINT64 others = 0;
@@ -329,6 +339,7 @@ private:
             check("a new buffer's contents", words[at] == mark(round) && !others);
         }
         printf("after 20 more buffers: %.0f MB more\n", used() - before);
+        printf("the first touch: takes %.0f us, the slowest %.0f us\n", sum / 20, slowest);
         if (saves) check("all memory comes back", used() - before < 32);
     }
 };

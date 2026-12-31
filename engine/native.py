@@ -303,8 +303,10 @@ def later(folder):
             shutil.copy(file, where)
         if phone:
             stand_in(where)
+        # A phone has one memory for all, which DXGI names twice.
+        kind = {"PLAYCREST_ONE_KIND": "1"} if phone else {}
         done = subprocess.run([str(where / "gfxtest64.exe"), "later"], cwd=where, capture_output=True, text=True, timeout=90,
-                              env={**{k: v for k, v in os.environ.items() if k != "PLAYCREST_LATER"}, "DXVK_LOG_PATH": "none"})
+                              env={**{k: v for k, v in os.environ.items() if k != "PLAYCREST_LATER"}, **kind, "DXVK_LOG_PATH": "none"})
         takes = re.search(r"a list for the processor: takes (-?\d+) MB", done.stdout)
         # The empty entry of this PC's driver is not all zeros in the second kind of list, so 32 MB are filled there.
         most = 40 if phone else 16

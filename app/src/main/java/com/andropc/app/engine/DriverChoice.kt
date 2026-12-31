@@ -86,12 +86,13 @@ data class DriverChoice(val rows: String, val reading: String = "?", val old: St
                 if (wrong.isEmpty()) "" else ", different: ${wrong.joinToString(" ")}"
         }
 
-        /** How much "gfxtest64.exe later" took, in MB: of 256 MB empty, two thirds used and full, and of a list with a million entries. */
+        /** How much "gfxtest64.exe later" took, in MB: of 256 MB empty, two thirds used and full, and of a list with a million entries. Then how long a first touch takes, usually and at most. */
         fun saved(output: String): String {
             val takes = listOf("256 MB to write", "a list of a million").map { name ->
                 output.lineSequence().firstOrNull { it.startsWith("$name: takes") }?.let { line -> Regex("""(-?\d+) MB""").findAll(line.substringAfter("takes")).joinToString("/") { it.groupValues[1] } } ?: "?"
             }
-            return "later: ${takes[0]} list ${takes[1]}"
+            val touch = Regex("""^the first touch: takes (\d+) us, the slowest (\d+)""", RegexOption.MULTILINE).find(output)?.destructured?.let { (usual, slowest) -> "$usual/$slowest us" } ?: "?"
+            return "later: ${takes[0]} list ${takes[1]} touch $touch"
         }
 
         /** In which part "gfxtest64.exe pace alone" stopped when it did not reach its end, or null when it did not get to the first. */

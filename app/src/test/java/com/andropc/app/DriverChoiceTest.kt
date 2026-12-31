@@ -83,9 +83,9 @@ class DriverChoiceTest {
 
     @Test
     fun tellsWhatLaterMemorySaves() {
-        val output = "files: 10485760 and 10485760 of 10485760 bytes\n256 MB to write: takes 0 MB empty, 171 MB two thirds used, 256 MB full\na list of a million: takes 0 MB empty, 5 MB with a few entries\n"
-        assertEquals("later: 0/171/256 list 0/5", DriverChoice.saved(output))
-        assertEquals("later: ? list ?", DriverChoice.saved("device=failed 80004005\n"))
+        val output = "files: 10485760 and 10485760 of 10485760 bytes\n256 MB to write: takes 0 MB empty, 171 MB two thirds used, 256 MB full\na list of a million: takes 0 MB empty, 5 MB with a few entries\nthe first touch: takes 41 us, the slowest 130 us\n"
+        assertEquals("later: 0/171/256 list 0/5 touch 41/130 us", DriverChoice.saved(output))
+        assertEquals("later: ? list ? touch ?", DriverChoice.saved("device=failed 80004005\n"))
     }
 
     /** The next try then leaves this part out. */
