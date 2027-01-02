@@ -2,7 +2,7 @@
 
 # Playcrest
 
-*Called AndroPC up to version 0.4.0. The code still uses that name inside, so that updates install over older versions.*
+*Called Playcrest up to version 0.4.0. The code still uses that name inside, so that updates install over older versions.*
 
 An Android app for running Windows PC games. The app is written from scratch; the engine underneath is built on open-source parts such as Wine and Box64.
 
